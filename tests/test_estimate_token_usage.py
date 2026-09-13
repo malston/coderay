@@ -697,37 +697,38 @@ def test_the_two_agent_docs_describe_the_preview_identically(opening):
     assert bullet(claude) == bullet(agents)
 
 
-# ------------------------------------------------------- the README's claims
+# ------------------------------------------ the estimate doc's claims
 
-def _readme_preview_section():
-    """The README section covering `estimate-token-usage`: its transcribed sample
-    output, the three-step walkthrough under it, and the per-analysis table."""
-    readme = pathlib.Path("README.md").read_text(encoding="utf-8")
-    start = readme.index("## Estimate cost before you run it")
-    return readme[start:readme.index("### Send the model more of the code", start)]
+def _estimate_doc_section():
+    """The part of docs/estimate-token-usage.md a reader trusts as transcribed:
+    the sample output, the three-step walkthrough under it, and the
+    per-analysis table. The budget and pricing sections below it are not pinned."""
+    doc = pathlib.Path("docs/estimate-token-usage.md").read_text(encoding="utf-8")
+    start = doc.index("# Estimate cost before you run it")
+    return doc[start:doc.index("## Send the model more of the code", start)]
 
 
 @pytest.mark.parametrize("name", ANALYSIS_NAMES)
-def test_the_readme_names_every_analysis_the_preview_supports(name):
-    """The README tabulates what each crawler counts. An eighth analysis, or a
+def test_the_estimate_doc_names_every_analysis_the_preview_supports(name):
+    """The doc tabulates what each crawler counts. An eighth analysis, or a
     renamed one, must not leave that table quietly describing six."""
-    assert f"`{name}`" in _readme_preview_section()
+    assert f"`{name}`" in _estimate_doc_section()
 
 
-def test_the_readme_quotes_tours_real_count_labels(tmp_path):
-    """The sample output is transcribed, so a renamed label leaves the README
+def test_the_estimate_doc_quotes_tours_real_count_labels(tmp_path):
+    """The sample output is transcribed, so a renamed label leaves the doc
     showing a report the command no longer prints."""
-    section = _readme_preview_section()
+    section = _estimate_doc_section()
     result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(_repo(tmp_path))]))
 
     for label in result["counts"]:
         assert label[0].upper() + label[1:] in section, label
 
 
-def test_the_readme_quotes_the_real_crawl_constants():
+def test_the_estimate_doc_quotes_the_real_crawl_constants():
     """The three narrowings are explained with numbers. They are constants in the
     code, and the prose is wrong the moment one of them moves."""
-    section = _readme_preview_section()
+    section = _estimate_doc_section()
 
     assert tour_nodes.PREVIEW_CHARS_PER_FILE == 800
     assert f"{tour_nodes.PREVIEW_CHARS_PER_FILE} chars" in section
