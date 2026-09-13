@@ -121,7 +121,7 @@ def overview_spec(shared):
         "name": name,
         "what": "a multi-service architecture — the graph of programs and the wires between them",
         "sections": [
-            ("The inventory", "every service and store on one map, colour-coded by who runs it"),
+            ("The inventory", "every service and store on one map, color-coded by who runs it"),
             ("Tech stack", "what each box on the map is really built from, behind its label"),
             ("The trace", "which services fire when the product's core request runs, and how variants differ"),
         ],

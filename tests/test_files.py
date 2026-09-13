@@ -229,7 +229,7 @@ def test_write_text_atomic_surfaces_the_original_error_when_the_cleanup_fails(tm
 
 
 def test_write_text_atomic_names_its_temporary_after_the_target(tmp_path, monkeypatch):
-    """A leftover after a hard kill should be recognisable as ours."""
+    """A leftover after a hard kill should be recognizable as ours."""
     import crawl.core.files as files
     seen = []
     real = files.tempfile.mkstemp

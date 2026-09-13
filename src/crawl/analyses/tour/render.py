@@ -370,7 +370,7 @@ def estimated_codebase_chars(previewed, root, budget, target=None):
 
     The ceiling is exact: SmartCrawl.exec only accepts indices into the
     files previewed here, so no run can send more than all of them. The
-    likely figure is modelled, because which of them the model picks is not
+    likely figure is modeled, because which of them the model picks is not
     knowable without asking it.
     """
     sizes = [(len(text), len(os.path.relpath(p, root)))

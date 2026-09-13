@@ -1,4 +1,4 @@
-"""coderay-5wu.19: crawl refuses to import with optimisation on (python -O, PYTHONOPTIMIZE);
+"""coderay-5wu.19: crawl refuses to import with optimization on (python -O, PYTHONOPTIMIZE);
 src/crawl/__init__.py says why. The env var flips the same __debug__, so one path covers both."""
 import subprocess
 import sys

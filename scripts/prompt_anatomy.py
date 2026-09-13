@@ -224,7 +224,7 @@ def _git_history_chars(name, log, repo):
                                                   PROFILE_MAX_COMMITS)
     if name == "name-eras.md":
         # Reuse the node's own prep rather than rebuilding its summary logic,
-        # which drops pure renames before summarising. Subtract the shell to
+        # which drops pure renames before summarizing. Subtract the shell to
         # leave the crawled part.
         from crawl.analyses.git_history.nodes import NameEras
         prompt, _listed = NameEras().prep(dict(log, repo_path=repo))

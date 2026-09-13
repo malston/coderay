@@ -60,7 +60,7 @@ def target_count(previewed):
 # tests/test_call_bounds.py pins this to what that prompt still says.
 CHAPTER_RANGE = (5, 10)
 
-NO_SOURCE = ("No source files found. list_files keeps recognised source "
+NO_SOURCE = ("No source files found. list_files keeps recognized source "
              "extensions outside the skipped directories, under "
              f"{DEFAULT_MAX_FILE_BYTES:,} bytes each; nothing here passed.")
 CODEBASE_BUDGET = 1_000_000

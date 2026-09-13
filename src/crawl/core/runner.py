@@ -64,8 +64,8 @@ def write_run_state(shared, out_dir, skip=frozenset()):
     is what the user gets back when a later node fails (coderay-q2r.49). The
     caller passes the pipeline's input keys as `skip`: the source bundle is
     free to regenerate and can be most of a megabyte. Values JSON cannot
-    represent are written as their str(). Serialised in full before the file
-    is opened, so a serialisation error cannot leave a truncated file."""
+    represent are written as their str(). Serialized in full before the file
+    is opened, so a serialization error cannot leave a truncated file."""
     results = {k: v for k, v in shared.items() if k not in skip}
     if not results:
         return None
@@ -73,7 +73,7 @@ def write_run_state(shared, out_dir, skip=frozenset()):
 
 
 def _write_json(path, obj):
-    """Serialise in full before any file is touched, so a serialisation error
+    """Serialize in full before any file is touched, so a serialization error
     cannot leave a truncated or empty file passing for a record; the write
     itself is atomic for the same reason."""
     return write_text_atomic(path, json.dumps(obj, indent=2, default=str))

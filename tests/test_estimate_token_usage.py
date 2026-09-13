@@ -198,7 +198,7 @@ def test_codebase_budget_reaches_the_crawl_step(tmp_path):
 
 
 def test_exclude_reaches_the_crawl_step(tmp_path):
-    """product-intent's own --exclude, honoured the same way --codebase-budget is."""
+    """product-intent's own --exclude, honored the same way --codebase-budget is."""
     repo = _repo(tmp_path)
     parser = _parser_for("product-intent")
 
@@ -538,7 +538,7 @@ def test_preview_reports_zero_without_aborting_for_every_analysis(tmp_path, name
 
     assert all(v >= 0 for v in result["counts"].values())
     # Several previews return from a separate statement when the crawl finds
-    # nothing, and that statement has to honour the same contract (coderay-878.4).
+    # nothing, and that statement has to honor the same contract (coderay-878.4).
     _assert_canonical_keys(name, result)
 
 
@@ -766,7 +766,7 @@ def test_tour_says_when_a_real_run_would_abort(tmp_path):
 
     assert any(note.startswith("A real run stops here:") for note in result["notes"])
     # tour's abort path is a second return statement, so nothing else in the
-    # suite reaches the contract it has to honour (coderay-878.4).
+    # suite reaches the contract it has to honor (coderay-878.4).
     _assert_canonical_keys("tour", result)
 
 

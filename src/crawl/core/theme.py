@@ -12,12 +12,12 @@ Five templates across those four renderers each carry a {head_assets},
 <style> block. These arrive as .format() values rather than as part of a format
 string, so .format() never rescans them and their braces are not doubled.
 
-TOKENS carries default colours; a renderer that wants its own writes a :root
+TOKENS carries default colors; a renderer that wants its own writes a :root
 override after it. Anything derived with color-mix is declared flat first and
 mixed inside an @supports block, never as a bare second declaration.
 """
 
-#: How far --accent-ink pulls the accent toward the text colour. Matches the
+#: How far --accent-ink pulls the accent toward the text color. Matches the
 #: color-mix percentage in TOKENS, so the flat and derived values agree.
 INK_MIX = 0.60
 #: The light scheme's --text. flat_ink mixes toward it, because the flat value
@@ -148,7 +148,7 @@ TOKENS = """  :root {
      accent lands under WCAG AA against one scheme's surfaces or the other's
      (schema is 2.63:1 on the dark surface, architecture 3.00:1 on the light
      one). --accent-ink carries the same hue pulled toward whichever text
-     colour is in force, which clears AA in both. Use it wherever the accent
+     color is in force, which clears AA in both. Use it wherever the accent
      is the ink; the flat value above is the default accent's, and a renderer
      that sets its own --accent sets its own flat ink beside it. */
   @supports (color: color-mix(in srgb, red 50%, blue)) {

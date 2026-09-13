@@ -94,7 +94,7 @@ def test_calls_low_may_be_zero_for_a_prompt_that_might_not_fire():
     assert e["input_tokens"][1] == 1000
 
 
-# ---- ported from tour's --dry-run tests, which covered the same behaviour ----
+# ---- ported from tour's --dry-run tests, which covered the same behavior ----
 
 def test_an_unpriced_model_is_reported_as_unknown_rather_than_free():
     """Ported from test_format_dry_run_summary_shows_unknown_for_an_unpriced_model.

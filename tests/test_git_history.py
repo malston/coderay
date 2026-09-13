@@ -61,7 +61,7 @@ def test_add_arguments_adds_the_graveyard_flags():
 
 def test_add_arguments_defaults_match_what_the_nodes_expect():
     """The nodes read these out of shared with their own fallbacks; a drift
-    between the two would silently change behaviour depending on the caller."""
+    between the two would silently change behavior depending on the caller."""
     parser = argparse.ArgumentParser()
     parser.add_argument("repo_path")
     git_history.add_arguments(parser)

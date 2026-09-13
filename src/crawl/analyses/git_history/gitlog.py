@@ -366,7 +366,7 @@ def repo_root(repo_path):
     """The repository root, or SystemExit if `repo_path` is not it.
 
     `git -C` walks up to the enclosing .git, so a plain folder inside any repo
-    would otherwise be analysed as its parent, under the wrong name, and the
+    would otherwise be analyzed as its parent, under the wrong name, and the
     parent's full history would go to the model (coderay-q2r.38).
     """
     probe = subprocess.run(["git", "-C", repo_path, "rev-parse", "--show-toplevel"],

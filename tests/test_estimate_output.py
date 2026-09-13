@@ -55,7 +55,7 @@ def test_a_call_range_is_reported_as_a_range(tmp_path):
 
 
 def test_notes_from_the_plan_reach_the_reader(tmp_path):
-    """tour's bundle figure is modelled rather than measured, and the plan says
+    """tour's bundle figure is modeled rather than measured, and the plan says
     so. A note nobody prints is a note nobody reads."""
     (tmp_path / "app.py").write_text("def main():\n    return 1\n", encoding="utf-8")
     out = _run(tmp_path, "tour", str(tmp_path)).stdout
@@ -189,7 +189,7 @@ def test_no_issue_id_reaches_the_terminal(tmp_path):
 
 def test_the_tour_states_the_band_its_codebase_figure_was_measured_at(tmp_path):
     """Ported from test_the_dry_run_states_the_band_it_was_measured_at. The
-    figure is modelled, and a reader cannot judge it without the spread."""
+    figure is modeled, and a reader cannot judge it without the spread."""
     for i in range(30):
         (tmp_path / f"m_{i:02d}.py").write_text("x" * 500, encoding="utf-8")
     out = _run(tmp_path, "tour", str(tmp_path)).stdout
