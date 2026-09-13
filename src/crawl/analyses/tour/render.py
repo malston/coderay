@@ -332,7 +332,7 @@ _BLOCK_CHROME = len(block_for("", "")) + len(BLOCK_JOIN)
 #: central correction and not a bound: one of them runs below 1.0, and the
 #: estimate reads low on the largest repository measured. Nothing that has to
 #: be safe rests on it -- the refusal prediction takes the ceiling instead.
-#: Re-measure the band quoted in format_dry_run_summary if this moves.
+#: Re-measure the 0.7x-2.3x band quoted in tour's prompt_plan note if this moves.
 SELECTION_SKEW = 2.0
 
 
@@ -395,16 +395,6 @@ def estimated_codebase_chars(previewed, root, budget, target=None):
     likely = min(budget, whole, target * mean_block * skew)
     return CodebaseEstimate(max(0, int(likely)), max(0, int(most)),
                             len(sizes), len(previewed))
-
-
-def _codebase_preview_text(chars):
-    """Filler standing in for the codebase inside a prompt being sized.
-
-    Only the length of this reaches anything: estimate_dry_run_cost measures
-    the prompts it lands in and discards them. estimated_codebase_chars is
-    what decides that length, so the content would be read and thrown away.
-    """
-    return "x" * chars
 
 def default_output_dir(repo_path, instructions):
     """Keyed on both repo name and lens, so re-running with a different

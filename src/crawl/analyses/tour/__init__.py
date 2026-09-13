@@ -116,8 +116,7 @@ def prompt_plan(args, crawled):
     """Five prompts. The file-selection prompt is sized from the manifest the
     crawl assembled. The other three carry the codebase bundle, which is built
     from files the model picks, so no pre-flight step can size it: they are
-    estimated from the same reader _codebase_preview_text uses, with a note
-    saying so (coderay-3le)."""
+    sized by estimated_codebase_chars, with a note saying so (coderay-3le)."""
     from .nodes import CHAPTER_RANGE, PROMPTS_DIR, load_instructions
     from .render import estimated_codebase_chars
     # A run bundles the target_files the model picks, not every readable file.
