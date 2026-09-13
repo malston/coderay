@@ -76,7 +76,7 @@ def test_the_committed_pages_carry_the_shared_visual_layer():
         assert "family=Inter" in page, f"{name} lost the web fonts"
         assert "highlight.min.js" in page, f"{name} lost syntax highlighting"
         assert "prefers-color-scheme: dark" in page, f"{name} lost dark mode"
-        assert "securityLevel: 'strict'" in page, f"{name} lost the mermaid sanitiser"
+        assert "securityLevel: 'strict'" in page, f"{name} lost the mermaid sanitizer"
 
 
 def test_the_committed_chapter_highlights_code_and_keeps_diagrams_separate():

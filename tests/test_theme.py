@@ -140,8 +140,8 @@ def test_every_head_asset_is_pinned_and_hash_checked():
     assert checked, "every head asset was exempted; the allowlist has swallowed the check"
 
 
-def test_head_assets_initialises_mermaid_at_strict():
-    """coderay-q2r.11 was a P1: 'loose' does not sanitise, and every diagram
+def test_head_assets_initializes_mermaid_at_strict():
+    """coderay-q2r.11 was a P1: 'loose' does not sanitize, and every diagram
     label on these pages is LLM-authored from the target repo's own files."""
     assert "securityLevel: 'strict'" in theme.HEAD_ASSETS
     assert "securityLevel: 'loose'" not in theme.HEAD_ASSETS
@@ -209,23 +209,25 @@ def test_the_dark_block_closes_every_style_sheet():
             f"{label} writes {tail.strip()[:60]!r} after the dark block, which would outrank it")
 
 
-def test_diagrams_follow_the_colour_scheme():
+def test_diagrams_follow_the_color_scheme():
     """A 'neutral' diagram is light artwork; on a dark page it reads as broken."""
     assert "prefers-color-scheme: dark" in theme.HEAD_ASSETS
     assert "'dark' : 'neutral'" in theme.HEAD_ASSETS
 
 
+# `grey` below is a CSS keyword, not prose: CSS defines both spellings and a
+# stylesheet may use either, so the pattern has to match both.
 # A color written out rather than taken from a token. The value side covers
 # more than hex on purpose: rgba() and the bare keywords are just as fixed, and
 # a light one leaves a bright band on a dark page exactly the same way. The
 # property side includes border, because a light rule on a dark surface is the
 # same defect drawn thinner.
-LITERAL_COLOUR = re.compile(
+LITERAL_COLOR = re.compile(
     r"#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?|oklch|oklab|lab|lch)\([^)]*\)"
     r"|\b(?:white|black|red|silver|gray|grey|whitesmoke|gainsboro|ivory)\b(?!-)")
 
 # Properties whose value may name a color word without painting one.
-NOT_A_COLOUR_PROPERTY = ("content", "font")
+NOT_A_COLOR_PROPERTY = ("content", "font")
 
 
 def _literal_in(body):
@@ -246,9 +248,9 @@ def _literal_in(body):
             continue
         prop, _, value = declaration.partition(":")
         prop = prop.strip()
-        if prop.startswith("--") or any(s in prop for s in NOT_A_COLOUR_PROPERTY):
+        if prop.startswith("--") or any(s in prop for s in NOT_A_COLOR_PROPERTY):
             continue
-        found = LITERAL_COLOUR.search(re.sub(r"url\([^)]*\)", "", value))
+        found = LITERAL_COLOR.search(re.sub(r"url\([^)]*\)", "", value))
         if found:
             return prop, found.group(0)
     return None
@@ -292,7 +294,7 @@ def test_the_dark_block_only_redefines_tokens():
         assert sel.endswith(":root"), f"the dark block styles {sel!r} rather than a token"
 
 
-def test_no_page_hardcodes_a_colour_that_dark_mode_cannot_reach():
+def test_no_page_hardcodes_a_color_that_dark_mode_cannot_reach():
     """Ink and surfaces both have to come from tokens.
 
     A literal light value leaves a bright band on a dark page; a literal dark
@@ -503,7 +505,7 @@ LIGHT_VALUE_HOLDS_IN_DARK = {
 }
 
 
-def _tokens_with_a_colour(css):
+def _tokens_with_a_color(css):
     """Every custom property in a :root block whose value names a color.
 
     A declaration ends at a semicolon or at the closing brace: CSS allows the
@@ -517,12 +519,12 @@ def _tokens_with_a_colour(css):
     return found
 
 
-def test_every_colour_token_is_answered_by_the_dark_scheme():
+def test_every_color_token_is_answered_by_the_dark_scheme():
     """A token declared light and never redefined ships its light value onto a
     dark page. Naming the ones that matter in a list goes stale the moment a
     token is added; deriving the set from TOKENS does not."""
-    light = _tokens_with_a_colour(theme.TOKENS)
-    dark = _tokens_with_a_colour(theme.DARK_TOKENS)
+    light = _tokens_with_a_color(theme.TOKENS)
+    dark = _tokens_with_a_color(theme.DARK_TOKENS)
     assert light, "no color tokens found in TOKENS; this check is not reading it"
     missing = sorted(set(light) - set(dark) - LIGHT_VALUE_HOLDS_IN_DARK)
     assert not missing, (
@@ -532,7 +534,7 @@ def test_every_colour_token_is_answered_by_the_dark_scheme():
 
 def test_the_light_value_allowlist_has_no_stale_entries():
     """An entry naming a token that no longer exists hides the next one."""
-    declared = set(_tokens_with_a_colour(theme.TOKENS))
+    declared = set(_tokens_with_a_color(theme.TOKENS))
     stale = sorted(LIGHT_VALUE_HOLDS_IN_DARK - declared)
     assert not stale, f"allowlist names tokens TOKENS does not declare: {stale}"
 
@@ -654,7 +656,7 @@ NETWORK_SPELLINGS = [
 
 @pytest.mark.parametrize("markup,description", NETWORK_SPELLINGS,
                          ids=[d for _, d in NETWORK_SPELLINGS])
-def test_every_way_a_page_reaches_the_network_is_recognised(markup, description):
+def test_every_way_a_page_reaches_the_network_is_recognized(markup, description):
     """Each of these fetches from a host. A checker that sees only some of them
     reports a page as self-contained when it is not."""
     assert network_refs(markup), f"{description} is not recognized as reaching the network"

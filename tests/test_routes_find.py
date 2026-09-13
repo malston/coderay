@@ -11,7 +11,7 @@ from crawl.analyses.interfaces import routes_find as rf
     "src/trpc/_router.ts", "pages/api/login.ts", "src/pages/api/login.tsx",
     "app/users/route.ts",
 ])
-def test_is_route_file_recognises_a_framework_convention(rel):
+def test_is_route_file_recognizes_a_framework_convention(rel):
     assert rf.is_route_file(rel) is True
 
 

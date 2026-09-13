@@ -739,7 +739,7 @@ def test_the_estimate_doc_quotes_the_real_crawl_constants():
 # ------------------------------------- honesty of what the report claims
 
 def test_tour_does_not_call_its_filtered_count_files_on_disk(tmp_path):
-    """list_files has already dropped every unrecognised extension, every skipped
+    """list_files has already dropped every unrecognized extension, every skipped
     directory and everything over the size ceiling, so its result is nowhere near
     what is on disk. A reader sizing a run takes the first row as the repo's size."""
     repo = tmp_path / "mixed_repo"

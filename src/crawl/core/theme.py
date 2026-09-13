@@ -54,7 +54,7 @@ HEAD_ASSETS = """<meta name="viewport" content="width=device-width, initial-scal
   // Disable auto-run SYNCHRONOUSLY, before DOMContentLoaded -- otherwise Mermaid
   // renders every diagram itself, and our loop below would re-process the
   // already-rendered SVG and wipe it.
-  // 'strict' sanitises LLM-authored diagram labels; see coderay-q2r.11.
+  // 'strict' sanitizes LLM-authored diagram labels; see coderay-q2r.11.
   var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   if (window.mermaid) mermaid.initialize({
     startOnLoad: false, theme: prefersDark ? 'dark' : 'neutral', securityLevel: 'strict' });

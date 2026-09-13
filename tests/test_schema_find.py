@@ -17,7 +17,7 @@ def _repo(tmp_path, files):
     ("schema.sql", "sql"),
     ("app/models.py", "models"),
 ])
-def test_find_schema_recognises_each_convention(tmp_path, rel, kind):
+def test_find_schema_recognizes_each_convention(tmp_path, rel, kind):
     repo = _repo(tmp_path, {rel: "model User {}\n"})
     found = sf.find_schema(repo)
     assert found["kind"] == kind
