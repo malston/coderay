@@ -59,11 +59,11 @@ contain their own braces, survive untouched.
 **Slot.** A `{name}` placeholder in a template. Three kinds exist, and the
 difference matters for every question in this document:
 
-* *Crawled* slots carry text the crawl step built from the target repository.
+- _Crawled_ slots carry text the crawl step built from the target repository.
   Their size scales with the repository.
-* *Model* slots carry the output of an earlier LLM call in the same run. Their
+- _Model_ slots carry the output of an earlier LLM call in the same run. Their
   size cannot be known before the run happens.
-* *Small* slots carry a number or a short label, such as a chapter index.
+- _Small_ slots carry a number or a short label, such as a chapter index.
 
 **House style.** One shared block of writing rules at
 `src/crawl/core/prompts/house-style.md`, plus the evidence rules beside it at
@@ -150,27 +150,38 @@ is edited; reproduce them with the scripts named at the end.
 
 ## tour
 
-Five nodes. Reads 62 source files on this repository. Builds a *manifest*, which
+Five nodes. Reads 62 source files on this repository. Builds a _manifest_, which
 is the first 800 characters of each file, and asks the model which files matter.
 The files the model picks become the bundle that the other three prompts carry.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `select-files.md` | 1,738 | no | 44,543 (manifest) | 46,281 | 1 |
-| `identify-abstractions.md` | 1,465 | no | bundle | see note | 1 |
-| `analyze-relationships.md` | 680 | no | bundle | see note | 1 |
-| `write-chapter.md` | 3,288 | yes | bundle | see note | once per chapter |
+| template                   | shell | house | crawled           | per call | fires            |
+| -------------------------- | ----- | ----- | ----------------- | -------- | ---------------- |
+| `select-files.md`          | 1,738 | no    | 44,543 (manifest) | 46,281   | 1                |
+| `identify-abstractions.md` | 1,465 | no    | bundle            | see note | 1                |
+| `analyze-relationships.md` | 680   | no    | bundle            | see note | 1                |
+| `write-chapter.md`         | 3,288 | yes   | bundle            | see note | once per chapter |
 
 Note: the text tour's crawl assembles is the manifest, 44,543 characters here.
 It is not the bundle.
- The bundle is built in `SmartCrawl.post` out of the files
+The bundle is built in `SmartCrawl.post` out of the files
 the model picked, and on this repository `target_files` resolves to 20 of the 62
 found. No preview can know which 20. Sizing tour's last three prompts therefore
-needs an estimate rather than a measurement. The existing estimator at
-`src/crawl/analyses/tour/render.py:336` reads files up to the budget and returns
-547,578 characters for this repository, which is close to every readable file.
-Whether that is a fair stand-in for 20 files is an open question, tracked as
-`coderay-3le`.
+needs an estimate rather than a measurement.
+
+`estimated_codebase_chars` in `src/crawl/analyses/tour/render.py:354` is that
+estimator. Sizing every readable file, the way the original estimator did,
+overstated the real bundle by 1.2x to 5.8x across five recorded runs, worst on
+the mid-size repositories and closest on one large enough that both figures
+were clamped at the budget (`coderay-3le`). The estimator now returns two
+numbers instead of one: `likely`, what a run is expected to send, and `most`,
+the ceiling it cannot exceed. A cost figure should read `likely`; a refusal
+prediction has to read `most`, because a guard whose job is to warn before a
+run is refused must not be the thing that goes quiet. `SELECTION_SKEW = 2.0`
+is the measured central correction for the model's pick running heavier than
+a size-blind one of the same count (0.8x to 2.4x across four uncapped runs);
+it applies only where the target covers fewer files than exist. Re-measured
+against the shipped code, the estimate lands between 0.7x and 2.3x of the
+real bundle across the same five runs, and the ceiling held on every one.
 
 The chapter count is the model's answer from `identify-abstractions.md`, whose
 prompt asks for 5 to 10. `CHAPTER_RANGE` in `tour/nodes.py` holds that range,
@@ -188,12 +199,12 @@ Five nodes. Maps files to six layers (route, middleware, handler, service,
 database, response) and samples them into one bundle of 5,988 characters here.
 All three prompts carry the same bundle.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `pipeline.md` | 5,501 | yes | 5,988 | 11,489 | 1 |
-| `layer-code.md` | 4,931 | yes | 5,988 | 10,919 | 1 |
-| `trace.md` | 5,605 | yes | 5,988 | 11,593 | 1 |
-| shared overview | 3,351 | voice only | 0 | 3,351 | 1 |
+| template        | shell | house      | crawled | per call | fires |
+| --------------- | ----- | ---------- | ------- | -------- | ----- |
+| `pipeline.md`   | 5,501 | yes        | 5,988   | 11,489   | 1     |
+| `layer-code.md` | 4,931 | yes        | 5,988   | 10,919   | 1     |
+| `trace.md`      | 5,605 | yes        | 5,988   | 11,593   | 1     |
+| shared overview | 3,351 | voice only | 0       | 3,351    | 1     |
 
 ## architecture
 
@@ -202,12 +213,12 @@ dependencies, and software development kit (SDK) import lines into one bundle of
 1,575 characters here. The `inventory` prompt runs first, and its numbered node
 list is reused by the two after it, so all three name the same graph.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `inventory.md` | 5,929 | yes | 1,575 | 7,504 | 1 |
-| `tech-stack.md` | 5,291 | yes | 1,575 plus inventory | 6,866 plus | 1 |
-| `trace-request.md` | 5,177 | yes | 1,575 plus inventory | 6,752 plus | 1 |
-| shared overview | 3,351 | voice only | 0 | 3,351 | 1 |
+| template           | shell | house      | crawled              | per call   | fires |
+| ------------------ | ----- | ---------- | -------------------- | ---------- | ----- |
+| `inventory.md`     | 5,929 | yes        | 1,575                | 7,504      | 1     |
+| `tech-stack.md`    | 5,291 | yes        | 1,575 plus inventory | 6,866 plus | 1     |
+| `trace-request.md` | 5,177 | yes        | 1,575 plus inventory | 6,752 plus | 1     |
+| shared overview    | 3,351 | voice only | 0                    | 3,351      | 1     |
 
 ## interfaces
 
@@ -216,13 +227,13 @@ them into 2,837 characters here. `EndpointSequence` makes two calls: one picks
 the endpoint and its source files, and one draws the diagram from them. The pick
 uses `_PICK_PROMPT`, a string constant in `nodes.py` rather than a file on disk.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `api-menu.md` | 5,426 | yes | 2,837 | 8,263 | 1 |
-| `trace-action.md` | 5,348 | yes | 2,837 | 8,185 | 1 |
-| `_PICK_PROMPT` (inline) | 602 | no | 2,837 plus menu | 3,439 plus | 1 |
-| `endpoint-sequence.md` | 6,155 | yes | 2,837 plus handler source | 8,992 plus | 1 |
-| shared overview | 3,351 | voice only | 0 | 3,351 | 1 |
+| template                | shell | house      | crawled                   | per call   | fires |
+| ----------------------- | ----- | ---------- | ------------------------- | ---------- | ----- |
+| `api-menu.md`           | 5,426 | yes        | 2,837                     | 8,263      | 1     |
+| `trace-action.md`       | 5,348 | yes        | 2,837                     | 8,185      | 1     |
+| `_PICK_PROMPT` (inline) | 602   | no         | 2,837 plus menu           | 3,439 plus | 1     |
+| `endpoint-sequence.md`  | 6,155 | yes        | 2,837 plus handler source | 8,992 plus | 1     |
+| shared overview         | 3,351 | voice only | 0                         | 3,351      | 1     |
 
 `endpoint-sequence.md` carries the route text as `{routes}`, truncated to `ROUTES_CAP`,
 which is 60,000, in this one prompt, plus `{handler_source}`, which holds whatever
@@ -235,13 +246,13 @@ tour's bundle cannot.
 Six nodes. Finds one schema file by convention, 797 characters here, and the
 migration directory with the most timestamped entries.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `schema-tour.md` | 5,581 | yes | 797 | 6,378 | 1 |
-| `trace-flows.md` | 5,098 | yes | 797 | 5,895 | 1 |
-| `table-deep-dive.md` | 4,629 | yes | 797 | 5,426 | once per 4 tables |
-| `migration-acts.md` | 5,158 | yes | 104 (names) | 5,262 | 0 or 1 |
-| shared overview | 3,351 | voice only | 0 | 3,351 | 1 |
+| template             | shell | house      | crawled     | per call | fires             |
+| -------------------- | ----- | ---------- | ----------- | -------- | ----------------- |
+| `schema-tour.md`     | 5,581 | yes        | 797         | 6,378    | 1                 |
+| `trace-flows.md`     | 5,098 | yes        | 797         | 5,895    | 1                 |
+| `table-deep-dive.md` | 4,629 | yes        | 797         | 5,426    | once per 4 tables |
+| `migration-acts.md`  | 5,158 | yes        | 104 (names) | 5,262    | 0 or 1            |
+| shared overview      | 3,351 | voice only | 0           | 3,351    | 1                 |
 
 Two things here catch out anyone estimating cost.
 
@@ -251,7 +262,7 @@ core tables sends this prompt 8 times, each carrying the full schema text again.
 
 `migration-acts.md` fires zero times below `MIGRATION_FLOOR`, which is 4. uigen
 has 3 migrations, so on this repository that prompt is never built and never
-paid for. It also carries the migration *names* rather than the schema, which is
+paid for. It also carries the migration _names_ rather than the schema, which is
 why the assembled length for this analysis covers the schema text alone.
 
 ## git-history
@@ -262,12 +273,12 @@ record, and the prompt text is assembled downstream in `NameEras.prep` and
 `ProfileEras.prep`, with diffs fetched later still. Measured against
 `~/code/coderay`: 347 commits, 9 bulk additions, and 3 bulk deletions.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `name-eras.md` | 3,827 | no | 4,352 (summaries) | 8,179 | 1 |
-| `profile-era.md` | 3,417 | no | 47,982 at most | 51,399 | once per era |
-| `graveyard-entry.md` | 6,031 | yes | 12,000 | 18,031 | once per grave, at most `max_graves` |
-| shared overview | 3,351 | voice only | 0 | 3,351 | 1 |
+| template             | shell | house      | crawled           | per call | fires                                |
+| -------------------- | ----- | ---------- | ----------------- | -------- | ------------------------------------ |
+| `name-eras.md`       | 3,827 | no         | 4,352 (summaries) | 8,179    | 1                                    |
+| `profile-era.md`     | 3,417 | no         | 47,982 at most    | 51,399   | once per era                         |
+| `graveyard-entry.md` | 6,031 | yes        | 12,000            | 18,031   | once per grave, at most `max_graves` |
+| shared overview      | 3,351 | voice only | 0                 | 3,351    | 1                                    |
 
 `name-eras.md` carries four summaries built from the whole log: a commit
 heatmap, a pivot summary, and one summary each for bulk additions and bulk
@@ -293,12 +304,12 @@ out. On uigen that kept all 62 files and dropped none, assembling 557,285
 characters. All four prompts carry that same bundle, and none of them carries
 the house style block.
 
-| template | shell | house | crawled | per call | fires |
-|---|---|---|---|---|---|
-| `pain-scene.md` | 1,571 | no | 557,285 | 558,856 | 1 |
-| `variant-sentence.md` | 1,856 | no | 557,285 | 559,141 | 1 |
-| `competitive-positioning.md` | 4,628 | no | 557,285 | 561,913 | 1 |
-| `surprises-and-absences.md` | 3,246 | no | 557,285 | 560,531 | 1 |
+| template                     | shell | house | crawled | per call | fires |
+| ---------------------------- | ----- | ----- | ------- | -------- | ----- |
+| `pain-scene.md`              | 1,571 | no    | 557,285 | 558,856  | 1     |
+| `variant-sentence.md`        | 1,856 | no    | 557,285 | 559,141  | 1     |
+| `competitive-positioning.md` | 4,628 | no    | 557,285 | 561,913  | 1     |
+| `surprises-and-absences.md`  | 3,246 | no    | 557,285 | 560,531  | 1     |
 
 This analysis has no shared overview node.
 
@@ -389,18 +400,18 @@ uv run python -m crawl.cli estimate-token-usage <analysis> <repo_path>
 dollars. Each analysis builds its own list of prompts in a `prompt_plan(args,
 crawled)` beside its `crawl(args)` and `preview(args, crawled=None)`, and
 `crawl/core/estimate.py` does the arithmetic once for all seven.
- Every count the model decides is held as a
+Every count the model decides is held as a
 constant beside its analysis, pinned by `tests/test_call_bounds.py` to the
 prompt or flag that sets it.
 
 ## Where to look next
 
-* `src/crawl/core/estimate.py` -- the `Prompt` record and what the estimate
+- `src/crawl/core/estimate.py` -- the `Prompt` record and what the estimate
   reports.
-* `src/crawl/core/llm.py` -- `read_prompt` and `fill`, twenty lines that explain
+- `src/crawl/core/llm.py` -- `read_prompt` and `fill`, twenty lines that explain
   most of this document.
-* `src/crawl/core/preview.py` -- the `Preview` shape and what each key promises.
-* `tests/test_prompts.py` -- the rules a template has to satisfy, including
+- `src/crawl/core/preview.py` -- the `Preview` shape and what each key promises.
+- `tests/test_prompts.py` -- the rules a template has to satisfy, including
   which templates may carry the house style slot.
-* `CLAUDE.md` -- the full conventions list, including why LLM output goes
+- `CLAUDE.md` -- the full conventions list, including why LLM output goes
   through `yaml_call` and `json_call` rather than a local parse.
