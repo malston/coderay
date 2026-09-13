@@ -157,7 +157,14 @@ def dir_month_counts(commits, depth=2):
 
 
 def _top_dirs(counts, k):
-    return sorted(counts, key=lambda d: sum(counts[d].values()), reverse=True)[:k]
+    """The k busiest directories, ties broken by name.
+
+    `counts` is keyed in the order `dir_month_counts` first saw each directory,
+    which comes from iterating a set and so varies between processes. Without
+    the name in the key, a stable sort settles ties by that order and the same
+    repository yields a different summary run to run (coderay-cxi).
+    """
+    return sorted(counts, key=lambda d: (-sum(counts[d].values()), d))[:k]
 
 
 def heatmap_summary(commits, top_k=25, depth=2):

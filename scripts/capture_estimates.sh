@@ -2,14 +2,14 @@
 # Record `crawl estimate-token-usage` output for every analysis against every
 # named repository, one file per pair, so two captures can be diffed.
 #
-# Use it around any change that claims to move no number the command prints:
+# Use it whenever you expect a change to leave the estimate output untouched:
 # capture before, capture after, `diff -r` the two directories. A difference is
 # a defect in the change until shown otherwise.
 #
-# Every capture runs under PYTHONHASHSEED=0. git-history's summaries vary with
-# the hash seed (coderay-e2m), so an unpinned pair differs by a few tokens on an
-# unchanged repository and hides whatever you were looking for. The pin is the
-# script's job, not the caller's; tests/test_capture_estimates.py holds it to that.
+# Every capture runs under PYTHONHASHSEED=0, so hash order can never be the
+# reason two captures disagree. No crawler is known to depend on the hash seed;
+# the pin means a capture never has to establish that. It is the script's job,
+# not the caller's; tests/test_capture_estimates.py holds it to that.
 #
 # Usage: scripts/capture_estimates.sh <out-dir> <repo> [<repo> ...]
 # Output: <out-dir>/<analysis>__<repo-basename>.txt holds stdout, the report;
