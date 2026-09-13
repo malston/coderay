@@ -61,6 +61,12 @@ NO_SURFACE = ("No route/surface files found. This analysis expects a web API "
 
 
 class FindRoutes(Node):
+    """The crawl step, and the only node here that reads the repository. Finds
+    entry-point files by framework convention, plus any Go file whose text
+    registers handlers, and concatenates them aggregators first so a budget
+    trims single handlers rather than the map (routes_find). Stops the run
+    before any paid call when nothing was found. Writes `routes`,
+    `route_files` and the subset that fit as `route_files_read`."""
     def prep(self, shared):
         return shared["repo_path"], shared.get("codebase_budget", rf.DEFAULT_MAX_CHARS)
 
@@ -82,6 +88,11 @@ class FindRoutes(Node):
 
 
 class ApiMenu(Node):
+    """The first LLM pass. Asks for every endpoint grouped by feature, sized
+    against the largest group, with an opener and an optional short tour of the
+    groups that say most about the product. The group names feed TraceActions
+    and the endpoint pick. Writes `menu_md`, `opener`, `groups_md`, `tour_md`
+    and `group_names`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -106,6 +117,9 @@ class ApiMenu(Node):
 
 
 class TraceActions(Node):
+    """One LLM call. Given the route surface and ApiMenu's group names, follows
+    one user gesture across service lanes as a flow card per action. Writes
+    `flows_md`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 

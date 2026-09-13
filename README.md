@@ -8,7 +8,7 @@ Seven analyses, each implemented as a [PocketFlow](https://github.com/The-Pocket
 
 ### Tour
 
-A five-stage pipeline (SmartCrawl, ExtractGraph, Analyze, Relate, WriteChapters):
+A five-stage pipeline ([SmartCrawl](src/crawl/analyses/tour/nodes.py), [ExtractGraph](src/crawl/analyses/tour/nodes.py), [Analyze](src/crawl/analyses/tour/nodes.py), [Relate](src/crawl/analyses/tour/nodes.py), [WriteChapters](src/crawl/analyses/tour/nodes.py)); each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#tour):
 
 - [`src/crawl/analyses/tour/`](src/crawl/analyses/tour/) -- the multi-chapter analysis. SmartCrawl, Analyze, and Relate parse structured YAML output and retry on a bad response (`crawl.core.yaml_call`); WriteChapters calls the LLM directly and retries via PocketFlow's own `Node(max_retries=3)`.
 - [`src/crawl/analyses/tour/prompts/`](src/crawl/analyses/tour/prompts/) -- the prompt template each stage sends to the LLM, one file per stage.
@@ -17,7 +17,7 @@ A five-stage pipeline (SmartCrawl, ExtractGraph, Analyze, Relate, WriteChapters)
 
 ### Backend
 
-A five-stage pipeline (BuildBundle, Pipeline, LayerCode, Trace, OverviewNode) that maps a server-side backend into six layers (route, middleware, handler, service, database, response) and shows the request flow through them:
+A five-stage pipeline ([BuildBundle](src/crawl/analyses/backend/nodes.py), [Pipeline](src/crawl/analyses/backend/nodes.py), [LayerCode](src/crawl/analyses/backend/nodes.py), [Trace](src/crawl/analyses/backend/nodes.py), [OverviewNode](src/crawl/core/nodes.py)) that maps a server-side backend into six layers (route, middleware, handler, service, database, response) and shows the request flow through them; each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#backend):
 
 - Builds a bundle describing the repository structure at each layer.
 - Renders three views: the pipeline with a file count per layer, code snippets showing how each layer connects to the others, and a trace of a single request through all six layers.
@@ -27,7 +27,7 @@ A five-stage pipeline (BuildBundle, Pipeline, LayerCode, Trace, OverviewNode) th
 
 ### Architecture
 
-A five-stage pipeline (BuildBundle, Inventory, TechStack, TraceRequest, OverviewNode) that maps a multi-service system: the programs it runs, the services it rents, and the wires between them:
+A five-stage pipeline ([BuildBundle](src/crawl/analyses/architecture/nodes.py), [Inventory](src/crawl/analyses/architecture/nodes.py), [TechStack](src/crawl/analyses/architecture/nodes.py), [TraceRequest](src/crawl/analyses/architecture/nodes.py), [OverviewNode](src/crawl/core/nodes.py)) that maps a multi-service system: the programs it runs, the services it rents, and the wires between them; each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#architecture):
 
 - Overlays four sources that no single file holds together: process declarations (compose, Kubernetes manifests, `Procfile`, platform config), environment variable names from `.env` files, the union of dependencies declared across `package.json`, `go.mod`, `pyproject.toml`, and `requirements.txt`, and Terraform. `git grep` reports which files import which SDK, as proof a connection is live rather than merely configured. It records the file and the SDK name only, never the source line, since a matched constructor can hold a hardcoded token. Credential values are stripped before the bundle leaves the machine, including Kubernetes `name`/`value` env pairs, and a bundle that hit its size cap says so rather than stopping mid-file.
 - Renders three views: every node sorted into four bands (run, rent, call, client), the real technology behind each box's label, and one request traced hop by hop with its variants.
@@ -39,7 +39,7 @@ A five-stage pipeline (BuildBundle, Inventory, TechStack, TraceRequest, Overview
 
 ### Interfaces
 
-A five-stage pipeline (FindRoutes, ApiMenu, TraceActions, EndpointSequence, OverviewNode) that reads a product's API surface at three levels of zoom:
+A five-stage pipeline ([FindRoutes](src/crawl/analyses/interfaces/nodes.py), [ApiMenu](src/crawl/analyses/interfaces/nodes.py), [TraceActions](src/crawl/analyses/interfaces/nodes.py), [EndpointSequence](src/crawl/analyses/interfaces/nodes.py), [OverviewNode](src/crawl/core/nodes.py)) that reads a product's API surface at three levels of zoom; each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#interfaces):
 
 - Collects the files that declare entry points by framework convention: Rails `config/routes.rb`, Django `urls.py`, Express and Fastify routers, Next.js `pages/api/` and `app/**/route.ts`, tRPC, GraphQL, and gRPC schemas, and any Go file whose text registers handlers, since Go has no route-file name. Manifests and aggregators are read first, so a size cap trims single handlers rather than the map.
 - Renders four views: every endpoint grouped by feature and sized against the biggest group, a short tour of the groups that say the most about the product, one user gesture traced across service lanes, and a message-by-message sequence diagram of a single endpoint. The tour is omitted rather than rendered empty when the model writes none.
@@ -49,7 +49,7 @@ A five-stage pipeline (FindRoutes, ApiMenu, TraceActions, EndpointSequence, Over
 
 ### Schema
 
-A six-stage pipeline (FindSchema, SchemaTour, TraceFlows, TableDeepDive, MigrationActs, OverviewNode) that reads a database schema as a map of the business:
+A six-stage pipeline ([FindSchema](src/crawl/analyses/schema/nodes.py), [SchemaTour](src/crawl/analyses/schema/nodes.py), [TraceFlows](src/crawl/analyses/schema/nodes.py), [TableDeepDive](src/crawl/analyses/schema/nodes.py), [MigrationActs](src/crawl/analyses/schema/nodes.py), [OverviewNode](src/crawl/core/nodes.py)) that reads a database schema as a map of the business; each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#schema):
 
 - Finds the schema by convention in priority order: Prisma `schema.prisma`, Rails `db/schema.rb`, a dumped `schema.sql`, the Django and SQLAlchemy `models.py` files concatenated, or, for a Go service that migrates in code, the DDL inside its `.go` string literals. `--schema path/to/file` overrides the search. The schema goes into every deep-dive batch, so a total size budget caps how many files are included and records when it truncated.
 - Renders four views: the schema told as a story with an ER diagram, one user action traced across tables, the columns and indexes of the core tables, and the migration history clustered into product eras.
@@ -59,7 +59,7 @@ A six-stage pipeline (FindSchema, SchemaTour, TraceFlows, TableDeepDive, Migrati
 
 ### Git history
 
-A five-stage pipeline (FetchHistory, NameEras, ProfileEras, Graveyard, OverviewNode) that reads a product's story out of its commit log:
+A five-stage pipeline ([FetchHistory](src/crawl/analyses/git_history/nodes.py), [NameEras](src/crawl/analyses/git_history/nodes.py), [ProfileEras](src/crawl/analyses/git_history/nodes.py), [Graveyard](src/crawl/analyses/git_history/nodes.py), [OverviewNode](src/crawl/core/nodes.py)) that reads a product's story out of its commit log; each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#git-history):
 
 - Compresses the whole history into a directory-by-month survey, then asks the model to name three to five eras from it. Each era is then profiled one at a time, in order, so a later era can be contrasted with the ones before it.
 - The graveyard reads the biggest deletions: the features the team built and later removed. It skips vendored and build churn so `node_modules/` does not bury the real ones. `--max-graves` and `--grave-min-files` tune it.
@@ -68,7 +68,7 @@ A five-stage pipeline (FetchHistory, NameEras, ProfileEras, Graveyard, OverviewN
 
 ### Product intent
 
-A five-stage pipeline (FetchRepo, PainScene, VariantSentence, CompetitivePositioning, SurprisesAndAbsences) that reverse-engineers the product story from the source:
+A five-stage pipeline ([FetchRepo](src/crawl/analyses/product_intent/nodes.py), [PainScene](src/crawl/analyses/product_intent/nodes.py), [VariantSentence](src/crawl/analyses/product_intent/nodes.py), [CompetitivePositioning](src/crawl/analyses/product_intent/nodes.py), [SurprisesAndAbsences](src/crawl/analyses/product_intent/nodes.py)) that reverse-engineers the product story from the source; each node's prompt is measured in [docs/prompt-anatomy.md](docs/prompt-anatomy.md#product-intent):
 
 - Writes the pain scene a user is in before the product exists, and the one-sentence "It's X, but Y" variant that passes the reproduce-it test.
 - Positions the product against its real competitors in a side-by-side table, with what it gives up, what it gets, and why incumbents cannot copy the move.

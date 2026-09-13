@@ -36,6 +36,11 @@ def empty_bundle_reason(counts):
 
 
 class BuildBundle(Node):
+    """The crawl step, and the only node here that reads the repository. Walks
+    the repo, classifies files into the six layers by name, and samples an equal
+    share of the budget per layer into one bundle (backend_crawl). Stops the run
+    before any paid call when nothing matched. Writes `codebase`, `layer_counts`
+    and `bundle_files`."""
     def prep(self, shared):
         return shared["repo_path"], shared.get("codebase_budget", bc.DEFAULT_MAX_CHARS)
 
@@ -59,6 +64,9 @@ class BuildBundle(Node):
 
 
 class Pipeline(Node):
+    """One LLM call. Asks for one card per layer describing how a request moves
+    through it, with a Mermaid diagram of the six layers. Writes `pipeline_md`
+    and `pipeline_diagram`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -79,6 +87,8 @@ class Pipeline(Node):
 
 
 class LayerCode(Node):
+    """One LLM call. Asks for the code at each layer boundary, marking the layers
+    the team built in a non-standard way. Writes `layercode_md`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -97,6 +107,9 @@ class LayerCode(Node):
 
 
 class Trace(Node):
+    """One LLM call. Follows one request through all six layers and names where
+    state changes. Writes `trace_md` and the endpoint it chose as
+    `trace_endpoint`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
