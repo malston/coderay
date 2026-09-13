@@ -115,7 +115,7 @@ Every analysis takes `--out <dir>` to choose where the report goes. Without it, 
 
 ### Which analysis do I want?
 
-Two of these overlap in name and not in what they read, so it is worth saying which is which.
+Two of these share a word and read different things.
 
 `crawl tour --instructions architecture-review` and `crawl architecture` are different pipelines. The tour picks around twenty source files, extracts the abstractions from them, and writes one chapter per abstraction; the `architecture-review` style tells the model to write those chapters for a tech lead, naming the design decision behind each abstraction, the alternatives not taken, what breaks under load, and where the debt is. It is about one codebase's internal design, read from its source. `crawl architecture` reads compose files, Kubernetes manifests, `.env` variable names, dependency manifests and Terraform, and draws the system map: what the repository runs, what it rents, and the wires between them, with one request traced hop by hop. It reads almost no application code.
 

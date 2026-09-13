@@ -74,9 +74,9 @@ JSON or YAML carries no such slot and writes its own instructions. Nine of the
 twenty-four templates are in that second group. `tests/test_prompts.py` pins
 which is which, so adding a slot to the wrong template fails the suite.
 
-**Crawl result.** What an analysis's `crawl(args)` returns. Each shape is
-private to its own analysis -- a bundle and its stats, a schema record, a commit
-record, `SmartCrawl`'s `shared` -- and only that analysis's `preview` and
+**Crawl result.** What an analysis's `crawl(args)` returns: a bundle and its
+stats, a schema record, a commit record, `SmartCrawl`'s `shared`. Each shape is
+private to its own analysis, and only that analysis's `preview` and
 `prompt_plan` read it. The command runs `crawl` once and hands the result to
 both, so the repository is read once (coderay-lfd).
 
@@ -87,8 +87,8 @@ network. It reports counts, the file lists behind those counts, and up to two
 fixed keys: `included` and `dropped`, both repo-relative paths. A key is absent,
 never zero, where a crawler computes no such quantity. Six of the seven
 analyses report both; `git-history` reports neither, for the reason given in its
-section below. It describes a crawl to a human and does nothing else -- the
-token estimate reads the crawl result, not this. The command
+section below. It describes a crawl to a human and does nothing else; the
+token estimate reads the crawl result instead. The command
 `crawl estimate-token-usage <analysis> <repo>` prints it.
 
 **Budget.** A character cap on how much repository text reaches the prompts.

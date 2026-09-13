@@ -29,14 +29,14 @@ Use `uv run pytest`, not a bare `pytest`. A bare interpreter can resolve the edi
 
 ### What the suite holds
 
-Some tests pin things a contributor would not expect, and the failure they produce looks like a regression when it is the check doing its job:
+Some tests pin things a contributor would not expect, and their failures look like regressions:
 
-* **Golden render fixtures.** `tests/fixtures/golden/<analysis>/` pins the exact HTML and markdown each card-family and bespoke-renderer analysis produces for a fixed input; `tests/fixtures/golden_tour/` does the same for the tour. A deliberate change to a renderer, a theme token or a section definition fails these. Diff the output, confirm the change is the one you meant, then regenerate with `uv run scripts/regen_golden.py <analysis>` or `uv run scripts/regen_tour_golden.py`. Never regenerate to silence a failure you cannot explain.
-* **Documentation parity.** `tests/test_estimate_token_usage.py` asserts that the analysis conventions in `CLAUDE.md` and `AGENTS.md` are word-for-word identical, and that the README's `estimate-token-usage` section names every analysis and matches the command's real output. Edit one copy and the test tells you about the other.
-* **Network and integrity.** `tests/test_theme.py` fails on any external reference a rendered page would fetch beyond the pinned CDN script tags, and `tests/test_cdn_integrity.py` checks those tags' SRI hashes. A `url()` in CSS or an `<img>` from repo text is caught here.
-* **Prompt templates.** `tests/test_prompts.py` pins which templates carry the `{house_style}` slot and which do not, and `tests/test_call_bounds.py` pins every call count the model decides to the prompt or flag that sets it.
+* Golden render fixtures: `tests/fixtures/golden/<analysis>/` pins the exact HTML and markdown each card-family and bespoke-renderer analysis produces for a fixed input; `tests/fixtures/golden_tour/` does the same for the tour. A deliberate change to a renderer, a theme token or a section definition fails these. Diff the output, confirm the change is the one you meant, then regenerate with `uv run scripts/regen_golden.py <analysis>` or `uv run scripts/regen_tour_golden.py`. Never regenerate to silence a failure you cannot explain.
+* Documentation parity: `tests/test_estimate_token_usage.py` asserts that the analysis conventions in `CLAUDE.md` and `AGENTS.md` are word-for-word identical, and that the README's `estimate-token-usage` section names every analysis and matches the command's real output. Edit one copy and the test tells you about the other.
+* Network and integrity: `tests/test_theme.py` fails on any external reference a rendered page would fetch beyond the pinned CDN script tags, and `tests/test_cdn_integrity.py` checks those tags' SRI hashes. A `url()` in CSS or an `<img>` from repo text is caught here.
+* Prompt templates: `tests/test_prompts.py` pins which templates carry the `{house_style}` slot and which do not, and `tests/test_call_bounds.py` pins every call count the model decides to the prompt or flag that sets it.
 
-## Scripts for the work in between
+## Development scripts
 
 * `uv run scripts/prompt_anatomy.py <repo>` measures what every prompt in every analysis sends: the fixed template cost, the repository text it carries, and how often it fires. Run it after editing a prompt template and refresh the tables in `docs/prompt-anatomy.md` from it. `--dump <template>` prints one prompt with its slots filled.
 * `scripts/capture_estimates.sh <out-dir> <repo>...` records `crawl estimate-token-usage` output for every analysis against every repo you name. Capture before a change, capture after, `diff -r` the two directories. Use it for any change that claims to move no number the command prints. It pins `PYTHONHASHSEED` itself, because git-history's summaries vary with the seed.

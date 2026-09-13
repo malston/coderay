@@ -1,6 +1,6 @@
 # Working an epic unattended
 
-This is a Claude Code workflow for this repository, not a step in contributing to it. It needs Claude Code, `bd` and `gh auth status` working; a contributor without those can ignore this file.
+This describes a Claude Code workflow for this repository. It needs Claude Code, `bd` and `gh auth status` working, and a contributor without them can skip it.
 
 The `/epic-loop` skill in `.claude/skills/epic-loop/SKILL.md` lets Claude Code work every open child of an epic on its own. Each child gets a worktree under `.claude/worktrees/`, a failing test first, a pull request, a review from a fresh-context subagent, and either a merge or a hand-off to you. Design and keep-or-delete questions get a written recommendation and a `human` tag instead of a decision.
 
