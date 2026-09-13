@@ -60,7 +60,7 @@ A tour analyses a small selection of a repository. It arrives at that selection 
 | 2. The preview manifest | 1,250 | The first 800 chars of each file, until a 1,000,000-char budget is spent                                   |
 | 3. The selection        | ~50   | The LLM picks from the manifest; those files are read whole. Needs a model, so the preview stops before it |
 
-Step 1 counts what the crawler kept. [`list_files`](../src/crawl/core/files.py) drops unrecognised extensions, skipped directories (`node_modules`, `.git`, `dist`, vendored trees), and files over 500 KB before it returns. `Source files found` is the count that survives all three filters, so it runs well below the file count of the folder itself.
+Step 1 counts what the crawler kept. [`list_files`](../src/crawl/core/files.py) drops unrecognized extensions, skipped directories (`node_modules`, `.git`, `dist`, vendored trees), and files over 500 KB before it returns. `Source files found` is the count that survives all three filters, so it runs well below the file count of the folder itself.
 
 To ask the model which files matter, `SmartCrawl.prep` in [`src/crawl/analyses/tour/nodes.py`](../src/crawl/analyses/tour/nodes.py) builds one block of text holding the first 800 characters of each file, enough to show the imports, the class names, and the opening docstring. That block fills the `{manifest}` slot in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md) and goes out as the selection prompt. It lives in memory for the length of that one call.
 

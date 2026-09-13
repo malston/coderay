@@ -300,9 +300,9 @@ def redact_secret_files(diff_text):
 def _hunk_paths(header, hunk):
     """Every path a hunk header names, spaces intact.
 
-    git never quotes a space, so `diff --git a/x y b/x y` cannot be tokenised;
+    git never quotes a space, so `diff --git a/x y b/x y` cannot be tokenized;
     splitting on the last ` b/` recovers both sides whole, and a combined
-    (`--cc`) header carries its one path as the rest of the line. The tokenised
+    (`--cc`) header carries its one path as the rest of the line. The tokenized
     form stays as a fallback.
     """
     first = hunk.split("\n", 1)[0]

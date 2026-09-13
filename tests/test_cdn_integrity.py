@@ -97,8 +97,8 @@ def test_the_shared_mermaid_build_carries_exactly_one_hash():
 
 
 @pytest.mark.parametrize("label", sorted(_sources()))
-def test_every_renderer_initialises_mermaid_at_strict(label):
-    """coderay-q2r.11 was a P1: 'loose' does not sanitise, and every diagram
+def test_every_renderer_initializes_mermaid_at_strict(label):
+    """coderay-q2r.11 was a P1: 'loose' does not sanitize, and every diagram
     label on these pages is LLM-authored from the target repo's own files.
 
     Mermaid reads the element's textContent, which the browser has already

@@ -110,12 +110,12 @@ def test_section_intro_comes_from_the_overview():
 
 
 def test_mermaid_runs_at_security_level_strict():
-    """LLM-authored diagram labels must be sanitised by mermaid itself.
+    """LLM-authored diagram labels must be sanitized by mermaid itself.
 
     Escaping the diagram into the HTML source is not enough on its own:
     mermaid reads the element back out of textContent, which the browser has
     already decoded to the raw characters. securityLevel decides what happens
-    next, and 'loose' does not sanitise. Every renderer takes its setting from
+    next, and 'loose' does not sanitize. Every renderer takes its setting from
     the one initialization in crawl.core.theme, so this holds them all at once.
     Deliberate divergence from the port source, was coderay-q2r.11.
     """

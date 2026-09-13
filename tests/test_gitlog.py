@@ -441,7 +441,7 @@ def test_bulk_changes_reports_the_full_hash(tmp_path):
     "diff --git a/b/deploy.pem b/b/deploy.pem",                              # dir named b/
     "diff --git a/Credentials.JSON b/Credentials.JSON",                      # case-folded (q2r.62)
 ])
-def test_redact_secret_files_recognises_every_header_git_emits(header):
+def test_redact_secret_files_recognizes_every_header_git_emits(header):
     """coderay-q2r.36. git C-quotes non-ASCII paths, prints merges as
     `diff --cc`, and a/ b/ are prefixes, not a character set."""
     diff = f"commit abc\n{header}\n-SECRET=LEAK\n"
@@ -558,7 +558,7 @@ def test_a_sha256_repository_is_read_like_any_other(tmp_path):
 
 
 def test_show_diff_redacts_a_secret_in_a_directory_with_a_space(tmp_path):
-    """git never quotes spaces, so `a/config dir/secrets.json` tokenises into
+    """git never quotes spaces, so `a/config dir/secrets.json` tokenizes into
     halves; the path is read whole from the --- / +++ lines as well."""
     repo = _repo(tmp_path, [
         ("add", {"config dir/secrets.json": '{"token": "SUPERSECRET"}\n',
@@ -571,7 +571,7 @@ def test_show_diff_redacts_a_secret_in_a_directory_with_a_space(tmp_path):
 
 
 def test_hunk_paths_recovers_a_path_with_spaces_whole():
-    """Every listed secret name is a single token today, so the tokenised
+    """Every listed secret name is a single token today, so the tokenized
     fallback happens to catch them; this pins the whole-path reading so a
     future name with a space in it is not silently missed."""
     hunk = "a/my secrets.json b/my secrets.json\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-x\n"
@@ -605,7 +605,7 @@ def test_redact_secret_files_reads_the_path_of_a_renamed_secret():
     assert "diff --git a/old name.pem b/new name.pem" in out
 
 
-def test_show_diff_still_redacts_when_the_user_forces_git_colour(tmp_path, monkeypatch):
+def test_show_diff_still_redacts_when_the_user_forces_git_color(tmp_path, monkeypatch):
     """color.ui=always wraps every header in escape codes, so a line-anchored
     header match found nothing and redaction dropped to zero."""
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")

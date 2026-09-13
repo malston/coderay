@@ -116,7 +116,7 @@ read the cap inside `env_defaults(analysis.ENV_DEFAULTS)`, the same context
 manager `runner.run_analysis` wraps the real flow in.
 
 Reading it outside that context reports the wrong worst case for four of the
-seven. `tests/test_tour.py:15` already pins this behaviour for tour, and the
+seven. `tests/test_tour.py:15` already pins this behavior for tour, and the
 port of that test is the guard for the rest.
 
 ### What each analysis's prompt_plan looks like

@@ -82,7 +82,7 @@ Two carry a guard that must move with the crawl, not stay behind in `preview`:
   -type d -exec rm -rf {} +`. Python invalidates bytecode by mtime and size.
 - Run the suite under a clean environment, `CODEBASE_BUDGET=1`, and
   `LLM_MAX_OUTPUT_TOKENS=128000` before calling any step done.
-- No behaviour change is intended anywhere. Every number the command prints
+- No behavior change is intended anywhere. Every number the command prints
   before this work must be identical after it, and step 10 checks that against
   captured output rather than against memory.
 
@@ -125,7 +125,7 @@ For each:
 - [x] `prompt_plan(args, crawled)` reads the crawl result instead of the
       `Preview`. `assembled_chars` becomes `len(bundle)` at the source.
 - [x] The existing tests for that analysis stay green with no edit. If one
-      needs editing, the change was not behaviour-preserving; stop and find
+      needs editing, the change was not behavior-preserving; stop and find
       out why.
 
 ### 3. `crawl(args)` on `git-history`

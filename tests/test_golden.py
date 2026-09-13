@@ -66,7 +66,7 @@ def test_the_golden_fixtures_still_carry_their_payload(name):
     Mermaid reads the element's textContent, which the browser has already
     decoded back to the raw characters, so what happens next is decided by
     mermaid's securityLevel. The card engine sets 'strict' (see
-    crawl/core/render.py and bead coderay-q2r.11, closed), which sanitises.
+    crawl/core/render.py and bead coderay-q2r.11, closed), which sanitizes.
     """
     d = GOLDEN / name
     html = (d / "index.html").read_text(encoding="utf-8")
