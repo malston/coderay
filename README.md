@@ -111,6 +111,31 @@ crawl product-intent path/to/repo  # the product story in the source
 crawl estimate-token-usage tour path/to/repo  # what a run would read, before paying for one
 ```
 
+Every analysis takes `--out <dir>` to choose where the report goes. Without it, the report lands in `output/<repo-name>-<analysis>/` under the current directory; the tour names its directory `output/<repo-name>-<style>-tour/` so two styles of the same repo do not overwrite each other. The full flag list is under "Every flag" below.
+
+### Which analysis do I want?
+
+Two of these overlap in name and not in what they read, so it is worth saying which is which.
+
+`crawl tour --instructions architecture-review` and `crawl architecture` are different pipelines. The tour picks around twenty source files, extracts the abstractions from them, and writes one chapter per abstraction; the `architecture-review` style tells the model to write those chapters for a tech lead, naming the design decision behind each abstraction, the alternatives not taken, what breaks under load, and where the debt is. It is about one codebase's internal design, read from its source. `crawl architecture` reads compose files, Kubernetes manifests, `.env` variable names, dependency manifests and Terraform, and draws the system map: what the repository runs, what it rents, and the wires between them, with one request traced hop by hop. It reads almost no application code.
+
+So: to learn how a service is put together inside, run the tour with the style that fits the reader. To learn what a system talks to and how a request crosses it, run `architecture`. The same line separates the other tour styles from the dedicated analyses:
+
+| You want to know | Run |
+| --- | --- |
+| How the code is organised, explained to someone new to it | `crawl tour` |
+| The design decisions inside one codebase and what they cost | `crawl tour --instructions architecture-review` |
+| Where the trust boundaries and validation gaps are in the code | `crawl tour --instructions security-audit` |
+| What to touch first, and what to leave alone, in the first week | `crawl tour --instructions onboarding-guide` |
+| Which services, databases and third parties a system is wired to | `crawl architecture` |
+| How one HTTP request moves through the server's layers | `crawl backend` |
+| What the API exposes, grouped by feature, with one endpoint drawn message by message | `crawl interfaces` |
+| What the database tables say about the business, and how they got that way | `crawl schema` |
+| How the product changed over time, and which features were built and removed | `crawl git-history` |
+| What problem the product solves, for whom, and against what | `crawl product-intent` |
+
+The tour styles all read the same selected source files; they differ in who the chapters are written for. The six dedicated analyses each read a different part of the repository, and most stop before spending an LLM call when that part is not there.
+
 If a run fails partway through (a bad LLM response after retries, a network error, a fault while writing the report) or you interrupt it with Ctrl-C, whatever the pipeline had produced is written to `run_state.json` in the output directory, so you can see how far it got without rerunning the whole pipeline. Every analysis writes each result it had finished, the tour's completed chapters included, leaving out the source it read and anything it can recompute without the model, and a later successful run removes the file.
 
 A successful run writes `manifest.json` beside the report: which files from the repo the prompts carried (for `git-history`, which commits' subjects and diffs), the provider and model called live, how many prompts the local response cache answered without a call, and when. Repo content leaves the machine on a live run; this is the record of what did.
@@ -158,6 +183,25 @@ crawl tour path/to/repo --instructions onboarding-guide
 | `architecture-review`         | Design decisions, alternatives considered, failure modes, technical debt         |
 | `security-audit`              | Trust boundaries, input validation gaps, blast radius of a compromise            |
 | `onboarding-guide`            | A first-week checklist: what to touch, what to avoid, real shell commands        |
+
+## Every flag
+
+Each analysis accepts `--out` and, apart from `git-history`, `--codebase-budget`. `crawl <analysis> --help` prints the same list.
+
+| Analysis | Flag | What it does |
+| --- | --- | --- |
+| all | `--out <dir>` | Where to write the report. Default: `output/<repo-name>-<analysis>/` under the current directory (`output/<repo-name>-<style>-tour/` for the tour). |
+| all but `git-history` | `--codebase-budget <chars>` | Characters of repository text sent to the model. Default: the `CODEBASE_BUDGET` environment variable, else the analysis's own: 1,000,000 for `tour`, 900,000 for `interfaces`, 650,000 for `backend` and `product-intent`, 600,000 for `schema`, 500,000 for `architecture`. See "Send the model more of the code". |
+| `tour` | `--instructions <style>` | Which of the four output styles the chapters are written in. Default `beginner-tutorial`. |
+| `schema` | `--schema <path>` | Path to the schema file, relative to the repo, overriding autodetect. |
+| `product-intent` | `--include <pattern>` | `.gitignore`-style pattern: keep only matching paths. Repeatable. |
+| `product-intent` | `--exclude <pattern>` | `.gitignore`-style pattern: drop matching paths. Repeatable. |
+| `git-history` | `--max-graves <n>` | How many killed features to dig up. Default 6. |
+| `git-history` | `--grave-min-files <n>` | A deletion counts as a killed feature at this many files. Default 8. |
+| `git-history` | `--profile-max-commits <n>` | Cap on commits sampled into one era's profile prompt. Default 400. |
+| `git-history` | `--profile-diff-chars <n>` | Cap on characters per landmark diff in a profile prompt. Default 2,500. |
+
+`estimate-token-usage <analysis>` accepts the same flags as the analysis it sizes, except `--out`, and its estimate moves with them: a `git-history` run with `--profile-diff-chars 50000` sends twenty times the diff text, and the estimate says so.
 
 ## Estimate cost before you run it
 
