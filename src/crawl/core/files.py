@@ -200,6 +200,18 @@ def _compile(patterns):
     return pathspec.GitIgnoreSpec.from_lines(patterns)
 
 
+def matching(patterns, rel_paths):
+    """Which of `rel_paths` the .gitignore-style `patterns` match.
+
+    Compiled the same way list_files compiles --include/--exclude, so a
+    caller proposing a pattern to a user can check what it would really
+    cover rather than trusting the string it built (coderay-9d0.3)."""
+    spec = _compile(patterns)
+    if spec is None:
+        return set()
+    return {rel for rel in rel_paths if spec.match_file(rel)}
+
+
 def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
                keep_names=DEFAULT_KEEP_NAMES, max_file_bytes=DEFAULT_MAX_FILE_BYTES,
                include=None, exclude=None):
