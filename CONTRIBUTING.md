@@ -31,24 +31,25 @@ Use `uv run pytest`, not a bare `pytest`. A bare interpreter can resolve the edi
 
 Some tests pin things a contributor would not expect, and their failures look like regressions:
 
-* Golden render fixtures: `tests/fixtures/golden/<analysis>/` pins the exact HTML and markdown each card-family and bespoke-renderer analysis produces for a fixed input; `tests/fixtures/golden_tour/` does the same for the tour. A deliberate change to a renderer, a theme token or a section definition fails these. Diff the output, confirm the change is the one you meant, then regenerate with `uv run scripts/regen_golden.py <analysis>` or `uv run scripts/regen_tour_golden.py`. Never regenerate to silence a failure you cannot explain.
-* Documentation parity: `tests/test_estimate_token_usage.py` asserts that the analysis conventions in `CLAUDE.md` and `AGENTS.md` are word-for-word identical, and that `docs/estimate-token-usage.md` names every analysis and matches the command's real output. Edit one copy and the test tells you about the other.
-* Network and integrity: `tests/test_theme.py` fails on any external reference a rendered page would fetch beyond the pinned CDN script tags, and `tests/test_cdn_integrity.py` checks those tags' SRI hashes. A `url()` in CSS or an `<img>` from repo text is caught here.
-* Prompt templates: `tests/test_prompts.py` pins which templates carry the `{house_style}` slot and which do not, and `tests/test_call_bounds.py` pins every call count the model decides to the prompt or flag that sets it.
+- Golden render fixtures: `tests/fixtures/golden/<analysis>/` pins the exact HTML and markdown each card-family and bespoke-renderer analysis produces for a fixed input; `tests/fixtures/golden_tour/` does the same for the tour. A deliberate change to a renderer, a theme token or a section definition fails these. Diff the output, confirm the change is the one you meant, then regenerate with `uv run scripts/regen_golden.py <analysis>` or `uv run scripts/regen_tour_golden.py`. Never regenerate to silence a failure you cannot explain.
+- Documentation parity: `tests/test_estimate_token_usage.py` asserts that the analysis conventions in `CLAUDE.md` and `AGENTS.md` are word-for-word identical, and that `docs/estimate-token-usage.md` names every analysis and matches the command's real output. Edit one copy and the test tells you about the other.
+- Network and integrity: `tests/test_theme.py` fails on any external reference a rendered page would fetch beyond the pinned CDN script tags, and `tests/test_cdn_integrity.py` checks those tags' SRI hashes. A `url()` in CSS or an `<img>` from repo text is caught here.
+- Prompt templates: `tests/test_prompts.py` pins which templates carry the `{house_style}` slot and which do not, and `tests/test_call_bounds.py` pins every call count the model decides to the prompt or flag that sets it.
 
 ## Development scripts
 
-* `uv run scripts/prompt_anatomy.py <repo>` measures what every prompt in every analysis sends: the fixed template cost, the repository text it carries, and how often it fires. Run it after editing a prompt template and refresh the tables in `docs/prompt-anatomy.md` from it. `--dump <template>` prints one prompt with its slots filled.
-* `scripts/capture_estimates.sh <out-dir> <repo>...` records `crawl estimate-token-usage` output for every analysis against every repo you name. Capture before a change, capture after, `diff -r` the two directories. Use it whenever you expect a change to leave the estimate output untouched. It pins `PYTHONHASHSEED` itself, so hash order can never be the reason two captures disagree.
+- `uv run scripts/prompt_anatomy.py <repo>` measures what every prompt in every analysis sends: the fixed template cost, the repository text it carries, and how often it fires. Run it after editing a prompt template and refresh the tables in `docs/prompt-anatomy.md` from it. `--dump <template>` prints one prompt with its slots filled.
+- `scripts/capture_estimates.sh <out-dir> <repo>...` records `crawl estimate-token-usage` output for every analysis against every repo you name. Capture before a change, capture after, `diff -r` the two directories. Use it whenever you expect a change to leave the estimate output untouched. It pins `PYTHONHASHSEED` itself, so hash order can never be the reason two captures disagree.
+- `make spelling` (or `uv run python scripts/find_british_spellings.py`) reports British spellings in every file git tracks, with the American form for each, and exits non-zero when it finds any. It cuts each line into words before looking them up, splitting on underscores and at camelCase humps, so a constant or a test name is read the same way prose is; two hand sweeps missed everything spelled inside an identifier. A spelling that has to stay goes in the script's `KEEP` table with the reason, keyed by the file it is allowed in, so the same word elsewhere is still reported.
 
 ## Making a change
 
 This codebase follows a few conventions. See `CLAUDE.md` for the full list.
 
-* Parse LLM YAML output through `crawl.core.yaml_call`. This function retries with a varied prompt when it gets a bad response. Do not add a new parse-and-retry loop in `src/crawl/analyses/tour/nodes.py`.
-* Escape untrusted input before it reaches HTML or Mermaid output. Untrusted input includes the target repo's own files. It also includes anything the LLM echoes back from those files. `src/crawl/analyses/tour/render.py` once had a confirmed stored-XSS (cross-site scripting) bug here. Read `.full-review/02a-security.md` before you change that file's rendering code.
-* Enforce a file-content budget (`preview_budget`, `codebase_budget`) by capping how many files the pipeline includes. Do not enforce the budget by raising a per-file floor instead. The per-file-floor approach caused two scalability bugs in the past.
-* Add a new output lens by adding one file to `src/crawl/analyses/tour/instructions/`. This step needs no code change and no registration step.
+- Parse LLM YAML output through `crawl.core.yaml_call`. This function retries with a varied prompt when it gets a bad response. Do not add a new parse-and-retry loop in `src/crawl/analyses/tour/nodes.py`.
+- Escape untrusted input before it reaches HTML or Mermaid output. Untrusted input includes the target repo's own files. It also includes anything the LLM echoes back from those files. `src/crawl/analyses/tour/render.py` once had a confirmed stored-XSS (cross-site scripting) bug here. Read `.full-review/02a-security.md` before you change that file's rendering code.
+- Enforce a file-content budget (`preview_budget`, `codebase_budget`) by capping how many files the pipeline includes. Do not enforce the budget by raising a per-file floor instead. The per-file-floor approach caused two scalability bugs in the past.
+- Add a new output lens by adding one file to `src/crawl/analyses/tour/instructions/`. This step needs no code change and no registration step.
 
 This project has no linter and no formatter configured. Match the style of the surrounding code.
 

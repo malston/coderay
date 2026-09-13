@@ -317,7 +317,7 @@ def test_era_commits_selects_an_inclusive_month_window():
         {"month": "2020-01"}, {"month": "2020-06"}, {"month": "2020-12"}]
 
 
-def test_landmarks_returns_five_labelled_slots(tmp_path):
+def test_landmarks_returns_five_labeled_slots(tmp_path):
     era = [{"month": f"2020-{i:02d}", "subject": f"c{i}", "files": ["a.py"], "hash": f"h{i}"}
            for i in range(1, 10)]
     marks = gl.landmarks(era)

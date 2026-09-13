@@ -1,4 +1,4 @@
-.PHONY: help install install-global uninstall test build clean
+.PHONY: help install install-global uninstall test spelling build clean
 .DEFAULT_GOAL := help
 
 help: ## Show this help
@@ -15,6 +15,9 @@ uninstall: ## Uninstall the crawl CLI
 
 test: ## Run the test suite
 	uv run pytest tests/ -q
+
+spelling: ## Report British spellings in tracked text
+	uv run python scripts/find_british_spellings.py
 
 build: ## Build sdist and wheel
 	uv build
