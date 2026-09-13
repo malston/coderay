@@ -68,33 +68,6 @@ If a run fails partway through (a bad LLM response after retries, a network erro
 
 A successful run writes `manifest.json` beside the report: which files from the repo the prompts carried (for `git-history`, which commits' subjects and diffs), the provider and model called live, how many prompts the local response cache answered without a call, and when. Repo content leaves the machine on a live run; this is the record of what did.
 
-Example output:
-
-```bash
-  Selected 20 files (280,023 chars)
-  Found 8 abstractions
-  Found 13 relationships
-  Chapter 1/8: Tokenizer
-  Chapter 2/8: GPT
-  Chapter 3/8: COMPUTE_DTYPE
-  ...
-
-Wrote tour to ../output/nanochat-beginner-tutorial-tour/
-  Open ../output/nanochat-beginner-tutorial-tour/index.html in a browser
-```
-
-The output directory name includes the repo name and the output style, so running the same repo with a different `--instructions` value writes to a separate directory instead of overwriting the previous run:
-
-```text
-output/nanochat-beginner-tutorial-tour/
-├── index.md            # mermaid diagram + chapter links
-├── index.html          # same, browser ready, links to chapter HTML
-├── 01_tokenizer.md     # plus 01_tokenizer.html
-├── 02_gpt.md           # plus 02_gpt.html
-├── 03_compute_dtype.md
-└── ...
-```
-
 ## Swap the output style
 
 Same pipeline and code, driven by a different file under `src/crawl/analyses/tour/instructions/`. Set `--instructions` to change what the chapters focus on:
@@ -140,6 +113,33 @@ crawl estimate-token-usage tour path/to/repo
 Runs only an analysis's crawl step, then sizes the prompts that crawl would fill: no network call, no API key, nothing written to disk. It prints what the crawl found, the input and output token range, and the cost range for the model you have configured, with one line per prompt. [docs/estimate-token-usage.md](docs/estimate-token-usage.md) shows the full report, explains the three steps that decide what a tour reads, and covers `--codebase-budget` and pricing overrides.
 
 ## Example output
+
+A tour run prints its progress, then where it wrote:
+
+```bash
+  Selected 20 files (280,023 chars)
+  Found 8 abstractions
+  Found 13 relationships
+  Chapter 1/8: Tokenizer
+  Chapter 2/8: GPT
+  Chapter 3/8: COMPUTE_DTYPE
+  ...
+
+Wrote tour to ../output/nanochat-beginner-tutorial-tour/
+  Open ../output/nanochat-beginner-tutorial-tour/index.html in a browser
+```
+
+The output directory name includes the repo name and the output style, so running the same repo with a different `--instructions` value writes to a separate directory instead of overwriting the previous run:
+
+```text
+output/nanochat-beginner-tutorial-tour/
+├── index.md            # mermaid diagram + chapter links
+├── index.html          # same, browser ready, links to chapter HTML
+├── 01_tokenizer.md     # plus 01_tokenizer.html
+├── 02_gpt.md           # plus 02_gpt.html
+├── 03_compute_dtype.md
+└── ...
+```
 
 One real tour, generated end to end against [karpathy/micrograd](https://github.com/karpathy/micrograd) (`output/` is gitignored, so this isn't checked in; run the quickstart above to generate your own):
 
