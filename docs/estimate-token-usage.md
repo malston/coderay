@@ -115,7 +115,32 @@ Built-in pricing covers the default model for each provider. For any other model
     "input": 3.0,
     "output": 15.0,
     "cache_read": 0.3,
-    "cache_write": 0.0
+    "cache_write": 0.0,
+    "source": "https://developers.openai.com/api/docs/pricing",
+    "verified": "2026-09-13"
   }
 }
 ```
+
+`source` and `verified` are optional and record where a price came from, so a later reader can recheck it. crawl reads the four price fields and ignores every other key.
+
+### Managing the file with a script
+
+`scripts/pricing_overrides.py` edits that file for you, rather than waiting for the interactive prompt:
+
+```bash
+make pricing                                 # seed it with the current models
+uv run scripts/pricing_overrides.py list     # show what is in it
+uv run scripts/pricing_overrides.py remove openai gpt-5.6-luna
+uv run scripts/pricing_overrides.py add gemini gemini-2.5-pro \
+    --input 1.25 --output 10.00 --cache-read 0.125 --cache-write 0 \
+    --source https://ai.google.dev/gemini-api/docs/pricing
+```
+
+`make pricing` runs the `init` subcommand, which writes a table of models whose prices were read from the vendors' pricing pages by hand, each entry carrying the page it came from and the date it was read. It leaves alone any entry already in the file, so a price you corrected survives; pass `--force` to overwrite. It never removes a model you added yourself.
+
+The script does not fetch prices. OpenAI and Gemini both build their pricing tables in the browser, so a parser would misread them without saying so, and a misread price becomes a wrong cost report. Refreshing the table means reading those pages and editing the literal at the top of the script.
+
+`add` requires `--source` for the same reason the shipped table carries one. Two things it will not do for you: prices that vary by prompt size (every Gemini Pro model charges one rate at or under 200k tokens and another above it) and prices that vary by input type (Gemini charges more for audio) cannot be expressed in one flat number, so pick the rate you actually run under and record which one in the source URL.
+
+Pricing is all this file covers. A model you add here gets a dollar figure but no context-window ceiling, so crawl's pre-flight size check stays off for it. An unrecorded ceiling means unchecked, not unlimited.

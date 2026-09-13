@@ -1308,7 +1308,7 @@ def _install_fake_sdk(monkeypatch, provider, text="ok"):
 
 @pytest.mark.parametrize("provider,model,ceiling", [
     ("openai", "gpt-5.6-terra", 922_000),
-    ("gemini", "gemini-3.7-flash", 1_048_576),
+    ("gemini", "gemini-3.8-flash", 1_048_576),
 ])
 def test_the_guard_applies_to_every_provider_with_a_recorded_ceiling(
         monkeypatch, provider, model, ceiling):

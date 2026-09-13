@@ -1,4 +1,4 @@
-.PHONY: help install install-global uninstall test spelling build clean
+.PHONY: help install install-global uninstall pricing test spelling build clean
 .DEFAULT_GOAL := help
 
 help: ## Show this help
@@ -12,6 +12,9 @@ install-global: ## Install the crawl CLI onto your PATH via uv tool
 
 uninstall: ## Uninstall the crawl CLI
 	uv tool uninstall crawl
+
+pricing: ## Seed ~/.config/crawl/pricing.json with current model prices
+	uv run scripts/pricing_overrides.py init
 
 test: ## Run the test suite
 	uv run pytest tests/ -q

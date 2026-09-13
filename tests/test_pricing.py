@@ -1,3 +1,5 @@
+import pytest
+
 from crawl.core.pricing import cost_for, get_price
 
 
@@ -31,9 +33,9 @@ def test_cost_for_unknown_model_returns_none():
 
 
 def test_override_file_wins_over_builtin_table():
-    from crawl.core.pricing import _save_override, get_price
+    from crawl.core.pricing import save_override, get_price
 
-    _save_override(
+    save_override(
         "anthropic", "claude-sonnet-5",
         {"input": 99.0, "output": 99.0, "cache_read": 0.0, "cache_write": 0.0},
     )
@@ -43,9 +45,9 @@ def test_override_file_wins_over_builtin_table():
 
 
 def test_get_price_defaults_a_missing_override_field_to_zero():
-    from crawl.core.pricing import _save_override, get_price
+    from crawl.core.pricing import save_override, get_price
 
-    _save_override("anthropic", "claude-sonnet-5", {"input": 2.0})
+    save_override("anthropic", "claude-sonnet-5", {"input": 2.0})
 
     price = get_price("anthropic", "claude-sonnet-5")
     assert price["input"] == 2.0 / 1_000_000
@@ -55,26 +57,26 @@ def test_get_price_defaults_a_missing_override_field_to_zero():
 
 
 def test_get_price_falls_back_to_builtin_table_on_non_numeric_override_field():
-    from crawl.core.pricing import _save_override, get_price
+    from crawl.core.pricing import save_override, get_price
 
-    _save_override("anthropic", "claude-sonnet-5", {"input": "two"})
+    save_override("anthropic", "claude-sonnet-5", {"input": "two"})
 
     price = get_price("anthropic", "claude-sonnet-5")
     assert price["input"] == 2.00 / 1_000_000
 
 
 def test_get_price_falls_back_to_none_on_non_numeric_override_field_for_an_unpriced_model():
-    from crawl.core.pricing import _save_override, get_price
+    from crawl.core.pricing import save_override, get_price
 
-    _save_override("openai", "gpt-6-malformed", {"input": "two"})
+    save_override("openai", "gpt-6-malformed", {"input": "two"})
 
     assert get_price("openai", "gpt-6-malformed") is None
 
 
 def test_get_price_falls_back_to_builtin_table_on_non_dict_override_entry():
-    from crawl.core.pricing import _save_override, get_price
+    from crawl.core.pricing import save_override, get_price
 
-    _save_override("anthropic", "claude-sonnet-5", [1, 2, 3])
+    save_override("anthropic", "claude-sonnet-5", [1, 2, 3])
 
     price = get_price("anthropic", "claude-sonnet-5")
     assert price["input"] == 2.00 / 1_000_000
@@ -94,29 +96,29 @@ def test_get_price_treats_non_dict_top_level_override_file_as_no_overrides(tmp_p
 
 def test_load_overrides_warns_on_corrupt_file_and_returns_empty(capsys):
     import crawl.core.pricing as pricing_module
-    from crawl.core.pricing import _load_overrides
+    from crawl.core.pricing import load_overrides
 
     with open(pricing_module.OVERRIDE_FILE, "w", encoding="utf-8") as f:
         f.write("{not valid json")
 
-    assert _load_overrides() == {}
+    assert load_overrides() == {}
     captured = capsys.readouterr()
     assert "Warning" in captured.err
     assert pricing_module.OVERRIDE_FILE in captured.err
 
 
 def test_load_overrides_does_not_warn_when_file_is_missing(capsys):
-    from crawl.core.pricing import _load_overrides
+    from crawl.core.pricing import load_overrides
 
-    assert _load_overrides() == {}
+    assert load_overrides() == {}
     captured = capsys.readouterr()
     assert captured.err == ""
 
 
 def test_get_price_warns_on_malformed_override_entry(capsys):
-    from crawl.core.pricing import _save_override, get_price
+    from crawl.core.pricing import save_override, get_price
 
-    _save_override("anthropic", "claude-sonnet-5", {"input": "two"})
+    save_override("anthropic", "claude-sonnet-5", {"input": "two"})
 
     get_price("anthropic", "claude-sonnet-5")
     captured = capsys.readouterr()
@@ -246,7 +248,29 @@ def test_the_recorded_ceilings_match_the_published_figures():
 
     assert input_ceiling("anthropic", "claude-sonnet-5") == 1_000_000
     assert input_ceiling("openai", "gpt-5.6-terra") == 922_000
-    assert input_ceiling("gemini", "gemini-3.7-flash") == 1_048_576
+    assert input_ceiling("gemini", "gemini-3.8-flash") == 1_048_576
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openai", "gemini"])
+def test_every_provider_default_is_priced_and_has_a_recorded_ceiling(monkeypatch, provider):
+    """Both tables are keyed by model, and the defaults move. Bumping one to a
+    model missing from either is the quiet failure: cost reports fall back to
+    "unknown", and the pre-flight size guard stops checking that provider
+    entirely, since an unrecorded ceiling means unchecked rather than
+    unlimited. Reads the default from call_llm rather than restating it, so
+    this fails at the bump instead of agreeing with it."""
+    from crawl.core.call_llm import resolve_provider_and_model
+    from crawl.core.pricing import input_ceiling
+
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.delenv(f"{provider.upper()}_MODEL", raising=False)
+
+    _, model = resolve_provider_and_model()
+
+    assert get_price(provider, model) is not None, \
+        f"the {provider} default is {model}, which the price table does not carry"
+    assert input_ceiling(provider, model) is not None, \
+        f"the {provider} default is {model}, which has no recorded input ceiling"
 
 
 def test_the_openai_ceiling_is_the_input_row_not_the_window():
@@ -259,3 +283,73 @@ def test_the_openai_ceiling_is_the_input_row_not_the_window():
         "1,050,000 is gpt-5.6-terra's context window, not its input limit; "
         "its page publishes 'Maximum input tokens: 922,000'")
     assert recorded == 922_000
+
+
+def test_get_price_ignores_provenance_keys_on_an_override_entry():
+    """The override file carries a source URL and a verified date beside the
+    four price fields, so a reader can recheck a number. get_price reads the
+    four it knows and steps over the rest -- otherwise recording provenance
+    would break the cost report it was meant to support."""
+    from crawl.core.pricing import get_price, save_override
+
+    save_override("openai", "gpt-6-sourced", {
+        "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 0.0,
+        "source": "https://developers.openai.com/api/docs/pricing",
+        "verified": "2026-09-13",
+    })
+
+    price = get_price("openai", "gpt-6-sourced")
+    assert price["input"] == 3.0 / 1_000_000
+    assert price["output"] == 15.0 / 1_000_000
+    assert set(price) == {"input", "output", "cache_read", "cache_write"}
+
+
+def test_save_override_leaves_the_other_entries_alone():
+    from crawl.core.pricing import get_price, save_override
+
+    save_override("openai", "gpt-6-first", {"input": 1.0})
+    save_override("openai", "gpt-6-second", {"input": 2.0})
+
+    assert get_price("openai", "gpt-6-first")["input"] == 1.0 / 1_000_000
+    assert get_price("openai", "gpt-6-second")["input"] == 2.0 / 1_000_000
+
+
+def test_remove_override_drops_the_entry_and_reports_that_it_did():
+    from crawl.core.pricing import get_price, remove_override, save_override
+
+    save_override("openai", "gpt-6-temporary", {"input": 1.0})
+
+    assert remove_override("openai", "gpt-6-temporary") is True
+    assert get_price("openai", "gpt-6-temporary") is None
+
+
+def test_remove_override_clears_an_entry_written_as_json_null():
+    """A hand-edited file can hold `"openai:gpt-6-null": null`. That key is
+    present, so removing it has to work -- read as absent instead, it survives
+    every remove, and get_price warns about a malformed entry forever with no
+    way to clear it short of editing the file again."""
+    import crawl.core.pricing as pricing_module
+    from crawl.core.pricing import load_overrides, remove_override
+
+    with open(pricing_module.OVERRIDE_FILE, "w", encoding="utf-8") as f:
+        f.write('{"openai:gpt-6-null": null}')
+
+    assert remove_override("openai", "gpt-6-null") is True
+    assert "openai:gpt-6-null" not in load_overrides()
+
+
+def test_remove_override_reports_an_entry_that_was_never_there():
+    """A caller has to be able to tell 'removed it' from 'there was nothing to
+    remove' -- the script turns the second into a non-zero exit."""
+    from crawl.core.pricing import remove_override
+
+    assert remove_override("openai", "gpt-6-absent") is False
+
+
+def test_removing_the_last_override_uncovers_the_builtin_price():
+    from crawl.core.pricing import get_price, remove_override, save_override
+
+    save_override("anthropic", "claude-sonnet-5", {"input": 99.0})
+    remove_override("anthropic", "claude-sonnet-5")
+
+    assert get_price("anthropic", "claude-sonnet-5")["input"] == 2.00 / 1_000_000
