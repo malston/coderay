@@ -73,14 +73,38 @@ def aborts(reason: str) -> str:
     return f"{ABORT_PREFIX}{reason}"
 
 
-def format_preview(name: str, repo_path: str, result: Preview) -> str:
+def format_preview(name: str, repo_path: str, result: Preview, verbose: bool = False) -> str:
     """The report a reader sees: one aligned count per line, then anything the
-    counts alone would misstate."""
+    counts alone would misstate.
+
+    `verbose` adds the paths behind the counts, one group per `files` entry, under
+    that group's own label (coderay-05w.3). A count says how many files crossed
+    the budget line; only the paths say which, and a user writing an --exclude
+    pattern needs the second. They sit between the counts they expand and the
+    notes, so the note that a real run stops here stays last, beside the estimate
+    that follows it, rather than under several hundred paths.
+
+    A group with nothing in it is printed as `(none)` rather than omitted: it is
+    the answer to "what did the budget drop?", and a missing heading reads as a
+    missing section. An analysis that reads no files at all carries no groups and
+    gains nothing here, which is the honest report for git-history (coderay-05w.6).
+    """
     width = max((len(label) for label in result["counts"]), default=0)
     lines = [f"{name}: {repo_path}", ""]
-    lines += [f"  {label[0].upper() + label[1:]:<{width}}  {count:,}"
+    lines += [f"  {_titled(label):<{width}}  {count:,}"
               for label, count in result["counts"].items()]
+    if verbose:
+        for label, paths in result["files"].items():
+            lines += ["", f"  {_titled(label)} ({len(paths):,})" if paths
+                      else f"  {_titled(label)} (none)"]
+            lines += [f"    {rel}" for rel in paths]
     for note in result["notes"]:
         lines += ["", *textwrap.wrap(note, width=76, initial_indent="  NOTE: ",
                                      subsequent_indent="        ")]
     return "\n".join(lines)
+
+
+def _titled(label: str) -> str:
+    """Capitalize the reader's phrase without touching the rest of it: the labels
+    carry file names and parenthetical counts that str.title would mangle."""
+    return label[0].upper() + label[1:] if label else label

@@ -29,6 +29,11 @@ def _add_analysis_parsers(subparsers, previewing):
             sub.add_argument("--out", default=None)
         analysis.add_arguments(sub)
         if previewing:
+            # Declared here rather than in any analysis's add_arguments: it
+            # changes how this command prints a Preview, and a real run has no
+            # Preview to print (coderay-05w.3).
+            sub.add_argument("--verbose", action="store_true",
+                             help="list the files behind each count, not just how many")
             _drop_arguments(sub, NOT_PREVIEWABLE)
 
 
@@ -78,7 +83,7 @@ def main():
             crawled = analysis.crawl(args)
             result = analysis.preview(args, crawled)
             plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
-        print(format_preview(analysis.NAME, args.repo_path, result))
+        print(format_preview(analysis.NAME, args.repo_path, result, args.verbose))
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.
         if plan is not None:
