@@ -1,8 +1,10 @@
 """Size a run's tokens and cost before any of it is paid for.
 
 Each analysis contributes a list of `Prompt` records through its own
-`prompt_plan(args, preview)`; the arithmetic, the input-ceiling check, and the
-pricing happen once, here. See docs/prompt-anatomy.md for what a prompt is made
+`prompt_plan(args, crawled)`, reading the crawl result its `crawl(args)`
+returned; the arithmetic, the input-ceiling check, and the pricing happen once,
+here.
+ See docs/prompt-anatomy.md for what a prompt is made
 of, and docs/superpowers/specs/2026-09-12-token-estimate-design.md for why the
 contract has this shape.
 """

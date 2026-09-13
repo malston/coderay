@@ -202,12 +202,19 @@ def overview_spec(shared):
 def add_arguments(parser) -> None:
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
 
-def preview(args) -> Preview:
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns what crawl_routes returns; the shape stays private to
+    this analysis (coderay-lfd)."""
+    return crawl_routes(args.repo_path, max_chars=args.codebase_budget)
+
+
+def preview(args, crawled=None) -> Preview:
     """What the crawl step found, before any LLM call: the surface files found by
     convention, and the ones whose text actually reached the bundle. A found file
     is left out when it is empty or would not fit the budget (coderay-q2r.24), and
     is named as well as counted (coderay-05w.4)."""
-    routes, found, read = crawl_routes(args.repo_path, max_chars=args.codebase_budget)
+    routes, found, read = crawl(args) if crawled is None else crawled
     reached = set(read)
     dropped = [rel for rel in found if rel not in reached]
     notes = []
@@ -218,16 +225,17 @@ def preview(args) -> Preview:
         notes.append(aborts(NO_SURFACE))
     return {"counts": {"surface files found": len(found), "surface files read": len(read)},
             "files": {"found": found, "read": read, "did not reach the bundle": dropped},
-            "included": read, "dropped": dropped, "assembled_chars": len(routes), "notes": notes}
+            "included": read, "dropped": dropped, "notes": notes}
 
 
 
-def prompt_plan(args, preview):
+def prompt_plan(args, crawled):
     """Four prompts plus the overview. EndpointSequence sends two: an inline
     pick, then the diagram. The diagram prompt also carries the source files the
     pick named, read back off disk, which no pre-flight step can size."""
     from .nodes import PROMPTS_DIR, ROUTES_CAP, _PICK_PROMPT
-    body = preview.get("assembled_chars") or 0
+    routes, _found, _read = crawled
+    body = len(routes)
     return [
         Prompt("api-menu.md", shell_chars(PROMPTS_DIR, "api-menu.md", ("routes",)),
                body, (1, 1)),

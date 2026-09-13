@@ -96,7 +96,16 @@ def add_arguments(parser):
                              "(overrides autodetect)")
     parser.add_argument("--codebase-budget", **codebase_budget_argument(SCHEMA_BUDGET))
 
-def preview(args) -> Preview:
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns the schema record and the migration names; the shape
+    stays private to this analysis (coderay-lfd)."""
+    schema = find_schema(args.repo_path, args.schema, args.codebase_budget)
+    _mig_dir, mig_names = find_migrations(args.repo_path)
+    return schema, mig_names
+
+
+def preview(args, crawled=None) -> Preview:
     """What the crawl step found, before any LLM call: the schema files read (by
     convention, or named by --schema) and the migration directory with the most
     timestamped entries.
@@ -104,8 +113,7 @@ def preview(args) -> Preview:
     find_schema names a file before it reads it, so a --schema path that is
     missing, unreadable or refused comes back named with empty text. Counting the
     name would report a file this command never read."""
-    schema = find_schema(args.repo_path, args.schema, args.codebase_budget)
-    _mig_dir, mig_names = find_migrations(args.repo_path)
+    schema, mig_names = crawl(args) if crawled is None else crawled
     read = schema["files"] if schema["text"] else []
     notes = []
     if schema["files"] and not schema["text"]:
@@ -121,13 +129,10 @@ def preview(args) -> Preview:
     if mig_names and len(mig_names) < MIGRATION_FLOOR:
         notes.append(f"{len(mig_names)} migrations is below the floor of {MIGRATION_FLOOR}; "
                      "a real run skips the migration pass entirely.")
-    # assembled_chars is the schema text alone. The migration names also reach a
-    # prompt, but as names, not text, and they are listed beside it.
     return {"counts": {"schema files read": len(read), "migrations found": len(mig_names)},
             "files": {"schema": read, "migrations": mig_names,
                       "left out of the schema": schema["dropped"]},
-            "included": read, "dropped": schema["dropped"],
-            "assembled_chars": len(schema["text"]), "notes": notes}
+            "included": read, "dropped": schema["dropped"], "notes": notes}
 
 
 def sent(shared):
@@ -169,15 +174,18 @@ def overview_spec(shared):
 
 
 
-def prompt_plan(args, preview):
+def prompt_plan(args, crawled):
     """Four prompts plus the overview. Two counts are not fixed: the deep dive
     batches the tables SchemaTour names, and the migration pass does not run at
-    all below MIGRATION_FLOOR. The preview already carries the migration count,
-    so that second one is known exactly."""
+    all below MIGRATION_FLOOR. The crawl already found the migrations, so that
+    second one is known exactly.
+
+    The body is the schema text alone. The migration names also reach a prompt,
+    but as names, not text, and they are sized separately below."""
     from .nodes import (BATCH_ESTIMATE, MIGRATION_FLOOR, PROMPTS_DIR,
                         TABLE_ESTIMATE, TableDeepDive)
-    body = preview.get("assembled_chars") or 0
-    migrations = preview["files"].get("migrations", [])
+    schema, migrations = crawled
+    body = len(schema["text"])
     acts = 1 if len(migrations) >= MIGRATION_FLOOR else 0
     return [
         Prompt("schema-tour.md", shell_chars(PROMPTS_DIR, "schema-tour.md", ("schema",)),

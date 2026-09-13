@@ -140,10 +140,6 @@ def _surface(repo):
     return out
 
 
-def find_route_files(repo):
-    return sorted(rel for rel, _text, _weight in _surface(repo))
-
-
 def _read(path, repo=None):
     # A route file discovered by the walk may be a symlink out of the repo, and
     # its contents go into a prompt sent to a third-party LLM. read_files

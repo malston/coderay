@@ -15,7 +15,31 @@ Add one API key to `.env`. See `.env.example` for the full list of keys. You nee
 make test          # uv run pytest tests/ -q
 ```
 
-The tests fake LLM (large language model) calls at the `call_llm`/`yaml_call` boundary. See `tests/conftest.py`. The tests do not mock code deeper in the call stack. CI (continuous integration) runs the same test suite on every push and pull request. See `.github/workflows/tests.yml`.
+The tests fake LLM (large language model) calls at the `call_llm`/`yaml_call` boundary. See `tests/conftest.py`. The tests do not mock code deeper in the call stack. No test needs an API key or the network.
+
+Run the suite three times before you call a change done, because two environment variables reach the code paths the estimate and the budgets depend on and a default-only run does not exercise them:
+
+```bash
+uv run pytest tests/ -q
+CODEBASE_BUDGET=1 uv run pytest tests/ -q
+LLM_MAX_OUTPUT_TOKENS=128000 uv run pytest tests/ -q
+```
+
+Use `uv run pytest`, not a bare `pytest`. A bare interpreter can resolve the editable `crawl` package to a different checkout. After a change that restores a token of the same length, clear `src/**/__pycache__`: Python invalidates bytecode by mtime and size, and a same-size edit can leave stale bytecode running.
+
+### What the suite holds
+
+Some tests pin things a contributor would not expect, and their failures look like regressions:
+
+* Golden render fixtures: `tests/fixtures/golden/<analysis>/` pins the exact HTML and markdown each card-family and bespoke-renderer analysis produces for a fixed input; `tests/fixtures/golden_tour/` does the same for the tour. A deliberate change to a renderer, a theme token or a section definition fails these. Diff the output, confirm the change is the one you meant, then regenerate with `uv run scripts/regen_golden.py <analysis>` or `uv run scripts/regen_tour_golden.py`. Never regenerate to silence a failure you cannot explain.
+* Documentation parity: `tests/test_estimate_token_usage.py` asserts that the analysis conventions in `CLAUDE.md` and `AGENTS.md` are word-for-word identical, and that `docs/estimate-token-usage.md` names every analysis and matches the command's real output. Edit one copy and the test tells you about the other.
+* Network and integrity: `tests/test_theme.py` fails on any external reference a rendered page would fetch beyond the pinned CDN script tags, and `tests/test_cdn_integrity.py` checks those tags' SRI hashes. A `url()` in CSS or an `<img>` from repo text is caught here.
+* Prompt templates: `tests/test_prompts.py` pins which templates carry the `{house_style}` slot and which do not, and `tests/test_call_bounds.py` pins every call count the model decides to the prompt or flag that sets it.
+
+## Development scripts
+
+* `uv run scripts/prompt_anatomy.py <repo>` measures what every prompt in every analysis sends: the fixed template cost, the repository text it carries, and how often it fires. Run it after editing a prompt template and refresh the tables in `docs/prompt-anatomy.md` from it. `--dump <template>` prints one prompt with its slots filled.
+* `scripts/capture_estimates.sh <out-dir> <repo>...` records `crawl estimate-token-usage` output for every analysis against every repo you name. Capture before a change, capture after, `diff -r` the two directories. Use it for any change that claims to move no number the command prints. It pins `PYTHONHASHSEED` itself, because git-history's summaries vary with the seed.
 
 ## Making a change
 
@@ -32,28 +56,19 @@ This project has no linter and no formatter configured. Match the style of the s
 
 Keep test output clean. When a test triggers an error on purpose, assert on that error's output. Do not let the error print unchecked. Open your pull request against the `main` branch. CI must pass before a merge.
 
+### What CI checks, and what it does not
+
+`.github/workflows/tests.yml` runs `uv sync --locked` and `uv run pytest tests/ -q` on every push and pull request, once on Python 3.11 and once on 3.13. The two versions are the declared floor in `pyproject.toml` and a recent release, so a 3.12-only feature landing in `src/` is caught before it ships in a wheel whose `Requires-Python` still says 3.11.
+
+That is all it runs. There is no linter, no formatter, no type checker and no coverage gate, and it runs the suite under default environment variables only, so the two variants above are yours to run locally. `.github/workflows/release.yml` runs the suite once more on a single interpreter, builds the sdist and wheel, and creates a GitHub Release when a `v*.*.*` tag is pushed. A green check means the suite passed. It does not mean anyone read the diff.
+
 ## Tracking work
 
 Issues live in the repo under `.beads/` and are managed with the `bd` command (Beads). `bd list --status=open` shows what is open, `bd show <id>` shows one issue with its notes and design field, and `bd human list` shows the issues waiting on a decision from a person. Larger pieces of work are epics with child issues. Claude Code sessions in this repo load the `beads` skill from `.claude/skills/beads/` and use `bd` the same way.
 
 ## Working an epic unattended
 
-The `/epic-loop` skill in `.claude/skills/epic-loop/SKILL.md` lets Claude Code work every open child of an epic on its own. Each child gets a worktree under `.claude/worktrees/`, a failing test first, a pull request, a review from a fresh-context subagent, and either a merge or a hand-off to you. Design and keep-or-delete questions get a written recommendation and a `human` tag instead of a decision.
-
-To start it, open Claude Code in the repo with `main` green and `gh auth status` working, then type two lines. The first loads the protocol, the second sets the completion condition.
-
-```text
-/epic-loop <epic-id>
-/goal Every open child of beads epic <epic-id> is closed, blocked on a held PR, or tagged `human`, worked per /epic-loop; or stop when the epic's turn counter reaches 20
-```
-
-Add `--hold` to the first line (`/epic-loop <epic-id> --hold`) to stop each pull request at ready-for-review and leave the merge to you. Use this in any repo where a person is required to approve every change.
-
-To watch it, `bd list --status=in_progress` shows the issue being worked, `gh pr list --label epic-loop` shows the pull requests the loop has opened (and, in hold mode, your review queue), and `bd show <epic-id>` shows what is left plus the turn counter in its notes. Review findings the loop did not fix are filed as issues under a sibling epic titled `<epic-id> review findings`.
-
-To stop it, `/goal clear` ends the loop after the current turn. Worktrees and open pull requests stay where they are. If you close the terminal, `claude --resume` restores the goal and the turn counter picks up from the epic. If Claude answers the goal check a few turns in a row without doing anything, Claude Code hands control back to you. That usually means an issue needs a decision only you can make, or every remaining issue is waiting on a held pull request.
-
-Epic-specific instructions such as the order to work children in go in the epic's design field (`bd update <epic-id> --design "..."`). The loop reads that first.
+Claude Code can work every open child of a `bd` epic on its own, one worktree and one pull request per child. That is a tooling workflow rather than a contributing step, so it lives in [docs/epic-loop.md](docs/epic-loop.md).
 
 ## What a prompt receives
 

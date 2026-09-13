@@ -674,48 +674,61 @@ def test_preview_never_names_a_credential_file(tmp_path, name):
     assert not any(rel.endswith(".env") or rel == "settings_local.py" for rel in listed), listed
 
 
-def test_the_two_agent_docs_describe_the_preview_identically():
-    """The convention bullet is duplicated into CLAUDE.md and AGENTS.md, so the
+# The two bullets describing the crawl-and-projections contract, by their
+# opening words. Matched by prefix so the body can be reworded freely, and one
+# entry per bullet so a rename that merges or drops one fails here rather than
+# passing on the bullet that survived.
+CONTRACT_BULLETS = ["- Every analysis declares `crawl(args)`",
+                    "- `preview` returns a `Preview`"]
+
+
+@pytest.mark.parametrize("opening", CONTRACT_BULLETS)
+def test_the_two_agent_docs_describe_the_preview_identically(opening):
+    """The convention bullets are duplicated into CLAUDE.md and AGENTS.md, so the
     first edit that touches only one of them silently splits the contract."""
     claude = pathlib.Path("CLAUDE.md").read_text(encoding="utf-8")
     agents = pathlib.Path("AGENTS.md").read_text(encoding="utf-8")
-    bullet = lambda text: next(
-        line for line in text.splitlines() if line.startswith("- Every analysis declares `preview(args)`"))
+
+    def bullet(text):
+        found = [line for line in text.splitlines() if line.startswith(opening)]
+        assert len(found) == 1, f"expected one bullet opening {opening!r}, found {len(found)}"
+        return found[0]
 
     assert bullet(claude) == bullet(agents)
 
 
-# ------------------------------------------------------- the README's claims
+# ------------------------------------------ the estimate doc's claims
 
-def _readme_preview_section():
-    """The README section covering `estimate-token-usage`: its transcribed sample
-    output, the three-step walkthrough under it, and the per-analysis table."""
-    readme = pathlib.Path("README.md").read_text(encoding="utf-8")
-    start = readme.index("## Estimate cost before you run it")
-    return readme[start:readme.index("### Send the model more of the code", start)]
+def _estimate_doc_section():
+    """The part of docs/estimate-token-usage.md a reader trusts as transcribed:
+    the sample output, the three-step walkthrough under it, and the
+    per-analysis table. The budget and pricing sections below it are not pinned."""
+    doc = pathlib.Path("docs/estimate-token-usage.md").read_text(encoding="utf-8")
+    start = doc.index("# Estimate cost before you run it")
+    return doc[start:doc.index("## Send the model more of the code", start)]
 
 
 @pytest.mark.parametrize("name", ANALYSIS_NAMES)
-def test_the_readme_names_every_analysis_the_preview_supports(name):
-    """The README tabulates what each crawler counts. An eighth analysis, or a
+def test_the_estimate_doc_names_every_analysis_the_preview_supports(name):
+    """The doc tabulates what each crawler counts. An eighth analysis, or a
     renamed one, must not leave that table quietly describing six."""
-    assert f"`{name}`" in _readme_preview_section()
+    assert f"`{name}`" in _estimate_doc_section()
 
 
-def test_the_readme_quotes_tours_real_count_labels(tmp_path):
-    """The sample output is transcribed, so a renamed label leaves the README
+def test_the_estimate_doc_quotes_tours_real_count_labels(tmp_path):
+    """The sample output is transcribed, so a renamed label leaves the doc
     showing a report the command no longer prints."""
-    section = _readme_preview_section()
+    section = _estimate_doc_section()
     result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(_repo(tmp_path))]))
 
     for label in result["counts"]:
         assert label[0].upper() + label[1:] in section, label
 
 
-def test_the_readme_quotes_the_real_crawl_constants():
+def test_the_estimate_doc_quotes_the_real_crawl_constants():
     """The three narrowings are explained with numbers. They are constants in the
     code, and the prose is wrong the moment one of them moves."""
-    section = _readme_preview_section()
+    section = _estimate_doc_section()
 
     assert tour_nodes.PREVIEW_CHARS_PER_FILE == 800
     assert f"{tour_nodes.PREVIEW_CHARS_PER_FILE} chars" in section
@@ -806,19 +819,53 @@ def test_require_directory_refuses_a_directory_it_cannot_walk(tmp_path):
         locked.chmod(0o700)
 
 
-# ------------------------------- the canonical quantities (coderay-05w.4/.5/.6)
+# ------------------------------- the canonical quantities (coderay-05w.4/.6)
 #
 # `counts` labels stay the reader's phrases, so a consumer cannot find the kept
-# and dropped sets by matching text (coderay-05w.6). Three optional keys carry
+# and dropped sets by matching text (coderay-05w.6). Two optional keys carry
 # them under fixed names, present only where the crawler genuinely computes one:
-# `included` and `dropped` (repo-relative paths) and `assembled_chars` (the
-# length of the text the crawl built, which the cost estimate needs and every
-# preview used to throw away, coderay-05w.5).
+# `included` and `dropped`, both repo-relative paths.
+#
+# The length of the text a crawl assembled is not among them. It lives on the
+# crawl result, which each analysis hands to its own prompt_plan (coderay-lfd),
+# so the tests below read it there.
 
 # Crawlers that drop whole files and can name them. git-history is absent: it
-# reads commits, not files, so it carries none of the three.
+# reads commits, not files, so it carries neither.
 NAMES_ITS_DROPS = ["architecture", "backend", "interfaces", "product-intent", "schema", "tour"]
+# Crawls that assemble text. git-history is absent: its crawl returns a commit
+# record and the prompt text is built downstream from it.
 ASSEMBLES_TEXT = ["architecture", "backend", "interfaces", "product-intent", "schema", "tour"]
+
+
+# prompt_anatomy sizes prompts slot by slot and so already reaches into each
+# crawl result's private shape. Imported here rather than copied, so the two
+# cannot drift; tests/test_tour_golden.py reaches scripts/ the same way.
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "scripts"))
+from prompt_anatomy import assembled_chars
+
+
+def _assembled(name, args):
+    """How many characters of text this analysis's crawl assembled."""
+    return assembled_chars(name, ANALYSES[name].crawl(args))
+
+
+def test_tour_crawl_carries_a_refusal_back_rather_than_raising(tmp_path):
+    """SmartCrawl.prep raises SystemExit when it finds no source files, and the
+    command calls crawl() before preview(), so a refusal that escaped crawl would
+    end the process before the abort note was ever printed. crawl records the
+    reason on `shared` and preview reads it (coderay-lfd)."""
+    from crawl.analyses.tour import CRAWL_REFUSED
+    repo = tmp_path / "empty_repo"
+    repo.mkdir()
+    args = _parser_for("tour").parse_args([str(repo)])
+
+    shared = ANALYSES["tour"].crawl(args)
+
+    assert CRAWL_REFUSED in shared, "the refusal did not survive the crawl"
+    assert shared[CRAWL_REFUSED], "the refusal carries no reason"
+    assert any(note.startswith("A real run stops here:")
+               for note in ANALYSES["tour"].preview(args, shared)["notes"])
 
 
 def _assert_canonical_keys(name, result):
@@ -829,10 +876,9 @@ def _assert_canonical_keys(name, result):
     A helper rather than one test because several previews have a second return
     statement for the abort path, and a contract checked on the healthy path
     alone says nothing about the other one (coderay-878.4)."""
-    assert set(result) <= {"counts", "files", "notes", "included", "dropped", "assembled_chars"}
+    assert set(result) <= {"counts", "files", "notes", "included", "dropped"}
     assert ("dropped" in result) == (name in NAMES_ITS_DROPS), \
         f"{name} dropped-set presence disagrees with what its crawler computes"
-    assert ("assembled_chars" in result) == (name in ASSEMBLES_TEXT)
     assert ("included" in result) == (name in ASSEMBLES_TEXT)
     for key in ("included", "dropped"):
         if key in result:
@@ -840,8 +886,6 @@ def _assert_canonical_keys(name, result):
                 f"{name} put a non-path in {key}: {result[key]}"
             assert not any(os.path.isabs(p) for p in result[key]), \
                 f"{name} put an absolute path in {key}: {result[key]}"
-    if "assembled_chars" in result:
-        assert isinstance(result["assembled_chars"], int)
 
 
 @pytest.mark.parametrize("name", ANALYSIS_NAMES)
@@ -879,30 +923,31 @@ TRIMMING_BUDGET = {"backend": 900, "interfaces": 500, "product-intent": 900}
 
 
 @pytest.mark.parametrize("name", ASSEMBLES_TEXT)
-def test_preview_reports_the_length_of_the_text_it_assembled(tmp_path, name):
+def test_a_crawl_assembles_text_in_a_repo_built_for_all_seven(tmp_path, name):
     repo = _repo(tmp_path)
-    result = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
-    assert result["assembled_chars"] > 0, f"{name} assembled nothing in a repo built for all seven"
+    args = _parser_for(name).parse_args([str(repo)])
+    assert _assembled(name, args) > 0, f"{name} assembled nothing in a repo built for all seven"
 
 
 @pytest.mark.parametrize("name,budget", sorted(TRIMMING_BUDGET.items()))
 def test_a_smaller_budget_assembles_less_text(tmp_path, name, budget):
-    """The estimate and the counts must describe one crawl, not two (05w.5): the
-    length comes back from the same crawl that produced the counts, so the budget
-    the user passed is already in it.
+    """The estimate and the counts describe one crawl, not two (coderay-lfd): the
+    length is read off the same crawl result that produced the counts, so the
+    budget the user passed is already in it.
 
     Both sides are non-empty on purpose. A tiny budget that empties the bundle
     proves only that zero is less than something, which is the abort path, not
     the trim (PR #110 review)."""
     repo = _multi_app_repo(tmp_path)
     parser = _parser_for(name)
-    generous = ANALYSES[name].preview(parser.parse_args([str(repo), "--codebase-budget", "200000"]))
-    tiny = ANALYSES[name].preview(parser.parse_args([str(repo), "--codebase-budget", str(budget)]))
+    wide = parser.parse_args([str(repo), "--codebase-budget", "200000"])
+    narrow = parser.parse_args([str(repo), "--codebase-budget", str(budget)])
 
-    assert tiny["assembled_chars"] > 0, f"{budget} emptied {name}'s bundle; this tests the trim"
-    assert tiny["assembled_chars"] < generous["assembled_chars"], \
+    assert _assembled(name, narrow) > 0, f"{budget} emptied {name}'s bundle; this tests the trim"
+    assert _assembled(name, narrow) < _assembled(name, wide), \
         f"{name}'s assembled length did not move with the budget"
-    assert tiny["dropped"] and not generous["dropped"]
+    assert ANALYSES[name].preview(narrow)["dropped"]
+    assert not ANALYSES[name].preview(wide)["dropped"]
 
 
 @pytest.mark.parametrize("name", ["architecture", "schema"])
@@ -911,12 +956,10 @@ def test_a_marker_can_leave_the_cut_text_longer_than_the_budget(tmp_path, name):
     incomplete. The marker is part of what the model reads, so it counts; that
     is why neither belongs in the smaller-budget-is-less-text set above."""
     repo = _repo(tmp_path)
-    parser = _parser_for(name)
+    args = _parser_for(name).parse_args([str(repo), "--codebase-budget", "20"])
 
-    cut = ANALYSES[name].preview(parser.parse_args([str(repo), "--codebase-budget", "20"]))
-
-    assert cut["assembled_chars"] > 20
-    assert any("truncated" in note for note in cut["notes"])
+    assert _assembled(name, args) > 20
+    assert any("truncated" in note for note in ANALYSES[name].preview(args)["notes"])
 
 
 def _scaled_repo(root, factor):
@@ -938,7 +981,7 @@ def _scaled_repo(root, factor):
 
 
 @pytest.mark.parametrize("name", ASSEMBLES_TEXT)
-def test_assembled_chars_is_a_character_length_not_a_file_count(tmp_path, name):
+def test_an_assembled_length_is_a_character_count_not_a_file_count(tmp_path, name):
     """coderay-05w.2 sizes input tokens from this number, so a file count would
     make the cost estimate wrong by three orders of magnitude.
 
@@ -951,18 +994,19 @@ def test_assembled_chars_is_a_character_length_not_a_file_count(tmp_path, name):
     fat_repo = _scaled_repo(tmp_path / "fat", 10)
     parser = _parser_for(name)
     budget = ["--codebase-budget", "2000000"]
+    thin_args = parser.parse_args([str(thin_repo), *budget])
+    fat_args = parser.parse_args([str(fat_repo), *budget])
 
-    thin = ANALYSES[name].preview(parser.parse_args([str(thin_repo), *budget]))
-    fat = ANALYSES[name].preview(parser.parse_args([str(fat_repo), *budget]))
-
-    assert thin["counts"] == fat["counts"], \
+    assert ANALYSES[name].preview(thin_args)["counts"] == \
+        ANALYSES[name].preview(fat_args)["counts"], \
         f"{name}: the two fixtures must differ only in text length, not in counts"
     # Strictly greater, with no ratio: any value derived from the file counts
     # above is identical across the two repos, so `>` is the exact discriminator
     # and a multiplier would only add a number to tune.
-    assert fat["assembled_chars"] > thin["assembled_chars"], \
-        f"{name} reported {fat['assembled_chars']} for ten times the text of " \
-        f"{thin['assembled_chars']}; that is not a character length"
+    thin, fat = _assembled(name, thin_args), _assembled(name, fat_args)
+    assert fat > thin, \
+        f"{name} reported {fat} for ten times the text of {thin}; " \
+        "that is not a character length"
 
 
 def test_schema_assembled_length_is_the_text_not_the_file_count(tmp_path):
@@ -972,11 +1016,10 @@ def test_schema_assembled_length_is_the_text_not_the_file_count(tmp_path):
     repo.mkdir()
     ddl = "CREATE TABLE t (id INT PRIMARY KEY, name TEXT);\n" * 100
     (repo / "schema.sql").write_text(ddl, encoding="utf-8")
+    args = _parser_for("schema").parse_args([str(repo)])
 
-    result = ANALYSES["schema"].preview(_parser_for("schema").parse_args([str(repo)]))
-
-    assert result["counts"]["schema files read"] == 1
-    assert result["assembled_chars"] == len(ddl)
+    assert ANALYSES["schema"].preview(args)["counts"]["schema files read"] == 1
+    assert _assembled("schema", args) == len(ddl)
 
 
 # tour is absent: --codebase-budget does not reach its crawl step, so no budget
@@ -1132,4 +1175,4 @@ def test_preview_still_requires_the_three_keys_every_analysis_returns():
     from crawl.core.preview import Preview
 
     assert set(Preview.__required_keys__) == {"counts", "files", "notes"}
-    assert set(Preview.__optional_keys__) == {"included", "dropped", "assembled_chars"}
+    assert set(Preview.__optional_keys__) == {"included", "dropped"}

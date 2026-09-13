@@ -275,6 +275,11 @@ class ExtractGraph(Node):
 
 # Step 2. Identify the abstractions
 class Analyze(Node):
+    """One LLM call, parsed through yaml_call. Given the selected files whole,
+    asks for five to ten abstractions, each naming the files it lives in, and a
+    learning order. normalize() rejects an abstraction that names a file outside
+    the selection or an order that disagrees with the list. Writes `summary`,
+    `abstractions` and `order`."""
     def __init__(self):
         super().__init__(max_retries=1)
 
@@ -319,6 +324,10 @@ class Analyze(Node):
 
 # Step 3. Map relationships
 class Relate(Node):
+    """One LLM call, parsed through yaml_call. Asks for the relationships between
+    Analyze's abstractions, then tags each EXTRACTED when ExtractGraph found a
+    real import edge between their files and INFERRED otherwise, so the reader
+    can tell evidence from the model's reading. Writes `relationships`."""
     def __init__(self):
         super().__init__(max_retries=1)
 

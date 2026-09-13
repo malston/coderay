@@ -75,7 +75,14 @@ def sent(shared):
     return {"files": shared.get("bundle_files", [])}
 
 
-def preview(args) -> Preview:
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns what build_bundle returns; the shape stays private to
+    this analysis (coderay-lfd)."""
+    return build_bundle(args.repo_path, max_chars=args.codebase_budget)
+
+
+def preview(args, crawled=None) -> Preview:
     """What the crawl step found, before any LLM call. A file can match a layer
     and still not reach the bundle: it can be empty, unreadable, past the budget,
     or past its layer's sample cap (PER_LAYER_SAMPLE, applied to handler, service
@@ -84,7 +91,7 @@ def preview(args) -> Preview:
 
     `dropped` is those four outcomes as one set, not bucketed by reason: a user
     steering the budget acts on which files missed it, not on why."""
-    bundle, stats = build_bundle(args.repo_path, max_chars=args.codebase_budget)
+    bundle, stats = crawl(args) if crawled is None else crawled
     counts = {"files in the bundle": len(stats["files"])}
     counts.update({f"matched as {layer}": stats["counts"].get(layer, 0) for layer in LAYERS})
     notes = []
@@ -93,7 +100,7 @@ def preview(args) -> Preview:
     return {"counts": counts,
             "files": {"bundle": stats["files"], "matched but not bundled": stats["dropped_files"]},
             "included": stats["files"], "dropped": stats["dropped_files"],
-            "assembled_chars": len(bundle), "notes": notes}
+            "notes": notes}
 
 
 
@@ -128,11 +135,12 @@ def add_arguments(parser) -> None:
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
 
 
-def prompt_plan(args, preview):
+def prompt_plan(args, crawled):
     """Three prompts, each carrying the whole bundle once, then the overview.
     Every count is fixed: no node here branches on what the model answered."""
     from .nodes import PROMPTS_DIR
-    body = preview.get("assembled_chars") or 0
+    bundle, _stats = crawled
+    body = len(bundle)
     return [Prompt(t, shell_chars(PROMPTS_DIR, t, ("codebase",)), body, (1, 1))
             for t in ("pipeline.md", "layer-code.md", "trace.md")] + [overview_prompt()]
 

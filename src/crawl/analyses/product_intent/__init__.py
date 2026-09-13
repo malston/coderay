@@ -29,26 +29,41 @@ def add_arguments(parser):
                              "Repeatable.")
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
 
-def preview(args) -> Preview:
+def _patterns(args):
+    """The --include/--exclude patterns, as lists. `getattr` because the real run
+    and the estimate build args from different parsers."""
+    return (list(getattr(args, "include", []) or []),
+            list(getattr(args, "exclude", []) or []))
+
+
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns what bundle returns; the shape stays private to this
+    analysis (coderay-lfd)."""
+    include, exclude = _patterns(args)
+    return bundle(args.repo_path, include=include or None,
+                  exclude=exclude or None, max_chars=args.codebase_budget)
+
+
+def preview(args, crawled=None) -> Preview:
     """What the crawl step found, before any LLM call. This is the one crawler
     that counts all three outright: what went in, what the budget dropped, and
     what would not decode. The dropped files are named as well as counted, which
     is what a recommendation about --include/--exclude has to be grounded in
     (coderay-05w.4). Unreadable files are counted but not named: they never
     became a repo-relative path."""
-    include = list(getattr(args, "include", []) or [])
-    exclude = list(getattr(args, "exclude", []) or [])
-    codebase, stats = bundle(args.repo_path, include=include or None,
-                             exclude=exclude or None, max_chars=args.codebase_budget)
+    codebase, stats = crawl(args) if crawled is None else crawled
     notes = []
     if not codebase.strip():
-        notes.append(aborts(no_source_reason(args.repo_path, include, exclude)))
+        # The reason names the patterns that produced the empty bundle, so it
+        # reads them off args rather than off the bundle it did not get.
+        notes.append(aborts(no_source_reason(args.repo_path, *_patterns(args))))
     return {"counts": {"files in the bundle": len(stats["files"]),
                        "dropped by the budget": len(stats["dropped_files"]),
                        "unreadable": stats["unreadable"]},
             "files": {"bundle": stats["files"], "dropped by the budget": stats["dropped_files"]},
             "included": stats["files"], "dropped": stats["dropped_files"],
-            "assembled_chars": len(codebase), "notes": notes}
+            "notes": notes}
 
 
 def sent(shared):
@@ -72,12 +87,13 @@ def build_flow():
 
 
 
-def prompt_plan(args, preview):
+def prompt_plan(args, crawled):
     """Four prompts, each carrying the whole bundle once. No overview node here,
     and every count is fixed. None of these templates carries the house style
     slot; each writes its own instructions."""
     from .nodes import PROMPTS_DIR
-    body = preview.get("assembled_chars") or 0
+    codebase, _stats = crawled
+    body = len(codebase)
     return [Prompt(t, shell_chars(PROMPTS_DIR, t, ("codebase",)), body, (1, 1))
             for t in ("pain-scene.md", "variant-sentence.md",
                       "competitive-positioning.md", "surprises-and-absences.md")]

@@ -33,6 +33,12 @@ def empty_bundle_reason(sdk_unavailable):
 
 
 class BuildBundle(Node):
+    """The crawl step, and the only node here that reads the repository. Overlays
+    process declarations, env var names, declared dependencies, Terraform and SDK
+    import lines into one text bundle, credential values redacted (arch_crawl).
+    Stops the run before any paid call when the bundle is empty. Writes
+    `codebase`, `arch_stats`, `bundle_files`, `sdk_import_files` and
+    `integration_dirs`."""
     def prep(self, shared):
         return shared["repo_path"], shared.get("codebase_budget", ac.DEFAULT_MAX_CHARS)
 
@@ -74,6 +80,11 @@ class BuildBundle(Node):
 
 
 class Inventory(Node):
+    """The first LLM pass. Asks for every node in the system as a numbered card,
+    banded run/rent/call/client, with a Mermaid graph and a one-line shape
+    verdict. Runs before TechStack and TraceRequest because both reuse its
+    numbered list, so all three name the same graph. Writes `inventory_md`,
+    `arch_diagram` and `shape_verdict`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -97,6 +108,8 @@ class Inventory(Node):
 
 
 class TechStack(Node):
+    """One LLM call. Given the bundle and Inventory's card list, names the real
+    technology behind each node's label. Writes `techstack_md`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -115,6 +128,9 @@ class TechStack(Node):
 
 
 class TraceRequest(Node):
+    """One LLM call. Given the bundle and Inventory's card list, follows one
+    request hop by hop through the graph, with its variants. Writes
+    `trace_md`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 

@@ -1,0 +1,146 @@
+# The seven analyses
+
+Seven analyses, each implemented as a [PocketFlow](https://github.com/The-Pocket/PocketFlow) workflow:
+
+## Which analysis do I want?
+
+Two of these share a word and read different things.
+
+`crawl tour --instructions architecture-review` and `crawl architecture` are different pipelines. The tour picks around twenty source files, extracts the abstractions from them, and writes one chapter per abstraction; the `architecture-review` style tells the model to write those chapters for a tech lead, naming the design decision behind each abstraction, the alternatives not taken, what breaks under load, and where the debt is. It is about one codebase's internal design, read from its source. `crawl architecture` reads compose files, Kubernetes manifests, `.env` variable names, dependency manifests and Terraform, and draws the system map: what the repository runs, what it rents, and the wires between them, with one request traced hop by hop. It reads almost no application code.
+
+So: to learn how a service is put together inside, run the tour with the style that fits the reader. To learn what a system talks to and how a request crosses it, run `architecture`. The same line separates the other tour styles from the dedicated analyses:
+
+| You want to know | Run |
+| --- | --- |
+| How the code is organised, explained to someone new to it | `crawl tour` |
+| The design decisions inside one codebase and what they cost | `crawl tour --instructions architecture-review` |
+| Where the trust boundaries and validation gaps are in the code | `crawl tour --instructions security-audit` |
+| What to touch first, and what to leave alone, in the first week | `crawl tour --instructions onboarding-guide` |
+| Which services, databases and third parties a system is wired to | `crawl architecture` |
+| How one HTTP request moves through the server's layers | `crawl backend` |
+| What the API exposes, grouped by feature, with one endpoint drawn message by message | `crawl interfaces` |
+| What the database tables say about the business, and how they got that way | `crawl schema` |
+| How the product changed over time, and which features were built and removed | `crawl git-history` |
+| What problem the product solves, for whom, and against what | `crawl product-intent` |
+
+The tour styles all read the same selected source files; they differ in who the chapters are written for. The six dedicated analyses each read a different part of the repository, and most stop before spending an LLM call when that part is not there.
+
+## Tour
+
+A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [ExtractGraph](../src/crawl/analyses/tour/nodes.py), [Analyze](../src/crawl/analyses/tour/nodes.py), [Relate](../src/crawl/analyses/tour/nodes.py), [WriteChapters](../src/crawl/analyses/tour/nodes.py)); each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#tour):
+
+- [`src/crawl/analyses/tour/`](../src/crawl/analyses/tour/) -- the multi-chapter analysis. SmartCrawl, Analyze, and Relate parse structured YAML output and retry on a bad response (`crawl.core.yaml_call`); WriteChapters calls the LLM directly and retries via PocketFlow's own `Node(max_retries=3)`.
+- [`src/crawl/analyses/tour/prompts/`](../src/crawl/analyses/tour/prompts/) -- the prompt template each stage sends to the LLM, one file per stage.
+- [`src/crawl/analyses/tour/instructions/`](../src/crawl/analyses/tour/instructions/) -- four swappable output styles (see [Swap the output style](../README.md#swap-the-output-style) in the README). Same pipeline, different framing for the same chapters.
+- [`skill/CODEBASE-TOUR.md`](../skill/CODEBASE-TOUR.md) -- the analysis packaged as an agent skill.
+
+
+### How the tour runs
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
+flowchart TD
+    repo[("target repository")]
+    crawl["<b>SmartCrawl</b> &nbsp;·&nbsp; asks the model which ~0.1-2% of files matter"]
+    extract["<b>ExtractGraph</b> &nbsp;·&nbsp; parses their imports into symbol_graph, no model call"]
+    analyze["<b>Analyze</b> &nbsp;·&nbsp; names 5-10 abstractions and a learning order"]
+    relate["<b>Relate</b> &nbsp;·&nbsp; draws the edges, each EXTRACTED from an import or INFERRED"]
+    write["<b>WriteChapters</b> &nbsp;·&nbsp; one chapter at a time, prior chapters as context"]
+    out[("index.html + one file per chapter")]
+
+    repo -->|"every source file, 800 chars each"| crawl
+    crawl -->|"the selected files, whole"| extract
+    extract -->|"files + symbol_graph"| analyze
+    analyze -->|"abstractions + order"| relate
+    relate -->|"relationships"| write
+    write --> out
+
+    classDef llm fill:#ede9fe,stroke:#6d28d9,color:#111
+    classDef local fill:#e5e7eb,stroke:#4b5563,color:#111,stroke-dasharray:4 3
+    classDef io fill:#fff,stroke:#9ca3af,color:#111
+    class crawl,analyze,relate,write llm
+    class extract local
+    class repo,out io
+```
+
+Purple boxes call the model once each, WriteChapters once per chapter; the dashed grey box does not call it at all. The labels on the arrows are what each node hands to the next through `shared`.
+
+1. **SmartCrawl.** Two phases. First, filter files by extension and skip obvious noise (`tests/`, `docs/`, lock files, anything over 500 KB). Then build a preview manifest holding the first 800 characters of each remaining file, and ask the LLM to select the roughly 0.1-2% of files that matter most, using the selection rules in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md).
+2. **ExtractGraph.** No LLM call: deterministically parses each selected file's imports (Python/JS/TS/Go) into `symbol_graph`, the edges Relate later checks against.
+3. **Analyze.** One LLM call. Returns a YAML list of 5-10 abstractions, each with a short description, plus a suggested learning order.
+4. **Relate.** One LLM call. Returns the relationships (edges) between those abstractions, each tagged `EXTRACTED` (backed by a real import edge between the abstractions' files, Python/JS/TS/Go only) or `INFERRED` (LLM judgment). The mermaid diagram in `index.html` draws `EXTRACTED` edges solid, `INFERRED` edges dashed.
+5. **WriteChapters.** Not batched. Writes chapters one at a time, in learning order, passing every previously written chapter forward as context. This keeps the chapters consistent with each other instead of reading like unrelated pages.
+
+WriteChapters runs sequentially on purpose: running it in parallel would lose the cross-chapter context that keeps the tour coherent.
+
+## Backend
+
+A five-stage pipeline ([BuildBundle](../src/crawl/analyses/backend/nodes.py), [Pipeline](../src/crawl/analyses/backend/nodes.py), [LayerCode](../src/crawl/analyses/backend/nodes.py), [Trace](../src/crawl/analyses/backend/nodes.py), [OverviewNode](../src/crawl/core/nodes.py)) that maps a server-side backend into six layers (route, middleware, handler, service, database, response) and shows the request flow through them; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#backend):
+
+- Builds a bundle describing the repository structure at each layer.
+- Renders three views: the pipeline with a file count per layer, code snippets showing how each layer connects to the others, and a trace of a single request through all six layers.
+- Expects a server-side backend (Django, Express, Rails, FastAPI, Go `net/http` services, and similar frameworks). Works best on backends with clear separation of concerns. Pointed at a repository with none, the run stops before it spends an LLM call.
+- Known limitation, worth reading before you spend a run:
+  - Layers are found by file and directory names, not by reading code, so a backend that keeps handlers and data access in files named for neither reports zero for those layers. Go services are read by the names a `net/http` service usually gives its files (`server.go`, `*_api.go`, `db.go`).
+
+## Architecture
+
+A five-stage pipeline ([BuildBundle](../src/crawl/analyses/architecture/nodes.py), [Inventory](../src/crawl/analyses/architecture/nodes.py), [TechStack](../src/crawl/analyses/architecture/nodes.py), [TraceRequest](../src/crawl/analyses/architecture/nodes.py), [OverviewNode](../src/crawl/core/nodes.py)) that maps a multi-service system: the programs it runs, the services it rents, and the wires between them; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#architecture):
+
+- Overlays four sources that no single file holds together: process declarations (compose, Kubernetes manifests, `Procfile`, platform config), environment variable names from `.env` files, the union of dependencies declared across `package.json`, `go.mod`, `pyproject.toml`, and `requirements.txt`, and Terraform. `git grep` reports which files import which SDK, as proof a connection is live rather than merely configured. It records the file and the SDK name only, never the source line, since a matched constructor can hold a hardcoded token. Credential values are stripped before the bundle leaves the machine, including Kubernetes `name`/`value` env pairs, and a bundle that hit its size cap says so rather than stopping mid-file.
+- Renders three views: every node sorted into four bands (run, rent, call, client), the real technology behind each box's label, and one request traced hop by hop with its variants.
+- Expects a multi-service application. The run stops before it spends an LLM call only when the whole bundle is empty; a repo with no config files but some dependencies or SDK imports still proceeds, which is how the CDK case below reports `0 config files` and carries on.
+- Known limitations, worth reading before you spend a run:
+  - Infrastructure written in a general-purpose language is invisible. AWS CDK and Pulumi stacks are ordinary `.ts`/`.py` programs, and SAM `template.yaml` is an ordinary YAML file, so none of them are classified. A CDK repository reports `0 config files` while its stacks sit in `infra/lib/`. Tracked as `coderay-q2r.10`.
+  - Credential values are stripped from the bundle before it is sent, by key name (`password`, `token`, `secret`, and similar), by connection-string position (`postgres://user:pw@host`), and for every value under a Kubernetes `Secret`. Names, service topology, images, and ports survive. This is a redactor, not a secret scanner: a credential under an unguessable key name in a file that is not a `Secret` can still get through, so treat the bundle as sensitive.
+  - SDK import evidence comes from `git grep`, so it needs the target to be its own git checkout. Outside one (a tarball export, a directory inside some other repository, no git binary) the bundle, the run's stats line, and the report footer say the evidence was unavailable and that every connection is configured, not proven live.
+
+## Interfaces
+
+A five-stage pipeline ([FindRoutes](../src/crawl/analyses/interfaces/nodes.py), [ApiMenu](../src/crawl/analyses/interfaces/nodes.py), [TraceActions](../src/crawl/analyses/interfaces/nodes.py), [EndpointSequence](../src/crawl/analyses/interfaces/nodes.py), [OverviewNode](../src/crawl/core/nodes.py)) that reads a product's API surface at three levels of zoom; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#interfaces):
+
+- Collects the files that declare entry points by framework convention: Rails `config/routes.rb`, Django `urls.py`, Express and Fastify routers, Next.js `pages/api/` and `app/**/route.ts`, tRPC, GraphQL, and gRPC schemas, and any Go file whose text registers handlers, since Go has no route-file name. Manifests and aggregators are read first, so a size cap trims single handlers rather than the map.
+- Renders four views: every endpoint grouped by feature and sized against the biggest group, a short tour of the groups that say the most about the product, one user gesture traced across service lanes, and a message-by-message sequence diagram of a single endpoint. The tour is omitted rather than rendered empty when the model writes none.
+- Expects a web API. Pointed at a repository with no surface files, the run stops before it spends an LLM call.
+- Known limitation, worth reading before you spend a run:
+  - When the model's endpoint pick cannot be read, the sequence diagram falls back to the largest route file, preferring a Next.js `pages/api/` handler where there is one, and the card names the file it was drawn from and the named files that went unread. If nothing readable is left, the diagram is written from the route list alone and its `file:line` references are the model's inference; the card says so rather than reading like a grounded one.
+
+## Schema
+
+A six-stage pipeline ([FindSchema](../src/crawl/analyses/schema/nodes.py), [SchemaTour](../src/crawl/analyses/schema/nodes.py), [TraceFlows](../src/crawl/analyses/schema/nodes.py), [TableDeepDive](../src/crawl/analyses/schema/nodes.py), [MigrationActs](../src/crawl/analyses/schema/nodes.py), [OverviewNode](../src/crawl/core/nodes.py)) that reads a database schema as a map of the business; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#schema):
+
+- Finds the schema by convention in priority order: Prisma `schema.prisma`, Rails `db/schema.rb`, a dumped `schema.sql`, the Django and SQLAlchemy `models.py` files concatenated, or, for a Go service that migrates in code, the DDL inside its `.go` string literals. `--schema path/to/file` overrides the search. The schema goes into every deep-dive batch, so a total size budget caps how many files are included and records when it truncated.
+- Renders four views: the schema told as a story with an ER diagram, one user action traced across tables, the columns and indexes of the core tables, and the migration history clustered into product eras.
+- The deep dive reviews four tables per LLM call rather than all at once, which is why this analysis does not raise the output-token ceiling the way the others do.
+- The migration section is skipped, with a note saying so, when fewer than four migrations are found. That is a real finding about the repository rather than a gap in the report, so it stays on the page.
+- Expects a schema. Pointed at a repository with none, the run stops before it spends an LLM call and tells you to try `--schema`.
+
+## Git history
+
+A five-stage pipeline ([FetchHistory](../src/crawl/analyses/git_history/nodes.py), [NameEras](../src/crawl/analyses/git_history/nodes.py), [ProfileEras](../src/crawl/analyses/git_history/nodes.py), [Graveyard](../src/crawl/analyses/git_history/nodes.py), [OverviewNode](../src/crawl/core/nodes.py)) that reads a product's story out of its commit log; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#git-history):
+
+- Compresses the whole history into a directory-by-month survey, then asks the model to name three to five eras from it. Each era is then profiled one at a time, in order, so a later era can be contrasted with the ones before it.
+- The graveyard reads the biggest deletions: the features the team built and later removed. It skips vendored and build churn so `node_modules/` does not bury the real ones. `--max-graves` and `--grave-min-files` tune it.
+- Builds its page from structured data rather than markdown blobs, so it ships its own renderer instead of the shared card engine.
+- Needs a git checkout. Pointed at a directory that is not one, `git log` fails and the run stops with git's own message.
+
+## Product intent
+
+A five-stage pipeline ([FetchRepo](../src/crawl/analyses/product_intent/nodes.py), [PainScene](../src/crawl/analyses/product_intent/nodes.py), [VariantSentence](../src/crawl/analyses/product_intent/nodes.py), [CompetitivePositioning](../src/crawl/analyses/product_intent/nodes.py), [SurprisesAndAbsences](../src/crawl/analyses/product_intent/nodes.py)) that reverse-engineers the product story from the source; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#product-intent):
+
+- Writes the pain scene a user is in before the product exists, and the one-sentence "It's X, but Y" variant that passes the reproduce-it test.
+- Positions the product against its real competitors in a side-by-side table, with what it gives up, what it gets, and why incumbents cannot copy the move.
+- Lists what is surprisingly present in the code and what is missing on purpose, each read as a bet.
+- `--include` and `--exclude` take `.gitignore`-style patterns to narrow the crawl. The crawl keeps whole files until a fixed budget is spent and says how many it dropped.
+- Ships its own renderer, like git-history. Text-only: the port source's generated illustration is not included.
+
+## A note on what leaves your machine
+
+Every analysis sends repository content to an LLM provider. Three rules hold across all of them:
+
+- Files discovered by the crawl are read only if they resolve inside the target repository, so a checked-in symlink pointing at `~/.aws/credentials` is refused rather than read.
+- `product-intent` sends whole source files to the model, up to a fixed budget, in directory order rather than by LLM selection as the tour does. The crawler's skip list applies, so credential-named files (`.env*`, `*.pem`, `secrets.yml`, and the rest) are never read; a key pasted inline in `config.py` still goes.
+- `git-history` sends commit diffs to the model. The body of a credential-bearing file (`.env*`, `*.pem`, `terraform.tfvars`, and the rest of the crawler's skip list) is stripped from those diffs first, while its path and the `--stat` line stay, since a secret being deleted is itself worth reporting.
+- The `architecture` bundle strips credential values by key name, by position in a connection string, from Kubernetes `name`/`value` env pairs, and from every value in a Kubernetes `Secret`. This is a redactor, not a secret scanner: a credential under an unguessable key name in a file that is not a `Secret` can still get through.
+- `crawl schema --schema <path>` is exempt from the containment rule, because that path is yours rather than the repository's.
+

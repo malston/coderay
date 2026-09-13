@@ -157,28 +157,45 @@ def check_slots(analysis):
 
 
 def crawl_preview(analysis, args):
+    """One crawl, then the preview projected from it (coderay-lfd). The crawl
+    result travels beside the preview because this script sizes prompts slot by
+    slot, which the preview -- a description of a crawl for a human -- does not
+    describe."""
     mod = importlib.import_module(f"crawl.analyses.{analysis}")
     try:
-        preview = mod.preview(args)
+        crawled = mod.crawl(args)
+        preview = mod.preview(args, crawled)
     except BaseException as e:          # SystemExit is how a crawl reports an abort
-        return None, f"{type(e).__name__}: {e}"
-    if analysis == "git_history":
-        # Its prompts are sized from the commit record, which preview() does not
-        # carry. Re-run the same crawl node the preview ran.
-        from crawl.analyses.git_history.nodes import FetchHistory
-        preview["_log"] = FetchHistory().exec(args.repo_path)
-        preview["_repo_path"] = args.repo_path
-    return preview, None
+        return None, None, f"{type(e).__name__}: {e}"
+    return preview, crawled, None
 
 
-def crawled_chars(analysis, name, slots, preview, budget):
+def assembled_chars(analysis, crawled):
+    """How much text this analysis's crawl assembled.
+
+    Each crawl result has its own shape, private to its analysis, so the reach
+    into it lives here rather than on a shared type every analysis would have to
+    be bent to fit. git-history is absent: its crawl returns a commit record and
+    the prompt text is built downstream, which _git_history_chars sizes instead.
+    """
+    if analysis == "tour":
+        return crawled.get("preview_manifest_chars", 0)
+    if analysis == "schema":
+        schema, _migrations = crawled
+        return len(schema["text"])
+    text, *_rest = crawled          # backend, architecture, interfaces, product_intent
+    return len(text)
+
+
+def crawled_chars(analysis, name, slots, preview, crawled, repo_path):
+
     """Characters of repository text this prompt carries, and a caveat if any."""
     n_crawl = sum(1 for k in slots.values() if k == "crawl")
     if any(k == "bundle" for k in slots.values()):
         return None, "bundle is LLM-picked; no preview can size it"
     caps = [int(k.rsplit("-", 1)[1]) for k in slots.values() if k.startswith("crawl-capped-")]
     if caps:
-        ac = preview.get("assembled_chars") or 0
+        ac = assembled_chars(analysis, crawled)
         carried = min(ac, caps[0]) + n_crawl * ac
         model_slots = [s for s, k in slots.items() if k == "model"]
         return carried, (f"crawled part only, truncated at {caps[0]:,}; "
@@ -187,22 +204,24 @@ def crawled_chars(analysis, name, slots, preview, budget):
         names = preview["files"].get("migrations", [])
         return sum(len(x) + 1 for x in names), None
     if analysis == "tour":
-        return preview.get("assembled_chars", 0), "manifest, not the bundle"
+        return assembled_chars(analysis, crawled), "manifest, not the bundle"
     if analysis == "git_history":
-        return _git_history_chars(name, preview)
-    return (preview.get("assembled_chars") or 0) * n_crawl, None
+        return _git_history_chars(name, crawled, repo_path)
+
+    return assembled_chars(analysis, crawled) * n_crawl, None
 
 
-def _git_history_chars(name, preview):
-    """git-history reports no assembled_chars: its crawl step returns a commit
-    record and the prompt text is built downstream, with diffs fetched later
-    still. Size it the way the nodes do, from the same functions they call."""
+def _git_history_chars(name, log, repo):
+    """git-history's crawl step returns a commit record and the prompt text is
+    built downstream, with diffs fetched later still. So there is no assembled
+    length to read: size it the way the nodes do, from the same functions they
+    call."""
+
     from crawl.analyses.git_history import gitlog as gl
     # Imported, not restated: a copy here would let docs/prompt-anatomy.md
     # report a cap the nodes no longer send.
     from crawl.analyses.git_history.nodes import (GRAVE_DIFF_CHARS, PROFILE_DIFF_CHARS,
                                                   PROFILE_MAX_COMMITS)
-    log, repo = preview["_log"], preview["_repo_path"]
     if name == "name-eras.md":
         # Reuse the node's own prep rather than rebuilding its summary logic,
         # which drops pure renames before summarising. Subtract the shell to
@@ -231,13 +250,14 @@ def _git_history_chars(name, preview):
 
 def report(analysis, args):
     check_slots(analysis)
-    preview, err = crawl_preview(analysis, args)
+    preview, crawled, err = crawl_preview(analysis, args)
     print("=" * 78)
     print(analysis)
     if err:
         print(f"  crawl step failed: {err}\n")
         return
-    ac = preview.get("assembled_chars")
+    # git-history's crawl assembles no text; its record is sized per prompt below.
+    ac = None if analysis == "git_history" else assembled_chars(analysis, crawled)
     print(f"  crawl assembled: {ac:,} chars" if ac is not None
           else "  crawl assembled: not reported by this analysis")
     for label, count in (preview.get("counts") or {}).items():
@@ -250,7 +270,8 @@ def report(analysis, args):
         raw = read_prompt(prompts_dir(analysis), name)
         on_disk = (prompts_dir(analysis) / name).read_text(encoding="utf-8")
         shell = len(raw) - sum(len("{%s}" % s) for s in slots)
-        body, caveat = crawled_chars(analysis, name, slots, preview, args.codebase_budget)
+        body, caveat = crawled_chars(analysis, name, slots, preview, crawled,
+                                     args.repo_path)
         has_hs = "yes" if "{house_style}" in on_disk else "no"
         per = f"{shell + body:,}" if body is not None else "see note"
         bp = "  [cache breakpoint]" if CACHE_BREAKPOINT in raw else ""
@@ -273,7 +294,7 @@ def report(analysis, args):
 
 def dump(analysis, which, args):
     """Print one prompt with its slots filled, so you can read what is sent."""
-    preview, err = crawl_preview(analysis, args)
+    preview, _crawled, err = crawl_preview(analysis, args)
     if err:
         sys.exit(f"{analysis}: crawl step failed: {err}")
     for name, slots in SLOTS[analysis].items():

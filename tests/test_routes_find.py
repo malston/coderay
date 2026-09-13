@@ -45,14 +45,14 @@ def _repo(tmp_path, files):
     return str(tmp_path)
 
 
-def test_find_route_files_skips_vendor_and_test_directories(tmp_path):
+def test_the_surface_skips_vendor_and_test_directories(tmp_path):
     repo = _repo(tmp_path, {
         "config/routes.rb": "Rails.routes\n",
         "node_modules/pkg/routes.ts": "ignored\n",
         "tests/routes.ts": "ignored\n",
         "docs/routes.ts": "ignored\n",
     })
-    assert rf.find_route_files(repo) == ["config/routes.rb"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["config/routes.rb"]
 
 
 def test_crawl_routes_puts_aggregators_before_single_handlers(tmp_path):
@@ -194,7 +194,7 @@ def test_read_files_refuses_a_credential_named_path_the_model_picked(tmp_path):
     assert "hunter2" not in text
 
 
-def test_find_route_files_skips_a_virtualenv_named_env(tmp_path):
+def test_the_surface_skips_a_virtualenv_named_env(tmp_path):
     """PR #30 review. The hand-written SKIP_DIRS missed `env`, so a checked-out
     virtualenv put Django's own urls.py in the crawl as a priority-0 aggregator."""
     repo = _repo(tmp_path / "repo", {
@@ -202,7 +202,7 @@ def test_find_route_files_skips_a_virtualenv_named_env(tmp_path):
         "env/lib/python3.12/site-packages/django/contrib/admin/urls.py": "ignored\n",
         ".storybook/routes.ts": "ignored\n",
     })
-    assert rf.find_route_files(repo) == ["app/urls.py"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["app/urls.py"]
 
 
 def test_read_files_suffix_match_starts_at_a_path_segment(tmp_path):
@@ -273,7 +273,7 @@ def test_go_route_registrations_counts_handler_registrations_only(text, count):
     assert rf.go_route_registrations(text) == count
 
 
-def test_find_route_files_reads_go_files_that_register_routes(tmp_path):
+def test_the_surface_reads_go_files_that_register_routes(tmp_path):
     """Go route files are found by content, so a Cobra subcommand under cmd/ is
     not on the surface and the file that registers every route is; test
     scaffolding (a _test.go, a fixture directory, a testhelpers.go) stays out
@@ -287,7 +287,7 @@ def test_find_route_files_reads_go_files_that_register_routes(tmp_path):
         "pkg/hub/testhelpers.go": 'srv.HandleFunc("/", fake)\n',
         "pkg/hub/server_test.go": 'mux.HandleFunc("/x", h)\n',
     })
-    assert rf.find_route_files(repo) == ["cmd/bridge/main.go", "pkg/hub/server.go"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["cmd/bridge/main.go", "pkg/hub/server.go"]
 
 
 def test_go_route_discovery_keeps_ordinary_names_that_contain_test(tmp_path):
@@ -302,7 +302,7 @@ def test_go_route_discovery_keeps_ordinary_names_that_contain_test(tmp_path):
         "pkg/api/testutil.go": 'srv.HandleFunc("/", fake)\n',
         "pkg/api/testing.go": 'srv.HandleFunc("/", fake)\n',
     })
-    assert rf.find_route_files(repo) == ["pkg/api/attestation.go", "pkg/api/latest.go", "pkg/api/testimonials.go"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["pkg/api/attestation.go", "pkg/api/latest.go", "pkg/api/testimonials.go"]
 
 
 def test_a_large_name_matched_manifest_is_still_read(tmp_path):
@@ -338,7 +338,7 @@ def test_a_serving_cmd_main_is_the_surface_when_no_go_file_registers_anything(tm
         "internal/api/routes.go": "r.Get(usersPath, list)\n",
         "cmd/tool/main.go": "func main() { cmd.Execute() }\n",
     })
-    assert rf.find_route_files(repo) == ["cmd/server/main.go"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["cmd/server/main.go"]
 
 
 def test_go_route_discovery_leaves_an_oversized_file_unread(tmp_path):
@@ -347,7 +347,7 @@ def test_go_route_discovery_leaves_an_oversized_file_unread(tmp_path):
     from crawl.core import DEFAULT_MAX_FILE_BYTES
     big = 'mux.HandleFunc("/x", h)\n' + "x" * DEFAULT_MAX_FILE_BYTES
     repo = _repo(tmp_path / "repo", {"pkg/gen/zz_generated.go": big, "pkg/api/server.go": 'mux.HandleFunc("/y", h)\n'})
-    assert rf.find_route_files(repo) == ["pkg/api/server.go"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["pkg/api/server.go"]
 
 
 def test_crawl_routes_refuses_a_go_file_symlinked_out_of_the_repo(tmp_path):
@@ -377,12 +377,11 @@ def test_name_matched_manifests_come_before_go_manifests_which_come_busiest_firs
     })
     routes, files, kept = rf.crawl_routes(repo)
     assert files == ["zzz/urls.py", "mmm/eight.go", "aaa/five.go", "cmd/bridge/main.go", "pages/api/aaa.ts"]
-    assert sorted(files) == rf.find_route_files(repo)
 
 
-def test_find_route_files_skips_non_go_fixtures_too(tmp_path):
+def test_the_surface_skips_non_go_fixtures_too(tmp_path):
     repo = _repo(tmp_path / "repo", {"app/urls.py": "x\n", "testdata/routes.ts": "x\n", "app/testutil/urls.py": "x\n"})
-    assert rf.find_route_files(repo) == ["app/urls.py"]
+    assert sorted(rf.crawl_routes(repo)[1]) == ["app/urls.py"]
 
 
 def test_read_files_does_not_resolve_a_bare_name_into_a_fixture_directory(tmp_path):

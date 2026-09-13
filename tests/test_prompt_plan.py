@@ -1,7 +1,8 @@
 """Every analysis contributes a prompt plan, and none of them calls an LLM to do it.
 
 The plan is what crawl.core.estimate turns into tokens and dollars. It is built
-from the Preview the command already computed, so the repo is crawled once.
+from the crawl result the command already computed, which the analysis's preview
+projects separately, so the repo is crawled once.
 """
 import os
 import pytest
@@ -46,7 +47,7 @@ def repo(tmp_path):
 @pytest.mark.parametrize("name", sorted(ANALYSES))
 def test_every_analysis_declares_a_prompt_plan(name):
     assert callable(getattr(ANALYSES[name], "prompt_plan", None)), (
-        f"{name} has no prompt_plan(args, preview); "
+        f"{name} has no prompt_plan(args, crawled); "
         "estimate-token-usage cannot size its run")
 
 
@@ -54,7 +55,7 @@ def test_every_analysis_declares_a_prompt_plan(name):
 def test_a_prompt_plan_returns_prompt_records(name, repo):
     from crawl.core.estimate import Prompt
     analysis = ANALYSES[name]
-    plan = analysis.prompt_plan(_args(repo), analysis.preview(_args(repo)))
+    plan = analysis.prompt_plan(_args(repo), analysis.crawl(_args(repo)))
     assert plan, f"{name} returned an empty plan"
     for p in plan:
         assert isinstance(p, Prompt), f"{name} returned a {type(p).__name__}"
@@ -70,9 +71,9 @@ def test_a_prompt_plan_makes_no_llm_call(name, repo):
     disk-cache hit too."""
     from crawl.core.call_llm import get_usage, reset_usage
     analysis = ANALYSES[name]
-    preview = analysis.preview(_args(repo))
+    crawled = analysis.crawl(_args(repo))
     reset_usage()
-    analysis.prompt_plan(_args(repo), preview)
+    analysis.prompt_plan(_args(repo), crawled)
     assert get_usage() == [], f"{name}'s prompt_plan called an LLM"
 
 
@@ -80,7 +81,7 @@ def test_schema_plans_no_migration_call_when_the_repo_is_below_the_floor(repo):
     """uigen-shaped: a schema and no migrations at all. The acts prompt is never
     built, so its low and high are both zero rather than an assumed one."""
     analysis = ANALYSES["schema"]
-    plan = analysis.prompt_plan(_args(repo), analysis.preview(_args(repo)))
+    plan = analysis.prompt_plan(_args(repo), analysis.crawl(_args(repo)))
     acts = [p for p in plan if "migration" in p.template]
     assert acts, "schema's plan omitted the migration prompt entirely"
     assert acts[0].calls == (0, 0)
@@ -92,7 +93,7 @@ def test_schema_sizes_its_deep_dive_batches_from_the_table_bound(repo):
     carries a note saying the figure is the prompt's target."""
     from crawl.analyses.schema.nodes import BATCH_ESTIMATE
     analysis = ANALYSES["schema"]
-    plan = analysis.prompt_plan(_args(repo), analysis.preview(_args(repo)))
+    plan = analysis.prompt_plan(_args(repo), analysis.crawl(_args(repo)))
     deep = [p for p in plan if "deep-dive" in p.template][0]
     assert deep.calls == (BATCH_ESTIMATE, BATCH_ESTIMATE)
     assert deep.note, "the batch count is an assumption and should say so"
@@ -101,7 +102,7 @@ def test_schema_sizes_its_deep_dive_batches_from_the_table_bound(repo):
 def test_tour_reports_a_chapter_range_rather_than_one_number(repo):
     from crawl.analyses.tour.nodes import CHAPTER_RANGE
     analysis = ANALYSES["tour"]
-    plan = analysis.prompt_plan(_args(repo), analysis.preview(_args(repo)))
+    plan = analysis.prompt_plan(_args(repo), analysis.crawl(_args(repo)))
     chapter = [p for p in plan if "write-chapter" in p.template][0]
     assert chapter.calls == CHAPTER_RANGE
 
@@ -110,7 +111,7 @@ def test_tour_says_its_codebase_bundle_is_an_estimate(repo):
     """The bundle is built from files the model picks, so no preview can size it
     (coderay-3le). Saying so beats reporting a number as if it were measured."""
     analysis = ANALYSES["tour"]
-    plan = analysis.prompt_plan(_args(repo), analysis.preview(_args(repo)))
+    plan = analysis.prompt_plan(_args(repo), analysis.crawl(_args(repo)))
     assert any(p.note for p in plan), "tour's plan claims a measured bundle"
 
 
@@ -142,8 +143,8 @@ def test_git_history_sizes_from_the_flags_it_was_given(repo):
                     max_graves=6, grave_min_files=8)
     configured = _args(repo, profile_max_commits=4000, profile_diff_chars=50_000,
                        max_graves=50, grave_min_files=8)
-    d = {p.template: p for p in analysis.prompt_plan(default, analysis.preview(default))}
-    c = {p.template: p for p in analysis.prompt_plan(configured, analysis.preview(configured))}
+    d = {p.template: p for p in analysis.prompt_plan(default, analysis.crawl(default))}
+    c = {p.template: p for p in analysis.prompt_plan(configured, analysis.crawl(configured))}
     assert c["profile-era.md"].body_chars > d["profile-era.md"].body_chars
     assert c["graveyard-entry.md"].calls == (0, 50)
     assert d["graveyard-entry.md"].calls == (0, 6)
@@ -158,7 +159,7 @@ def test_a_git_history_flag_reaches_both_the_run_and_the_estimate(repo):
     getattr fallback, and the constant. This checks the value a user actually
     passes arrives at both ends."""
     import argparse
-    from crawl.analyses.git_history import add_arguments, init_shared, prompt_plan, preview
+    from crawl.analyses.git_history import add_arguments, crawl, init_shared, prompt_plan
     parser = argparse.ArgumentParser()
     parser.add_argument("repo_path")
     add_arguments(parser)
@@ -169,7 +170,7 @@ def test_a_git_history_flag_reaches_both_the_run_and_the_estimate(repo):
     assert shared["profile_max_commits"] == 88
     assert shared["max_graves"] == 3
 
-    plan = {p.template: p for p in prompt_plan(args, preview(args))}
+    plan = {p.template: p for p in prompt_plan(args, crawl(args))}
     assert plan["profile-era.md"].body_chars >= 5 * 7777, "the estimate ignored the flag"
     assert plan["graveyard-entry.md"].calls == (0, 3)
 
@@ -181,8 +182,8 @@ def test_tour_counts_the_instructions_lens_it_was_given(repo):
     analysis = ANALYSES["tour"]
     a = _args(repo, instructions="beginner-tutorial")
     b = _args(repo, instructions="security-audit")
-    pa = [p for p in analysis.prompt_plan(a, analysis.preview(a)) if "write-chapter" in p.template][0]
-    pb = [p for p in analysis.prompt_plan(b, analysis.preview(b)) if "write-chapter" in p.template][0]
+    pa = [p for p in analysis.prompt_plan(a, analysis.crawl(a)) if "write-chapter" in p.template][0]
+    pb = [p for p in analysis.prompt_plan(b, analysis.crawl(b)) if "write-chapter" in p.template][0]
     assert pa.body_chars != pb.body_chars
 
 
@@ -191,7 +192,7 @@ def test_the_interfaces_pick_prompt_says_what_it_cannot_size(repo):
     that pass's own answer. The estimate's rule is absent and said, never
     silently zero."""
     analysis = ANALYSES["interfaces"]
-    plan = analysis.prompt_plan(_args(repo), analysis.preview(_args(repo)))
+    plan = analysis.prompt_plan(_args(repo), analysis.crawl(_args(repo)))
     pick = [p for p in plan if "PICK" in p.template][0]
     assert pick.note, "the pick prompt drops the feature menu without saying so"
 
@@ -204,10 +205,11 @@ def test_tour_sizes_its_bundle_from_what_a_run_sends_not_the_repository(repo):
     from crawl.analyses.tour.nodes import target_count
     analysis = ANALYSES["tour"]
     args = _args(repo)
-    preview = analysis.preview(args)
-    plan = {p.template: p for p in analysis.prompt_plan(args, preview)}
+    crawled = analysis.crawl(args)
+    plan = {p.template: p for p in analysis.prompt_plan(args, crawled)}
 
-    paths = [os.path.join(repo, f) for f in preview["included"]]
+    paths = [os.path.join(repo, f) for f in crawled["previewed_files"]]
+
     expected = estimated_codebase_chars(paths, repo, args.codebase_budget)
     assert plan["identify-abstractions.md"].body_chars == expected.likely
 
@@ -218,7 +220,7 @@ def test_tour_measures_the_ceiling_against_the_most_a_run_could_send(repo):
     refused is the thing that stays quiet (coderay-8vk)."""
     analysis = ANALYSES["tour"]
     args = _args(repo)
-    plan = {p.template: p for p in analysis.prompt_plan(args, analysis.preview(args))}
+    plan = {p.template: p for p in analysis.prompt_plan(args, analysis.crawl(args))}
     p = plan["identify-abstractions.md"]
     assert p.ceiling_chars >= p.chars_per_call, (
         "the ceiling figure must not sit under the likely one")
@@ -228,7 +230,7 @@ def test_a_prompt_with_no_separate_ceiling_uses_its_own_size(repo):
     """Six analyses know exactly what they send, so likely and most coincide."""
     analysis = ANALYSES["schema"]
     args = _args(repo)
-    for p in analysis.prompt_plan(args, analysis.preview(args)):
+    for p in analysis.prompt_plan(args, analysis.crawl(args)):
         assert p.ceiling_chars == p.chars_per_call
 
 
@@ -241,7 +243,53 @@ def test_tour_says_when_its_figure_rests_on_few_readable_files(tmp_path):
     (tmp_path / "b.py").write_bytes(b"\xff\xfe\x00bad")
     analysis = ANALYSES["tour"]
     args = _args(str(tmp_path))
-    plan = analysis.prompt_plan(args, analysis.preview(args))
+    plan = analysis.prompt_plan(args, analysis.crawl(args))
     notes = " ".join(p.note for p in plan)
     assert "could be read" in notes, (
         "a figure resting on unreadable files should say so")
+
+
+def _counting(module, name, ledger):
+    """A wrapper that tallies calls by name, for use with monkeypatch.setattr.
+
+    Counts calls rather than timing them: wall-clock is not stable in CI, and
+    the question here is how many times the repository was read, which is exact.
+    """
+    original = getattr(module, name)
+
+    def counted(*a, **k):
+        ledger[name] = ledger.get(name, 0) + 1
+        return original(*a, **k)
+    return counted
+
+
+def test_git_history_reads_the_repository_once(repo, monkeypatch):
+    """coderay-5fp. preview and prompt_plan are two readers of one crawl. Before
+    this they each ran FetchHistory().exec, so `git log` and both `git log
+    --diff-filter` passes ran twice for one estimate. On a repo with several
+    hundred bulk changes that second fetch is the expensive one.
+
+    Both nodes reach gitlog through the module (`gl.git_log_commits`), so
+    patching the module attribute catches every caller. Patching
+    `crawl.core.files.safe_read` would not: modules that do `from ... import
+    safe_read` bind the name at import and never look at the module again.
+
+    tour is deliberately not covered here. Its prompt_plan reads every previewed
+    file a second time and that read stays: the preview reads 800 characters per
+    file and never learns a file's full length or whether it decodes whole.
+    """
+    from crawl.analyses.git_history import gitlog as gl
+    analysis = ANALYSES["git-history"]
+    args = _args(repo)
+
+    ledger = {}
+    for name in ("git_log_commits", "bulk_changes"):
+        monkeypatch.setattr(gl, name, _counting(gl, name, ledger))
+
+    crawled = analysis.crawl(args)
+    analysis.preview(args, crawled)
+    analysis.prompt_plan(args, crawled)
+
+    assert ledger == {"git_log_commits": 1, "bulk_changes": 2}, (
+        f"git-history read the repository more than once: {ledger}. "
+        "One `git log` and one bulk-change pass per status is the whole crawl")

@@ -69,6 +69,11 @@ def no_source_reason(repo_path, include, exclude):
 
 
 class FetchRepo(Node):
+    """The crawl step, and the only node here that reads the repository. Keeps
+    whole files in list_files order, narrowed by --include/--exclude, until the
+    budget is spent, and says how many it dropped or could not decode. Stops
+    the run before any paid call when the bundle is empty. Writes `codebase`
+    and `bundle_files`."""
     def prep(self, shared):
         return {
             "repo_path": shared["repo_path"],
@@ -99,6 +104,8 @@ class FetchRepo(Node):
 
 
 class PainScene(Node):
+    """One LLM call. Asks for the scene a user is in before this product exists,
+    as prose. Writes `pain`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -116,6 +123,8 @@ class PainScene(Node):
 
 
 class VariantSentence(Node):
+    """One LLM call. Asks for the one-sentence "It's X, but Y" description that
+    someone could repeat back. Writes `variant`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -133,6 +142,12 @@ class VariantSentence(Node):
 
 
 class CompetitivePositioning(Node):
+    """One LLM call, parsed through yaml_call. Asks for the real competitors, the
+    dimensions they differ on, one verdict cell per competitor per dimension,
+    what the product gives up and gains, why incumbents cannot copy the move,
+    and an optional Mermaid diagram. normalize() checks every shape the
+    renderer trusts, so a ragged table retries instead of rendering. Writes
+    `positioning`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -181,6 +196,9 @@ class CompetitivePositioning(Node):
 
 
 class SurprisesAndAbsences(Node):
+    """One LLM call, parsed through yaml_call. Asks what is surprisingly present
+    in the code and what is missing on purpose, each read as a bet with its
+    evidence. Writes `surprises`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 

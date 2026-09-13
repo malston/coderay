@@ -171,7 +171,7 @@ def test_a_bigger_codebase_budget_makes_a_bigger_estimate(tmp_path):
             codebase_budget = budget
             instructions = "beginner-tutorial"
         tour = ANALYSES["tour"]
-        plan = tour.prompt_plan(A(), tour.preview(A()))
+        plan = tour.prompt_plan(A(), tour.crawl(A()))
         return estimate(plan, "anthropic", "claude-sonnet-5", 1000)["input_tokens"][1]
 
     assert sized(100) < sized(100_000)

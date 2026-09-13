@@ -100,6 +100,12 @@ NO_SCHEMA = ("No schema file found. Point --schema at it "
 
 
 class FindSchema(Node):
+    """The crawl step, and the only node here that reads the repository. Locates
+    the schema by convention or by --schema, reads it within the budget, and
+    finds the migration directory with the most timestamped entries
+    (schema_find). Stops the run before any paid call when no schema text was
+    read. Writes `schema`, `schema_kind`, `schema_path`, `schema_files`,
+    `migration_dir` and `migration_names`."""
     def prep(self, shared):
         return (shared["repo_path"], shared.get("schema_override"),
                 shared.get("codebase_budget", sf.SCHEMA_BUDGET))
@@ -126,6 +132,11 @@ class FindSchema(Node):
 
 
 class SchemaTour(Node):
+    """The first LLM pass. Asks for the schema told as a story with an ER diagram,
+    a product name and a one-liner. The core tables it names, filtered against
+    the tables the schema actually declares, are what TraceFlows and
+    TableDeepDive then reuse. Writes `product_name`, `one_liner`, `erd`,
+    `tour_md` and `table_list`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -159,6 +170,9 @@ class SchemaTour(Node):
 
 
 class TraceFlows(Node):
+    """One LLM call. Given the schema and SchemaTour's core tables, follows one
+    user action across the tables it touches, one card per action. Writes
+    `flows_md`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -238,6 +252,11 @@ BATCH_ESTIMATE = -(-TABLE_ESTIMATE // TableDeepDive.BATCH)
 
 
 class MigrationActs(Node):
+    """One LLM call, or none. Below MIGRATION_FLOOR migrations there is no roadmap
+    to reconstruct, so it skips the call rather than ask the model to invent
+    one, and the page says so. Otherwise it hands over the migration names
+    alone, not their text, and asks for them clustered into product eras.
+    Writes `migration_md` and `migrations_sent`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 

@@ -109,6 +109,12 @@ NO_COMMITS = ("This checkout has no commits, so there is no history to read. "
 
 
 class FetchHistory(Node):
+    """The crawl step, and the only node here that reads the repository. Runs
+    `git log` for every commit and two `--diff-filter` passes for bulk additions
+    and deletions (gitlog); exec() is the whole crawl, so preview and prompt_plan
+    reuse it. Stops the run before any paid call when there are no commits, and
+    warns on a shallow clone. Writes `commits`, `commits_asc`, `bulk_adds`,
+    `bulk_dels` and `shallow`."""
     def prep(self, shared):
         return shared["repo_path"]
 
@@ -143,6 +149,12 @@ _YEAR_MONTH = re.compile(r"\d{4}-\d{2}")
 
 # Step 2. Name the eras from a bird's-eye survey.
 class NameEras(Node):
+    """The first LLM pass. Compresses the history into a directory-by-month
+    heatmap, the months activity pivoted, and the bulk additions and deletions
+    with pure renames dropped, then asks for three to five named eras, each with
+    a YYYY-MM window and a turning point. Parsed through json_call, so a
+    malformed reply retries. Writes `eras` and, for the manifest, the hashes of
+    the commits the summaries quoted as `survey_commits_sent`."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -294,6 +306,11 @@ def _prior_line(index, profile):
 
 # Step 4. Read the graveyard of killed features.
 class Graveyard(Node):
+    """One LLM call per killed feature, at most `max_graves`. Picks the largest
+    bulk deletions that are not vendored or build churn, one per source area,
+    dropping pure renames last since that check shells out. Each entry carries
+    the commit's `--stat` diff and the era it fell in. Finished entries land in
+    `graves` one at a time, so a failed run keeps the ones already paid for."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
