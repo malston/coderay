@@ -131,13 +131,20 @@ def overview_spec(shared):
 def add_arguments(parser) -> None:
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
 
-def preview(args) -> Preview:
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns what build_bundle returns; the shape stays private to
+    this analysis (coderay-lfd)."""
+    return build_bundle(args.repo_path, max_chars=args.codebase_budget)
+
+
+def preview(args, crawled=None) -> Preview:
     """What the crawl step found, before any LLM call. This bundle overlays
     process declarations, env var names, declared dependencies, infrastructure
     config and SDK import lines, so it counts each of those rather than a single
     included set. Env var names and SDK import lines are the two largest drivers
     of bundle size, which is why they are reported here and not only by the run."""
-    bundle, stats = build_bundle(args.repo_path, max_chars=args.codebase_budget)
+    bundle, stats = crawl(args) if crawled is None else crawled
     counts = {
         # The bundle carries env files and dependency manifests too, so its own
         # length is reported beside the config-only count rather than standing in
@@ -175,16 +182,17 @@ def preview(args) -> Preview:
     return {"counts": counts,
             "files": {"bundle": stats["files"], "kept out by the budget": stats["dropped_files"]},
             "included": stats["files"], "dropped": stats["dropped_files"],
-            "assembled_chars": len(bundle), "notes": notes}
+            "notes": notes}
 
 
 
-def prompt_plan(args, preview):
+def prompt_plan(args, crawled):
     """Three prompts, each carrying the whole bundle once, then the overview.
     tech-stack and trace-request also carry Inventory's node list, which is that
     pass's LLM output and so is left out of the body rather than guessed at."""
     from .nodes import PROMPTS_DIR
-    body = preview.get("assembled_chars") or 0
+    bundle, _stats = crawled
+    body = len(bundle)
     plan = [Prompt("inventory.md", shell_chars(PROMPTS_DIR, "inventory.md", ("codebase",)),
                    body, (1, 1))]
     for t in ("tech-stack.md", "trace-request.md"):

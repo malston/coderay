@@ -24,8 +24,8 @@ is the same three quantities:
 * a **shell**, fixed per template, which includes the house style block for the
   15 templates carrying the slot
 * a **body**, the repository text it carries, which for six of seven analyses is
-  `assembled_chars` from the `Preview` multiplied by how many crawled slots the
-  template has
+  the length of the text the crawl assembled, multiplied by how many crawled
+  slots the template has
 * a **call count**, how many times it is sent
 
 What actually differs between analyses is not the formula. It is where the body
@@ -35,8 +35,8 @@ size comes from, and whether the call count is known.
 
 | analysis | body |
 |---|---|
-| backend, architecture, schema, product-intent | `assembled_chars` from the `Preview` |
-| interfaces | `assembled_chars`, truncated to 60,000 in `endpoint-sequence.md`, plus `handler_source` which is model-picked |
+| backend, architecture, schema, product-intent | the length of the bundle (or schema text) the crawl returned |
+| interfaces | the same, truncated to 60,000 in `endpoint-sequence.md`, plus `handler_source` which is model-picked |
 | git-history | fixed caps the nodes pass to `show_diff`: 2,500 per era diff, 12,000 per grave diff, plus a commit stream sampled to `profile_max_commits` |
 | tour | the LLM-picked bundle, which no preview can size. See `coderay-3le`. |
 
@@ -61,15 +61,26 @@ a stale number.
 
 ### One contract, in `crawl/core/estimate.py`
 
-Each analysis declares a prompt plan beside its existing `preview(args)`:
+Each analysis declares a prompt plan beside its `preview`, and both are
+projections of one `crawl(args)`:
 
 ```python
-def prompt_plan(args, preview) -> list[Prompt]
+def crawl(args)                                  # this analysis's crawl result
+def preview(args, crawled=None) -> Preview
+def prompt_plan(args, crawled) -> list[Prompt]
 ```
 
-It takes the `Preview` the command already computed, so the repository is
-crawled once rather than twice. That is what `assembled_chars` was added for
-(coderay-05w.5).
+The command calls `crawl` once and hands the result to both, so the repository
+is crawled once rather than twice. The crawl result's shape is private to its
+analysis; nothing in core reads it.
+
+This is a revision. As first shipped, `prompt_plan` took the `Preview`, and a
+third optional key, `assembled_chars`, carried the crawl's text length across
+(coderay-05w.5). That bridge held for the five analyses whose crawl produces
+text and failed for the two whose crawl does not: `git-history` returns a
+commit record with no length, and `tour` needs whole-file sizes the preview
+never read. `coderay-lfd` records the decision to replace it, and
+`docs/superpowers/plans/2026-09-13-one-crawl-two-projections.md` the change.
 
 ```python
 @dataclass(frozen=True)
@@ -110,20 +121,21 @@ port of that test is the guard for the rest.
 
 ### What each analysis's prompt_plan looks like
 
-Six are a few lines: read the template, subtract the slots, multiply
-`assembled_chars` by the crawled-slot count, and set `calls`.
+Six are a few lines: read the template, subtract the slots, multiply the crawl's
+text length by the crawled-slot count, and set `calls`.
 
 Three need their own handling, and each gets it in its own module rather than in
 a branch inside core:
 
 * **schema** computes its batch range from the table bound and `BATCH`, and
   returns `calls=(0, 1)` for `migration-acts.md` by checking the migration count
-  against `MIGRATION_FLOOR`. The preview already carries that count, so this
-  needs no second crawl.
-* **git-history** sizes from the caps its nodes pass to `show_diff` rather than
-  from `assembled_chars`, which it does not report. `name-eras.md` is sized by
-  calling `NameEras.prep`, the way `scripts/prompt_anatomy.py` does and the way
-  tour's preview reuses `SmartCrawl.prep`.
+  against `MIGRATION_FLOOR`. The crawl result already carries the migration
+  names, so this needs no second crawl.
+* **git-history** sizes from the caps its nodes pass to `show_diff`, since its
+  crawl assembles no text. `name-eras.md` is sized by calling `NameEras.prep`
+  against the commit record the crawl returned, the way
+  `scripts/prompt_anatomy.py` does and the way tour's crawl reuses
+  `SmartCrawl.prep`.
 * **tour** keeps its existing `_codebase_preview_text` approach, with the
   assumption stated in the output and `coderay-3le` open against it. Changing
   the heuristic is that bead's job, not this one's.

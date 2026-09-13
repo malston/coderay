@@ -72,8 +72,12 @@ def main():
         # is a single formatted report, so their chatter goes to stderr and the
         # report stays pipeable (coderay-pqj).
         with contextlib.redirect_stdout(sys.stderr):
-            result = analysis.preview(args)
-            plan = None if aborted(result) else analysis.prompt_plan(args, result)
+            # One crawl, two projections of it (coderay-lfd). The crawl result's
+            # shape is private to its analysis; only its own preview and
+            # prompt_plan read it.
+            crawled = analysis.crawl(args)
+            result = analysis.preview(args, crawled)
+            plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
         print(format_preview(analysis.NAME, args.repo_path, result))
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.

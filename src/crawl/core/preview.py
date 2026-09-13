@@ -1,7 +1,8 @@
 """The pre-flight preview: what an analysis's crawl step found, before any LLM
 call, and how it reads on a terminal.
 
-Each analysis's `preview(args)` returns a `Preview`. The counts are deliberately
+Each analysis's `preview(args, crawled=None)` returns a `Preview`, projecting the
+crawl its `crawl(args)` ran. The counts are deliberately
 per-analysis -- only product-intent's crawler tracks included/dropped/unreadable,
 and a count no crawler computed would be a number this command invented. Labels
 are the reader's phrases, not field names, so each says what it counted.
@@ -26,22 +27,20 @@ class Preview(TypedDict):
 
     Present only where the crawler genuinely computes the quantity. The labels
     above are the reader's phrases, so a consumer that needs the kept or dropped
-    set cannot find it by matching text; these three keys carry it under a fixed
+    set cannot find it by matching text; these two keys carry it under a fixed
     name. Absent means "this crawler computes no such quantity", which is the
     honest answer where a zero would be an invented count (coderay-05w.6):
 
-    included:        the repo-relative paths whose text reached the prompts.
-    dropped:         the repo-relative paths a budget or cap kept out of them.
-                     Absent for a crawler that reads no files at all
-                     (git-history). One file can be in `included` and still have
-                     reached the prompt cut short, where the budget landed inside
-                     its text; the truncation note covers that.
-    assembled_chars: the length of the text the crawl assembled. Carried so the
-                     token estimate and the counts describe one crawl rather than
-                     two, without re-running the crawl (coderay-05w.5). Absent
-                     where the crawl step produces a record rather than text:
-                     git-history returns commits, and the prompts are assembled
-                     downstream from them.
+    included: the repo-relative paths whose text reached the prompts.
+    dropped:  the repo-relative paths a budget or cap kept out of them. Absent
+              for a crawler that reads no files at all (git-history). One file
+              can be in `included` and still have reached the prompt cut short,
+              where the budget landed inside its text; the truncation note
+              covers that.
+
+    This type describes a crawl to a human, and that is all it does. The token
+    estimate does not read it: an analysis hands its own crawl result to its own
+    prompt_plan, so neither has to be bent to the other's shape (coderay-lfd).
     """
     counts: Dict[str, int]
     files: Dict[str, List[str]]
@@ -51,7 +50,6 @@ class Preview(TypedDict):
     # total=False would say otherwise.
     included: NotRequired[List[str]]
     dropped: NotRequired[List[str]]
-    assembled_chars: NotRequired[int]
 
 
 ABORT_PREFIX = "A real run stops here: "

@@ -48,7 +48,30 @@ def sent(shared):
     return {"files": shared.get("selected_files", []), "previewed_files": shared.get("previewed_files", [])}
 
 
-def preview(args) -> Preview:
+#: What crawl() records on `shared` when SmartCrawl.prep refused the repository,
+#: carrying the reason the node raised. prep raises SystemExit rather than
+#: returning, and the crawl is a plain function whose caller may be the CLI, so
+#: the refusal has to survive as data for preview to report it.
+CRAWL_REFUSED = "crawl_refused"
+
+
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns SmartCrawl's own `shared`; the shape stays private to
+    this analysis (coderay-lfd).
+
+    Reuses SmartCrawl's prep(), which records the previewed files, the dropped
+    files and the manifest length on `shared`, rather than rebuilding its
+    preview-manifest logic here."""
+    shared = init_shared(args)
+    try:
+        SmartCrawl().prep(shared)
+    except SystemExit as no_source:
+        shared[CRAWL_REFUSED] = str(no_source)
+    return shared
+
+
+def preview(args, crawled=None) -> Preview:
     """What the crawl step found, before any LLM call: every file whose head goes
     into the file-selection prompt, and every file the preview cap kept out of it.
 
@@ -58,20 +81,15 @@ def preview(args) -> Preview:
     The model cannot pick a file it never saw, so the cap is the number that
     decides whether this analysis reads the repo or a slice of it.
 
-    Reuses SmartCrawl's own prep(), which records both figures on `shared`,
-    rather than rebuilding its preview-manifest logic here.
-
     --codebase-budget is accepted and does not move these counts: it sizes the
     analyze, relate and chapter prompts, which no file crawl reaches."""
-    shared = init_shared(args)
-    try:
-        SmartCrawl().prep(shared)
-    except SystemExit as no_source:
+    shared = crawl(args) if crawled is None else crawled
+    if CRAWL_REFUSED in shared:
         return {"counts": {"source files found": 0, "read into the selection pass": 0,
                            "dropped before the model saw them": 0},
                 "files": {"previewed": [], "dropped before the model saw them": []},
-                "included": [], "dropped": [], "assembled_chars": 0,
-                "notes": [aborts(str(no_source))]}
+                "included": [], "dropped": [],
+                "notes": [aborts(shared[CRAWL_REFUSED])]}
     previewed = shared["previewed_files"]
     dropped = shared["preview_dropped_files"]
     found = shared["source_files_found"]
@@ -81,15 +99,11 @@ def preview(args) -> Preview:
             f"{len(dropped):,} of {found:,} source files never reach the file-selection "
             f"prompt: it holds {len(previewed):,} at {PREVIEW_CHARS_PER_FILE:,} chars "
             "each. The model cannot pick a file it never saw.")
-    # assembled_chars is the manifest, not the codebase bundle: the bundle is
-    # built in SmartCrawl.post from the files the model picks, which no preview
-    # can know. The manifest is the text this crawl step actually assembled.
     return {"counts": {"source files found": found,
                        "read into the selection pass": len(previewed),
                        "dropped before the model saw them": len(dropped)},
             "files": {"previewed": previewed, "dropped before the model saw them": dropped},
-            "included": previewed, "dropped": dropped,
-            "assembled_chars": shared["preview_manifest_chars"], "notes": notes}
+            "included": previewed, "dropped": dropped, "notes": notes}
 
 
 
@@ -98,18 +112,31 @@ def init_shared(args) -> PipelineState:
             "codebase_budget": args.codebase_budget}
 
 
-def prompt_plan(args, preview):
+def prompt_plan(args, crawled):
     """Five prompts. The file-selection prompt is sized from the manifest the
-    preview measured. The other three carry the codebase bundle, which is built
+    crawl assembled. The other three carry the codebase bundle, which is built
     from files the model picks, so no pre-flight step can size it: they are
     estimated from the same reader _codebase_preview_text uses, with a note
     saying so (coderay-3le)."""
     from .nodes import CHAPTER_RANGE, PROMPTS_DIR, load_instructions
-    from .render import SELECTION_SKEW, estimated_codebase_chars
+    from .render import estimated_codebase_chars
     # A run bundles the target_files the model picks, not every readable file.
     # estimated_codebase_chars models that (coderay-3le): `likely` prices the
     # run and `most` is the ceiling no run can exceed.
-    paths = [os.path.join(args.repo_path, f) for f in preview.get("included", [])]
+    #
+    # This opens every previewed file again, and that is not a repeat of the
+    # crawl's read. What it keeps is each file's character count and whether the
+    # file decodes at all; reading is how it learns both, and it discards the
+    # text. The crawl's safe_read(path, max_chars=PREVIEW_CHARS_PER_FILE) calls
+    # f.read(n), which stops early, so it never had a length to hand over.
+    #
+    # os.path.getsize is not the shortcut it looks like. Measured on 1,250 files
+    # from a real repository: the byte size differs from the character count for
+    # 761 of them, worst gap 1,054 characters, and a stat cannot tell you a file
+    # fails to decode -- which the note below reports on purpose. The read it
+    # would replace costs 2.4 ms more than the crawl's own read over those files.
+    paths = [os.path.join(args.repo_path, f)
+             for f in crawled.get("previewed_files", [])]
     bundle = estimated_codebase_chars(paths, args.repo_path, args.codebase_budget)
     # The lens fills {instructions} in every chapter prompt, and the lenses
     # differ by hundreds of bytes, so --instructions moves this number.
@@ -135,7 +162,7 @@ def prompt_plan(args, preview):
         Prompt("select-files.md",
                shell_chars(PROMPTS_DIR, "select-files.md",
                            ("manifest", "target_count", "chars_per_file")),
-               preview.get("assembled_chars") or 0, (1, 1)),
+               crawled.get("preview_manifest_chars", 0), (1, 1)),
         Prompt("identify-abstractions.md",
                shell_chars(PROMPTS_DIR, "identify-abstractions.md",
                            ("codebase", "selected_files")),

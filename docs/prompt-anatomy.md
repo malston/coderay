@@ -46,8 +46,8 @@ and produces text without calling an LLM. Each analysis crawls differently:
 `git-history` reads commits instead of files.
 
 **Bundle.** The text a crawl step assembled. For most analyses this is source
-code joined together. The length of it is reported as `assembled_chars` (see
-below).
+code joined together. Its length lives on the crawl result, which the analysis
+hands to its own `prompt_plan` (see below).
 
 **Template.** A Markdown file under `src/crawl/analyses/<name>/prompts/`. It
 holds the task description, the output format the model must follow, and
@@ -74,14 +74,22 @@ JSON or YAML carries no such slot and writes its own instructions. Nine of the
 twenty-four templates are in that second group. `tests/test_prompts.py` pins
 which is which, so adding a slot to the wrong template fails the suite.
 
-**Preview.** A dictionary each analysis returns from its `preview(args)`
-function. It runs the crawl step and nothing else: no LLM call, no network. It
-reports counts, the file lists behind those counts, and up to three fixed keys:
-`included`, `dropped`, and `assembled_chars`. `assembled_chars` is the length of
-the text the crawl step built. A key is absent, never zero, where a crawler
-computes no such quantity. Six of the seven analyses report all three;
-`git-history` reports none of them, for the reason given in its section below.
-The command `crawl estimate-token-usage <analysis> <repo>` prints it.
+**Crawl result.** What an analysis's `crawl(args)` returns. Each shape is
+private to its own analysis -- a bundle and its stats, a schema record, a commit
+record, `SmartCrawl`'s `shared` -- and only that analysis's `preview` and
+`prompt_plan` read it. The command runs `crawl` once and hands the result to
+both, so the repository is read once (coderay-lfd).
+
+**Preview.** A dictionary each analysis returns from its
+`preview(args, crawled=None)` function, projecting the crawl result. Handed
+nothing, it runs the crawl itself; either way there is no LLM call and no
+network. It reports counts, the file lists behind those counts, and up to two
+fixed keys: `included` and `dropped`, both repo-relative paths. A key is absent,
+never zero, where a crawler computes no such quantity. Six of the seven
+analyses report both; `git-history` reports neither, for the reason given in its
+section below. It describes a crawl to a human and does nothing else -- the
+token estimate reads the crawl result, not this. The command
+`crawl estimate-token-usage <analysis> <repo>` prints it.
 
 **Budget.** A character cap on how much repository text reaches the prompts.
 `--codebase-budget` defaults to 650,000 characters and every analysis accepts
@@ -153,8 +161,9 @@ The files the model picks become the bundle that the other three prompts carry.
 | `analyze-relationships.md` | 680 | no | bundle | see note | 1 |
 | `write-chapter.md` | 3,288 | yes | bundle | see note | once per chapter |
 
-Note: tour's `assembled_chars` is the manifest, which is 44,543 characters here.
-It is not the bundle. The bundle is built in `SmartCrawl.post` out of the files
+Note: the text tour's crawl assembles is the manifest, 44,543 characters here.
+It is not the bundle.
+ The bundle is built in `SmartCrawl.post` out of the files
 the model picked, and on this repository `target_files` resolves to 20 of the 62
 found. No preview can know which 20. Sizing tour's last three prompts therefore
 needs an estimate rather than a measurement. The existing estimator at
@@ -243,12 +252,12 @@ core tables sends this prompt 8 times, each carrying the full schema text again.
 `migration-acts.md` fires zero times below `MIGRATION_FLOOR`, which is 4. uigen
 has 3 migrations, so on this repository that prompt is never built and never
 paid for. It also carries the migration *names* rather than the schema, which is
-why `assembled_chars` for this analysis covers the schema text alone.
+why the assembled length for this analysis covers the schema text alone.
 
 ## git-history
 
 Five nodes. This is the analysis that reads commits rather than files, and the
-one carrying no `assembled_chars` at all: its crawl step returns a commit
+one whose crawl assembles no text at all: its crawl step returns a commit
 record, and the prompt text is assembled downstream in `NameEras.prep` and
 `ProfileEras.prep`, with diffs fetched later still. Measured against
 `~/code/coderay`: 347 commits, 9 bulk additions, and 3 bulk deletions.
@@ -378,8 +387,9 @@ uv run python -m crawl.cli estimate-token-usage <analysis> <repo_path>
 
 `crawl estimate-token-usage <analysis> <repo>` reports them as tokens and
 dollars. Each analysis builds its own list of prompts in a `prompt_plan(args,
-preview)` beside its `preview(args)`, and `crawl/core/estimate.py` does the
-arithmetic once for all seven. Every count the model decides is held as a
+crawled)` beside its `crawl(args)` and `preview(args, crawled=None)`, and
+`crawl/core/estimate.py` does the arithmetic once for all seven.
+ Every count the model decides is held as a
 constant beside its analysis, pinned by `tests/test_call_bounds.py` to the
 prompt or flag that sets it.
 

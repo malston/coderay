@@ -37,25 +37,31 @@ def add_arguments(parser):
                         help="cap on characters per landmark diff in a "
                              f"profile prompt (default {PROFILE_DIFF_CHARS})")
 
-def preview(args) -> Preview:
-    """What the crawl step found, before any LLM call. There are no file counts
-    here: this analysis reads commits. It carries none of the three canonical
-    quantities. An empty included/dropped set would claim it looked at files and
-    found none, and there is no assembled length either: exec() returns a commit
-    record, and the prompt text is built downstream in NameEras.prep and
-    ProfileEras.prep, with the diffs fetched later still (coderay-05w.6). The
-    eras are the model's answer, so a preview cannot report them.
+def crawl(args):
+    """The crawl step, run once and projected two ways by preview and
+    prompt_plan. Returns the commit record; the shape stays private to this
+    analysis (coderay-lfd).
 
     repo_root first, as run() does: `git -C` walks up to the enclosing .git, so a
-    subdirectory would otherwise be previewed as its parent, under the wrong name
-    and with the parent's whole history (coderay-q2r.38).
-
-    The four flags size the prompts and filter the graveyard after the crawl;
-    FetchHistory carries its own thresholds, so none of them moves these counts.
+    subdirectory would otherwise be crawled as its parent, under the wrong name
+    and with the parent's whole history (coderay-q2r.38). The guard travels with
+    the crawl because it is what makes the crawl legitimate.
 
     exec() is the whole crawl -- post() only prints and updates shared."""
     repo_root(args.repo_path)
-    log = FetchHistory().exec(args.repo_path)
+    return FetchHistory().exec(args.repo_path)
+
+
+def preview(args, crawled=None) -> Preview:
+    """What the crawl step found, before any LLM call. There are no file counts
+    here: this analysis reads commits. It carries neither of the two canonical
+    file sets: an empty included/dropped set would claim it looked at files and
+    found none (coderay-05w.6). The eras are the model's answer, so a preview
+    cannot report them.
+
+    The four flags size the prompts and filter the graveyard after the crawl;
+    FetchHistory carries its own thresholds, so none of them moves these counts."""
+    log = crawl(args) if crawled is None else crawled
     counts = {"commits": len(log["commits"]),
               f"bulk additions ({BULK_ADD_FLOOR}+ files)": len(log["bulk_adds"]),
               f"bulk deletions ({BULK_DEL_FLOOR}+ files)": len(log["bulk_dels"])}
@@ -116,24 +122,24 @@ def overview_spec(shared):
 
 
 
-def prompt_plan(args, preview):
-    """Four prompts. This analysis reports no assembled_chars: its crawl returns
-    a commit record and the prompt text is built downstream. So the bodies are
-    sized from the caps the nodes themselves pass to show_diff, and the survey
-    prompt by calling NameEras.prep, the way tour's preview reuses SmartCrawl's.
+def prompt_plan(args, crawled):
+    """Four prompts, sized from the commit record the crawl returned. The prompt
+    text is built downstream, so the bodies come from the caps the nodes
+    themselves pass to show_diff, and the survey prompt from calling
+    NameEras.prep against that record.
 
-    That second call re-reads the log preview() just read, because the record has
-    no place on a Preview to travel in. Fixing it needs a contract decision;
-    coderay-5fp holds the options."""
+    NameEras.prep runs `git show` once per bulk-change candidate to drop pure
+    renames, so it is not free; what it is not is a second read of the history,
+    which is what coderay-5fp removed."""
     from crawl.core.estimate import overview_prompt
     from . import gitlog as gl
-    from .nodes import ERA_RANGE, GRAVE_DIFF_CHARS, PROMPTS_DIR, FetchHistory, NameEras
+    from .nodes import ERA_RANGE, GRAVE_DIFF_CHARS, PROMPTS_DIR, NameEras
     # The flags this command accepts, not the defaults behind them: a run
     # configured with --profile-diff-chars 50000 sends twenty times the text.
     max_commits = getattr(args, "profile_max_commits", PROFILE_MAX_COMMITS)
     diff_chars = getattr(args, "profile_diff_chars", PROFILE_DIFF_CHARS)
     max_graves = getattr(args, "max_graves", MAX_GRAVES)
-    log = FetchHistory().exec(args.repo_path)
+    log = crawled
     survey_slots = ("heatmap_summary", "pivots_summary",
                     "additions_summary", "deletions_summary")
     survey_shell = shell_chars(PROMPTS_DIR, "name-eras.md", survey_slots)

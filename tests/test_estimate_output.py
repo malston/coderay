@@ -165,7 +165,7 @@ def test_tour_worst_case_output_uses_the_cap_its_own_env_defaults_set(tmp_path, 
         codebase_budget = 1_000_000
         instructions = "beginner-tutorial"
     tour = ANALYSES["tour"]
-    plan = tour.prompt_plan(A(), tour.preview(A()))
+    plan = tour.prompt_plan(A(), tour.crawl(A()))
     with env_defaults(tour.ENV_DEFAULTS):
         cap = max_output_tokens()
     e = estimate(plan, "anthropic", "claude-sonnet-5", cap)
