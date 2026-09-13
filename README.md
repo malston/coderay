@@ -6,15 +6,15 @@ Crawl runs analyses on a codebase and generates written overviews: multi-chapter
 
 Seven analyses, each a [PocketFlow](https://github.com/The-Pocket/PocketFlow) pipeline that reads one part of a repository and writes a report about it:
 
-| Command | What you get |
-| --- | --- |
-| `crawl tour` | A multi-chapter tour of one codebase's abstractions, in one of four styles |
-| `crawl backend` | One request followed through the six layers of a server-side backend |
-| `crawl architecture` | The system map: what a repository runs, what it rents, and the wires between them |
-| `crawl interfaces` | The API surface grouped by feature, with one endpoint drawn message by message |
-| `crawl schema` | The database schema read as a map of the business, and the migrations that shaped it |
-| `crawl git-history` | The product's story read out of the commit log, eras and killed features included |
-| `crawl product-intent` | The problem the product solves, for whom, and against what, read from the source |
+| Command                | What you get                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| `crawl tour`           | A multi-chapter tour of one codebase's abstractions, in one of four styles           |
+| `crawl backend`        | One request followed through the six layers of a server-side backend                 |
+| `crawl architecture`   | The system map: what a repository runs, what it rents, and the wires between them    |
+| `crawl interfaces`     | The API surface grouped by feature, with one endpoint drawn message by message       |
+| `crawl schema`         | The database schema read as a map of the business, and the migrations that shaped it |
+| `crawl git-history`    | The product's story read out of the commit log, eras and killed features included    |
+| `crawl product-intent` | The problem the product solves, for whom, and against what, read from the source     |
 
 [docs/analyses.md](docs/analyses.md) describes each one: what it reads, what it renders, what it expects to find, and its known limitations. It also says what leaves your machine on a live run.
 
@@ -49,18 +49,18 @@ Every analysis takes `--out <dir>` to choose where the report goes. Without it, 
 
 The tour styles all read the same selected source files and differ in who the chapters are written for. The six dedicated analyses each read a different part of the repository. In particular, `crawl tour --instructions architecture-review` and `crawl architecture` share a word and read different things; [docs/analyses.md](docs/analyses.md#which-analysis-do-i-want) draws that line.
 
-| You want to know | Run |
-| --- | --- |
-| How the code is organized, explained to someone new to it | `crawl tour` |
-| The design decisions inside one codebase and what they cost | `crawl tour --instructions architecture-review` |
-| Where the trust boundaries and validation gaps are in the code | `crawl tour --instructions security-audit` |
-| What to touch first, and what to leave alone, in the first week | `crawl tour --instructions onboarding-guide` |
-| Which services, databases and third parties a system is wired to | `crawl architecture` |
-| How one HTTP request moves through the server's layers | `crawl backend` |
-| What the API exposes, grouped by feature, with one endpoint drawn message by message | `crawl interfaces` |
-| What the database tables say about the business, and how they got that way | `crawl schema` |
-| How the product changed over time, and which features were built and removed | `crawl git-history` |
-| What problem the product solves, for whom, and against what | `crawl product-intent` |
+| You want to know                                                                     | Run                                             |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| How the code is organized, explained to someone new to it                            | `crawl tour`                                    |
+| The design decisions inside one codebase and what they cost                          | `crawl tour --instructions architecture-review` |
+| Where the trust boundaries and validation gaps are in the code                       | `crawl tour --instructions security-audit`      |
+| What to touch first, and what to leave alone, in the first week                      | `crawl tour --instructions onboarding-guide`    |
+| Which services, databases and third parties a system is wired to                     | `crawl architecture`                            |
+| How one HTTP request moves through the server's layers                               | `crawl backend`                                 |
+| What the API exposes, grouped by feature, with one endpoint drawn message by message | `crawl interfaces`                              |
+| What the database tables say about the business, and how they got that way           | `crawl schema`                                  |
+| How the product changed over time, and which features were built and removed         | `crawl git-history`                             |
+| What problem the product solves, for whom, and against what                          | `crawl product-intent`                          |
 
 Most of the dedicated analyses stop before spending an LLM call when the part of the repository they read is not there.
 
@@ -89,18 +89,18 @@ crawl tour path/to/repo --instructions onboarding-guide
 
 Each analysis accepts `--out` and, apart from `git-history`, `--codebase-budget`. `crawl <analysis> --help` prints the same list.
 
-| Analysis | Flag | What it does |
-| --- | --- | --- |
-| all | `--out <dir>` | Where to write the report. Default: `output/<repo-name>-<analysis>/` under the current directory (`output/<repo-name>-<style>-tour/` for the tour). |
+| Analysis              | Flag                        | What it does                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| all                   | `--out <dir>`               | Where to write the report. Default: `output/<repo-name>-<analysis>/` under the current directory (`output/<repo-name>-<style>-tour/` for the tour).                                                                                                                                                                                                                            |
 | all but `git-history` | `--codebase-budget <chars>` | Characters of repository text sent to the model. Default: the `CODEBASE_BUDGET` environment variable, else the analysis's own: 1,000,000 for `tour`, 900,000 for `interfaces`, 650,000 for `backend` and `product-intent`, 600,000 for `schema`, 500,000 for `architecture`. See [docs/estimate-token-usage.md](docs/estimate-token-usage.md#send-the-model-more-of-the-code). |
-| `tour` | `--instructions <style>` | Which of the four output styles the chapters are written in. Default `beginner-tutorial`. |
-| `schema` | `--schema <path>` | Path to the schema file, relative to the repo, overriding autodetect. |
-| `product-intent` | `--include <pattern>` | `.gitignore`-style pattern: keep only matching paths. Repeatable. |
-| `product-intent` | `--exclude <pattern>` | `.gitignore`-style pattern: drop matching paths. Repeatable. |
-| `git-history` | `--max-graves <n>` | How many killed features to dig up. Default 6. |
-| `git-history` | `--grave-min-files <n>` | A deletion counts as a killed feature at this many files. Default 8. |
-| `git-history` | `--profile-max-commits <n>` | Cap on commits sampled into one era's profile prompt. Default 400. |
-| `git-history` | `--profile-diff-chars <n>` | Cap on characters per landmark diff in a profile prompt. Default 2,500. |
+| `tour`                | `--instructions <style>`    | Which of the four output styles the chapters are written in. Default `beginner-tutorial`.                                                                                                                                                                                                                                                                                      |
+| `schema`              | `--schema <path>`           | Path to the schema file, relative to the repo, overriding autodetect.                                                                                                                                                                                                                                                                                                          |
+| `product-intent`      | `--include <pattern>`       | `.gitignore`-style pattern: keep only matching paths. Repeatable.                                                                                                                                                                                                                                                                                                              |
+| `product-intent`      | `--exclude <pattern>`       | `.gitignore`-style pattern: drop matching paths. Repeatable.                                                                                                                                                                                                                                                                                                                   |
+| `git-history`         | `--max-graves <n>`          | How many killed features to dig up. Default 6.                                                                                                                                                                                                                                                                                                                                 |
+| `git-history`         | `--grave-min-files <n>`     | A deletion counts as a killed feature at this many files. Default 8.                                                                                                                                                                                                                                                                                                           |
+| `git-history`         | `--profile-max-commits <n>` | Cap on commits sampled into one era's profile prompt. Default 400.                                                                                                                                                                                                                                                                                                             |
+| `git-history`         | `--profile-diff-chars <n>`  | Cap on characters per landmark diff in a profile prompt. Default 2,500.                                                                                                                                                                                                                                                                                                        |
 
 `estimate-token-usage <analysis>` accepts the same flags as the analysis it sizes, except `--out`, and its estimate moves with them: a `git-history` run with `--profile-diff-chars 50000` sends twenty times the diff text, and the estimate says so.
 
@@ -155,5 +155,17 @@ Each tour contains one Markdown and one HTML file per abstraction, plus an `inde
 make install   # uv sync --locked
 make test      # uv run pytest tests/ -q
 ```
+
+`make install` builds a virtual environment at `.venv/` inside the checkout and puts the `crawl` command at `.venv/bin/crawl`. It is not on your `PATH`. Three ways to run it:
+
+```bash
+uv run crawl tour path/to/repo      # from anywhere in the checkout; uv finds .venv
+.venv/bin/crawl tour path/to/repo   # the binary directly
+source .venv/bin/activate           # then plain `crawl ...` for the rest of the shell
+```
+
+To have `crawl` on your `PATH` in every shell, `make install-global` runs `uv tool install --editable .`, which puts a launcher in `uv tool dir --bin` (`~/.local/bin` by default). Editable means it runs the code in this checkout, so edits take effect without reinstalling. `make uninstall` removes it.
+
+The Quickstart's `pip install -e .` is the third route: it installs `crawl` into whatever Python environment is active when you run it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the rest: what the test suite holds and how to regenerate its fixtures, the scripts for measuring prompts and checking a refactor moved nothing, the conventions a change has to follow, what CI checks and what it does not, and how work is tracked.
