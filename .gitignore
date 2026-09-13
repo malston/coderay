@@ -6,6 +6,7 @@ output/
 .env
 .envrc
 .full-review/
+.prompts/
 
 # Beads / Dolt files (added by bd init)
 .dolt/
