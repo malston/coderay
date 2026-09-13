@@ -8,7 +8,8 @@ know the repository is consistent. It exits non-zero when it finds anything, so
 
 It reads only files `git ls-files` names, which keeps generated reports under
 output/ and tool caches out of the report: those are other people's words, not
-the project's.
+the project's. It skips this file and its test, whose subject is the spellings
+themselves; see SELF.
 
 Why it splits identifiers. An underscore is a word character, so a pattern
 anchored on \\bcolour\\b never sees LITERAL_COLOUR, and a sweep written that way
@@ -126,6 +127,14 @@ KEEP = {
 SUFFIXES = {".py", ".md", ".txt", ".sh", ".toml", ".yml", ".yaml", ".json",
             ".cfg", ".ini", ".html", ".css", ".js"}
 
+# The two files whose subject is the spellings themselves. The table above has
+# to write every British form out, and the tests have to write some too, so a
+# check that read them would report its own vocabulary and never pass. They are
+# skipped whole rather than given KEEP entries, which would mean listing the
+# table inside itself; the cost is that prose in these two files is unchecked.
+SELF = {"scripts/find_british_spellings.py",
+        "tests/test_find_british_spellings.py"}
+
 # A word is a run of letters. The lookahead splits camelCase, so sanitiseLabel
 # yields sanitise and Label rather than one word that matches nothing.
 WORD = re.compile(r"[A-Za-z]+?(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Za-z]+")
@@ -135,7 +144,8 @@ def tracked(root):
     """Every text file git tracks, as paths relative to the repository root."""
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
                          capture_output=True, text=True, check=True).stdout
-    return [rel for rel in out.split("\0") if rel and Path(rel).suffix in SUFFIXES]
+    return [rel for rel in out.split("\0")
+            if rel and Path(rel).suffix in SUFFIXES and rel not in SELF]
 
 
 def american(word):

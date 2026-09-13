@@ -80,6 +80,13 @@ def test_every_kept_spelling_is_still_in_the_file_that_keeps_it():
     assert not stale, f"KEEP names spellings that are no longer there: {stale}"
 
 
+def test_every_self_skipped_file_is_still_there():
+    """SELF silences a whole file, so an entry naming one that has been renamed
+    leaves the new name unchecked and says nothing about it."""
+    missing = sorted(rel for rel in fbs.SELF if not (ROOT / rel).exists())
+    assert not missing, f"SELF names files that do not exist: {missing}"
+
+
 def test_the_repository_is_written_in_american_english():
     """The check's own subject. It runs in CI through `make spelling` too; here
     it also proves the script exits zero on a repository that is clean."""
