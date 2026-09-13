@@ -67,6 +67,24 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
                               "files": files, "dropped_files": dropped, "file_chars": file_chars}
 
 
+def _estimate_command(ctx):
+    """The pre-flight command for THIS run, flags and all.
+
+    Bare defaults would describe a different bundle than the one that just
+    dropped files: a custom --codebase-budget or filter is the likeliest
+    reason the drop happened, so a command without them reports on something
+    else and can show no significant drop at all (Codex adversarial review).
+    Shell-quoted, so a path or pattern holding a space or a quote survives
+    being pasted.
+    """
+    argv = ["crawl", "estimate-token-usage", "product-intent", ctx["repo_path"],
+            "--codebase-budget", str(ctx["codebase_budget"])]
+    for flag, patterns in (("--include", ctx["include"]), ("--exclude", ctx["exclude"])):
+        for pattern in patterns or ():
+            argv += [flag, pattern]
+    return " ".join(shlex.quote(arg) for arg in argv) + " --verbose"
+
+
 def no_source_reason(repo_path, include, exclude):
     """Why a product-intent crawl came back with nothing to send. Shared with
     this analysis's preview(), so the pre-flight report and the run agree."""
@@ -111,8 +129,8 @@ class FetchRepo(Node):
                 # left to say is how to check before the next one, not a
                 # generic hint that arrives too late to act on (coderay-9d0.3).
                 print(f"  Dropped {stats['dropped']} files over the codebase budget. "
-                      f"Run 'crawl estimate-token-usage product-intent {shlex.quote(prep_res['repo_path'])} "
-                      "--verbose' before a real run to see which files and get --exclude suggestions.")
+                      f"Run '{_estimate_command(prep_res)}' before a real run to see which "
+                      "files and get --exclude suggestions.")
             else:
                 print(f"  Dropped {stats['dropped']} files over the codebase budget; "
                       "use --include/--exclude to steer what goes in")

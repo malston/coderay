@@ -59,6 +59,66 @@ def test_recommend_excludes_prefers_the_broader_pattern_when_one_subsumes_anothe
     assert recommend_excludes(file_chars) == [("**/*.py", 800)]
 
 
+def _matches(pattern, rel_paths):
+    """What the emitted pattern would really match, compiled the same way
+    list_files compiles --exclude, so these tests check the pattern a user
+    would actually run rather than the string it happens to be."""
+    from crawl.core.files import matching
+    return matching([pattern], rel_paths)
+
+
+def test_recommend_excludes_escapes_a_directory_name_holding_glob_syntax():
+    """A directory literally named a[bc] is a valid path name. Interpolated
+    raw, `a[bc]/**` is a character class that matches a/, b/ and c/ -- not
+    the directory it came from -- so the pattern frees nothing (Codex
+    adversarial review)."""
+    # Mixed extensions, so no extension group of 2+ exists to fall back on:
+    # the directory pattern is the only candidate, and if escaping is wrong
+    # the coverage check suppresses it and nothing comes back at all.
+    file_chars = {"a[bc]/x.py": 500, "a[bc]/y.rb": 500}
+    [(pattern, _chars)] = recommend_excludes(file_chars)
+    assert _matches(pattern, file_chars) == set(file_chars), pattern
+
+
+def test_recommend_excludes_escapes_a_star_so_it_cannot_swallow_a_sibling():
+    """A directory named `a` with a star in it must not produce a pattern
+    that also excludes an unrelated sibling. Raw, `a*/**` would take ab/
+    with it -- silently removing source the user needs."""
+    # The sibling takes a different extension, so the extension-level
+    # candidate cannot outrank the directory one and mask what is tested.
+    file_chars = {"a*/x.py": 500, "a*/y.rb": 500, "ab/keep.go": 100}
+    [(pattern, _chars)] = recommend_excludes(file_chars)
+    assert _matches(pattern, file_chars) == {"a*/x.py", "a*/y.rb"}, pattern
+    assert "ab/keep.go" not in _matches(pattern, file_chars)
+
+
+def test_recommend_excludes_escapes_a_leading_bang_so_it_is_not_a_negation():
+    """A leading ! is gitignore's negation. A directory named !foo would
+    emit a pattern that re-includes rather than excludes."""
+    file_chars = {"!foo/x.py": 500, "!foo/y.rb": 500}
+    [(pattern, _chars)] = recommend_excludes(file_chars)
+    assert _matches(pattern, file_chars) == set(file_chars), pattern
+
+
+def test_recommend_excludes_escapes_an_extension_holding_glob_syntax():
+    """Extensions go through the same interpolation as directories."""
+    file_chars = {"one.p[y]": 500, "two.p[y]": 500, "three.py": 100}
+    [(pattern, _chars)] = recommend_excludes(file_chars)
+    assert _matches(pattern, file_chars) == {"one.p[y]", "two.p[y]"}, pattern
+
+
+def test_every_recommended_pattern_matches_exactly_the_files_it_was_sized_from():
+    """The size quoted beside a pattern is only honest if the pattern covers
+    exactly the files that size was summed from -- no more, no less."""
+    file_chars = {"weird[1]/a.py": 400, "weird[1]/b.py": 400,
+                  "plain/c.rb": 300, "plain/d.rb": 300,
+                  "keep/e.go": 50, "keep/f.go": 50}
+    for pattern, chars in recommend_excludes(file_chars, limit=5):
+        covered = _matches(pattern, file_chars)
+        assert covered, f"{pattern} matches nothing it was sized from"
+        assert sum(file_chars[rel] for rel in covered) == chars, pattern
+
+
 def test_recommend_excludes_caps_the_result_at_the_limit():
     file_chars = {}
     for name, per_file, count in (("a", 1000, 2), ("b", 800, 2), ("c", 600, 2), ("d", 400, 2)):

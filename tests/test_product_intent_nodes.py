@@ -199,6 +199,31 @@ def test_bundle_drop_line_tells_the_user_how_to_steer(tmp_path, capsys, monkeypa
     assert "estimate-token-usage" not in out
 
 
+def test_bundle_drop_line_carries_the_runs_own_budget_and_filters(tmp_path, capsys, monkeypatch):
+    """The suggested command has to describe THIS run. Pointing at bare
+    defaults when a custom budget or filter produced the drop sends the user
+    to a different bundle than the one that just failed them, which is
+    exactly when the advice is needed (Codex adversarial review)."""
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"]}))
+    n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["src/**"],
+                       "exclude": ["**/*_test.go", "gen/**"], "codebase_budget": 4242})
+    out = capsys.readouterr().out
+    assert "--codebase-budget 4242" in out
+    assert "--include 'src/**'" in out
+    assert "--exclude '**/*_test.go'" in out and "--exclude 'gen/**'" in out
+
+
+def test_bundle_drop_line_omits_filters_the_run_did_not_use(tmp_path, capsys, monkeypatch):
+    """A run with no --include/--exclude gets a command with none: an empty
+    flag would be noise, and a wrong one would change the bundle."""
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"]}))
+    n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": [],
+                       "codebase_budget": 4242})
+    command = capsys.readouterr().out.split("Run '")[1].split("'\n")[0].split("' before")[0]
+    assert "--include" not in command and "--exclude" not in command
+    assert "--codebase-budget 4242" in command
+
+
 def test_bundle_drop_line_quotes_a_repo_path_with_a_space(capsys, monkeypatch, tmp_path):
     """The suggested command has to be paste-able as-is; an unquoted path
     with a space breaks it into two shell words."""
@@ -218,7 +243,10 @@ def test_bundle_drop_line_points_to_estimate_token_usage_past_the_threshold(tmp_
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert "Dropped 30" in out
-    assert f"estimate-token-usage product-intent {tmp_path} --verbose" in out
+    # The command carries this run's own budget, so it describes the bundle
+    # that just dropped files rather than a default one (Codex review).
+    assert f"estimate-token-usage product-intent {tmp_path} --codebase-budget" in out
+    assert out.rstrip().count("--verbose") == 1
     assert "before a real run" in out
 
 

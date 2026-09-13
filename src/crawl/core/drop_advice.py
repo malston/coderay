@@ -6,6 +6,17 @@ of a huge repo is not the case this exists for either (coderay-9d0.3).
 """
 import os
 
+from .files import matching
+
+# Characters that mean something other than themselves in a .gitignore-style
+# pattern. A POSIX file name may hold any of them, so a name carrying one has
+# to be escaped before it becomes part of a pattern: raw, a directory named
+# `a[bc]` yields a character class matching a/, b/ and c/ but not itself, and
+# one named `a*` yields a pattern that also swallows the sibling `ab/`
+# (Codex adversarial review). `!` and `#` only bite at the start of a line,
+# but escaping them everywhere costs nothing and keeps the rule one rule.
+_PATTERN_META = "\\*?[]!#"
+
 # Both required at once: a share alone fires on a 4-file repo that dropped 1,
 # and a floor alone fires on a 2,000-file repo where 30 dropped and the advice
 # would be noise.
@@ -37,6 +48,11 @@ def _top_level_dir(rel_path):
 def _extension(rel_path):
     _, ext = os.path.splitext(rel_path)
     return ext or None
+
+
+def _literal(name):
+    """`name` as a pattern fragment that matches itself and nothing else."""
+    return "".join("\\" + ch if ch in _PATTERN_META else ch for ch in name)
 
 
 def _weighted_candidates(file_chars, key_fn, pattern_of):
@@ -72,14 +88,25 @@ def recommend_excludes(file_chars, limit=3):
     higher-ranked candidate is redundant and dropped -- if every file in two
     directories shares one extension, the single extension pattern frees the
     same room as both narrower directory patterns combined.
+
+    Every pattern is checked against the bundle before it is offered: it has
+    to match exactly the files its size was summed from, or it is dropped
+    rather than handed to the user. Escaping a name is what usually makes
+    that true, but a name no pattern can express safely exists, and quoting
+    a figure beside a pattern that would cover something else is the failure
+    this guards (Codex adversarial review).
     """
-    candidates = list(_weighted_candidates(file_chars, _top_level_dir, lambda k: f"{k}/**"))
-    candidates += list(_weighted_candidates(file_chars, _extension, lambda k: f"**/*{k}"))
+    candidates = list(_weighted_candidates(file_chars, _top_level_dir,
+                                           lambda k: f"{_literal(k)}/**"))
+    candidates += list(_weighted_candidates(file_chars, _extension,
+                                            lambda k: f"**/*{_literal(k)}"))
     candidates.sort(key=lambda c: -c[1])
 
     chosen, chosen_covered = [], []
     for pattern, chars, covered in candidates:
         if any(covered <= already for already in chosen_covered):
+            continue
+        if matching([pattern], file_chars) != set(covered):
             continue
         chosen.append((pattern, chars))
         chosen_covered.append(covered)

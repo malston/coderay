@@ -5,6 +5,7 @@ import sys
 from pocketflow import Flow
 
 from crawl.core.runner import require_directory, run_analysis
+from crawl.core.files import matching
 from crawl.core.text import codebase_budget_argument, printable
 from crawl.core.preview import Preview, aborts
 from crawl.core.drop_advice import MEANINGFUL_SHARE, recommend_excludes, significant_drop
@@ -75,8 +76,15 @@ def preview(args, crawled=None) -> Preview:
         total = sum(stats["file_chars"].values())
         top, top_chars = patterns[0] if patterns else (None, 0)
         share = (top_chars / total) if total else 0
+        # What is offered is the printable form, and printable collapses
+        # whitespace: a directory name holding a newline prints as a pattern
+        # that matches nothing. Check the string the user would actually run,
+        # not the one recommend_excludes validated (Codex adversarial review).
+        shown = printable(top, 200) if top else None
+        if shown and matching([shown], stats["file_chars"]) != matching([top], stats["file_chars"]):
+            patterns = []
         if patterns and share >= MEANINGFUL_SHARE:
-            top = printable(top, 200)
+            top = shown
             pct = round(100 * share)
             # A checkable percentage, not "the biggest" -- recommend_excludes
             # never looks at a single-file group, so a dominant lone file
