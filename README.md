@@ -359,11 +359,4 @@ make install   # uv sync --locked
 make test      # uv run pytest tests/ -q
 ```
 
-`make` is a thin wrapper over `uv`, which is what CI runs. Without it:
-
-```bash
-pip install -e .
-python -m pytest tests/ -v
-```
-
-CI (`.github/workflows/tests.yml`) runs the same test suite on every push and pull request.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the rest: what the test suite holds and how to regenerate its fixtures, the scripts for measuring prompts and checking a refactor moved nothing, the conventions a change has to follow, what CI checks and what it does not, and how work is tracked.
