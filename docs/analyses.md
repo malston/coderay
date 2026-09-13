@@ -10,18 +10,18 @@ Two of these share a word and read different things.
 
 So: to learn how a service is put together inside, run the tour with the style that fits the reader. To learn what a system talks to and how a request crosses it, run `architecture`. The same line separates the other tour styles from the dedicated analyses:
 
-| You want to know | Run |
-| --- | --- |
-| How the code is organized, explained to someone new to it | `crawl tour` |
-| The design decisions inside one codebase and what they cost | `crawl tour --instructions architecture-review` |
-| Where the trust boundaries and validation gaps are in the code | `crawl tour --instructions security-audit` |
-| What to touch first, and what to leave alone, in the first week | `crawl tour --instructions onboarding-guide` |
-| Which services, databases and third parties a system is wired to | `crawl architecture` |
-| How one HTTP request moves through the server's layers | `crawl backend` |
-| What the API exposes, grouped by feature, with one endpoint drawn message by message | `crawl interfaces` |
-| What the database tables say about the business, and how they got that way | `crawl schema` |
-| How the product changed over time, and which features were built and removed | `crawl git-history` |
-| What problem the product solves, for whom, and against what | `crawl product-intent` |
+| You want to know                                                                     | Run                                             |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| How the code is organized, explained to someone new to it                            | `crawl tour`                                    |
+| The design decisions inside one codebase and what they cost                          | `crawl tour --instructions architecture-review` |
+| Where the trust boundaries and validation gaps are in the code                       | `crawl tour --instructions security-audit`      |
+| What to touch first, and what to leave alone, in the first week                      | `crawl tour --instructions onboarding-guide`    |
+| Which services, databases and third parties a system is wired to                     | `crawl architecture`                            |
+| How one HTTP request moves through the server's layers                               | `crawl backend`                                 |
+| What the API exposes, grouped by feature, with one endpoint drawn message by message | `crawl interfaces`                              |
+| What the database tables say about the business, and how they got that way           | `crawl schema`                                  |
+| How the product changed over time, and which features were built and removed         | `crawl git-history`                             |
+| What problem the product solves, for whom, and against what                          | `crawl product-intent`                          |
 
 The tour styles all read the same selected source files; they differ in who the chapters are written for. The six dedicated analyses each read a different part of the repository, and most stop before spending an LLM call when that part is not there.
 
@@ -33,7 +33,6 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 - [`src/crawl/analyses/tour/prompts/`](../src/crawl/analyses/tour/prompts/) -- the prompt template each stage sends to the LLM, one file per stage.
 - [`src/crawl/analyses/tour/instructions/`](../src/crawl/analyses/tour/instructions/) -- four swappable output styles (see [Swap the output style](../README.md#swap-the-output-style) in the README). Same pipeline, different framing for the same chapters.
 - [`skill/CODEBASE-TOUR.md`](../skill/CODEBASE-TOUR.md) -- the analysis packaged as an agent skill.
-
 
 ### How the tour runs
 
@@ -69,9 +68,22 @@ Purple boxes call the model once each, WriteChapters once per chapter; the dashe
 2. **ExtractGraph.** No LLM call: deterministically parses each selected file's imports (Python/JS/TS/Go) into `symbol_graph`, the edges Relate later checks against.
 3. **Analyze.** One LLM call. Returns a YAML list of 5-10 abstractions, each with a short description, plus a suggested learning order.
 4. **Relate.** One LLM call. Returns the relationships (edges) between those abstractions, each tagged `EXTRACTED` (backed by a real import edge between the abstractions' files, Python/JS/TS/Go only) or `INFERRED` (LLM judgment). The mermaid diagram in `index.html` draws `EXTRACTED` edges solid, `INFERRED` edges dashed.
-5. **WriteChapters.** Not batched. Writes chapters one at a time, in learning order, passing every previously written chapter forward as context. This keeps the chapters consistent with each other instead of reading like unrelated pages.
+5. **WriteChapters.** Not batched. Writes chapters one at a time, in learning order, passing the three most recent chapters forward as context (`CHAPTER_CONTEXT_WINDOW` in `nodes.py`). This keeps the chapters consistent with each other instead of reading like unrelated pages.
 
 WriteChapters runs sequentially on purpose: running it in parallel would lose the cross-chapter context that keeps the tour coherent.
+
+### Terms
+
+The tour has a vocabulary of its own, and the code and prompts use these words in these senses.
+
+- **Abstraction**: one of the 5-10 core concepts Analyze identifies in the target codebase (a class, a pattern, a subsystem). Has a name, a description, and the files it lives in. Not "concept" or "topic".
+- **Order**: the sequence the abstractions are taught in. Analyze returns it as `learning_order` beside the abstractions themselves; Relate does not change it. Chapters are written and numbered in this sequence.
+- **Relationship**: a directed edge between two abstractions (`from`, `to`, `label`), found by Relate and tagged `EXTRACTED` or `INFERRED`. Rendered as the tour's architecture diagram.
+- **Chapter**: the file written for one abstraction: `{name, filename, content}`. Exactly one per abstraction, placed in order. Not "section", "page" or "tutorial": only the `beginner-tutorial` style produces a tutorial, and the other three produce a review, an audit and an onboarding guide.
+- **Style** (`--instructions`): one of the four files in `src/crawl/analyses/tour/instructions/`. Its text fills the `{instructions}` slot at the end of every chapter prompt, after the abstraction, the recent chapters, the chapter list and the codebase. It never reaches SmartCrawl, Analyze or Relate, so the abstractions, order and relationships are identical across styles; only the chapter text changes. Each style names a reader, then gives rules for what to look for in the code on that reader's behalf and how to write it back to them.
+- **Manifest**: the preview SmartCrawl shows the model for file selection: every candidate file's path with its first 800 characters, each with an index. When candidates exceed `preview_budget`, the manifest is cut to the first N in directory-walk order, a plain prefix cut rather than a relevance ranking, so a file past the cutoff is never selected however important it is. `estimate-token-usage` reports how many fell past it.
+- **Narrative continuity**: a property of how a chapter was written rather than of the chapter itself: whether its prompt carried the prose of the chapters before it, so it can refer back to them. WriteChapters gives every chapter the three most recent. A chapter written without it is still a chapter; it just cannot reference what came before.
+- **Tour**: the full output for one repository and one style: an index page (summary, architecture diagram, chapter list) plus one chapter per abstraction. Two tours of the same repository under different styles are independent, with separate output directories and no shared state.
 
 ## Backend
 
@@ -143,4 +155,3 @@ Every analysis sends repository content to an LLM provider. Three rules hold acr
 - `git-history` sends commit diffs to the model. The body of a credential-bearing file (`.env*`, `*.pem`, `terraform.tfvars`, and the rest of the crawler's skip list) is stripped from those diffs first, while its path and the `--stat` line stay, since a secret being deleted is itself worth reporting.
 - The `architecture` bundle strips credential values by key name, by position in a connection string, from Kubernetes `name`/`value` env pairs, and from every value in a Kubernetes `Secret`. This is a redactor, not a secret scanner: a credential under an unguessable key name in a file that is not a `Secret` can still get through.
 - `crawl schema --schema <path>` is exempt from the containment rule, because that path is yours rather than the repository's.
-
