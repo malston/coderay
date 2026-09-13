@@ -92,6 +92,41 @@ The rows change per analysis, because each one crawls differently:
 
 A `NOTE:` line appears whenever the counts alone would mislead. There are four cases: a budget that capped text instead of dropping files, a file named but never read (`--schema` pointed at a missing path), a shallow clone whose commit count covers part of the history, and a crawl that found nothing. In that last case the preview reports zero and says the real run stops there, using the same words the run itself would print.
 
+#### `--verbose` names the files behind the counts
+
+A count says how many files crossed the budget line. Only the paths say which. Add `--verbose` to list them:
+
+```bash
+crawl estimate-token-usage interfaces path/to/repo --verbose
+```
+
+```text
+interfaces: /Users/you/code/beads
+
+  Surface files found  1
+  Surface files read   1
+
+  Found (1)
+    internal/httpapi/server.go
+
+  Read (1)
+    internal/httpapi/server.go
+
+  Did not reach the bundle (none)
+
+  Model:           anthropic/claude-sonnet-5 (assumed: no LLM key is set)
+  Codebase budget: 900,000 chars
+  Input tokens:    86,715
+  Output tokens:   up to 640,000 (worst case: every call hits the cap)
+  Cost:            $0.1734 to $6.5734
+```
+
+Each group carries the same label the crawler gave it, and the lists sit between the counts they expand and the `NOTE:` lines, so a note stays next to the token figures printed under it rather than several hundred paths above them. A group with nothing in it prints `(none)` rather than disappearing, because an empty dropped list is an answer and a missing heading reads as a missing section.
+
+The groups are not always two. `interfaces` separates the surface files it found from the ones it read and the ones that did not reach the bundle, as above. `backend` lists the bundle beside the files it matched to a layer but did not bundle. `schema` lists the migration names beside the schema files. `git-history` reads commits rather than files and carries no file lists at all, so `--verbose` adds nothing to its report.
+
+What the list is for depends on the analysis. `product-intent` is the only one that takes `--include`/`--exclude`, so it is the only one where the list feeds a pattern directly; there, these are the paths this repository actually dropped rather than a guess at what a repository like it might drop. Everywhere else the list tells you whether `--codebase-budget` is set high enough, and whether the crawler found the files you expected it to find. On an oversized repo with no pattern flags, it tells you which subdirectory to point the command at.
+
 ## Send the model more of the code
 
 The tour sends the model the files it selected, whole, until 1,000,000 characters are spent, and drops the rest. `estimate-token-usage` shows that cap in its `Codebase budget` line. Raise it with a flag or an environment variable; the flag wins when both are set:

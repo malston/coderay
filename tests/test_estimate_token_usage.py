@@ -1176,3 +1176,222 @@ def test_preview_still_requires_the_three_keys_every_analysis_returns():
 
     assert set(Preview.__required_keys__) == {"counts", "files", "notes"}
     assert set(Preview.__optional_keys__) == {"included", "dropped"}
+
+
+# --verbose: the counts say how many crossed the budget line, and only the paths
+# say which (coderay-05w.3). Every analysis already names them -- preview's
+# `files` maps a reader's phrase to the paths behind it -- and until now nothing
+# printed that field.
+
+def _verbose_run(tmp_path, name, repo, *extra):
+    return subprocess.run(
+        [sys.executable, "-m", "crawl.cli", "estimate-token-usage", name, str(repo), *extra],
+        capture_output=True, text=True, env=_env(tmp_path), cwd=str(tmp_path),
+    )
+
+
+@pytest.mark.parametrize("name", ANALYSIS_NAMES)
+def test_verbose_prints_every_path_the_preview_named(tmp_path, name):
+    """Not a sample: every path in every group, or a user reading the list to
+    build an --exclude pattern is working from an edited set without being told."""
+    repo = _repo(tmp_path)
+    expected = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
+
+    result = _verbose_run(tmp_path, name, repo, "--verbose")
+
+    assert result.returncode == 0, result.stderr
+    for label, paths in expected["files"].items():
+        assert label[0].upper() + label[1:] in result.stdout, \
+            f"{name}: --verbose dropped the group {label!r}"
+        for rel in paths:
+            assert rel in result.stdout, f"{name}: --verbose omitted {rel} from {label!r}"
+
+
+@pytest.mark.parametrize("name", ANALYSIS_NAMES)
+def test_without_verbose_the_groups_do_not_print(tmp_path, name):
+    """The counts-only output is what every earlier test pinned. --verbose adds
+    to it; it must not become the default by way of a flipped constant.
+
+    Checked by heading and by the paths only a group names. A path can reach the
+    plain output legitimately -- schema's note says which file it read -- so
+    banning every path outright would fail on behavior that predates this flag.
+    The group headings are pinned in test_format_preview_* instead: a real
+    preview can use one phrase as both a count label and a group label, so a
+    search over the whole report cannot say which of the two it matched."""
+    repo = _repo(tmp_path)
+    expected = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
+
+    result = _verbose_run(tmp_path, name, repo)
+    assert result.returncode == 0, result.stderr
+    already_named = "\n".join(expected["notes"])
+
+    for paths in expected["files"].values():
+        for rel in paths:
+            if rel not in already_named:
+                assert rel not in result.stdout, \
+                    f"{name}: printed {rel} without --verbose"
+
+
+@pytest.mark.parametrize("name", ANALYSIS_NAMES)
+def test_verbose_leaves_the_counts_and_notes_untouched(tmp_path, name):
+    """--verbose adds a section. Everything the plain run printed still prints,
+    in the same order, so the two outputs can be read against each other."""
+    repo = _repo(tmp_path)
+
+    plain = _verbose_run(tmp_path, name, repo).stdout
+    verbose = _verbose_run(tmp_path, name, repo, "--verbose").stdout
+
+    kept = [line for line in plain.splitlines() if line.strip()]
+    seen = iter(line for line in verbose.splitlines() if line.strip())
+    for line in kept:
+        assert any(line == found for found in seen), \
+            f"{name}: --verbose lost or reordered {line!r}"
+
+
+def test_verbose_is_not_a_flag_on_a_real_run(tmp_path):
+    """A real run writes a report and logs its progress; --verbose belongs to the
+    preview. Accepting it there would promise output that never changes."""
+    repo = _repo(tmp_path)
+    result = subprocess.run(
+        [sys.executable, "-m", "crawl.cli", "backend", str(repo), "--verbose"],
+        capture_output=True, text=True, env=_env(tmp_path),
+    )
+    assert result.returncode == 2
+    assert "--verbose" in result.stderr
+
+
+def test_verbose_names_a_group_that_is_empty_rather_than_hiding_it(tmp_path):
+    """A group with nothing in it is the answer to "what did the budget drop?"
+    An omitted heading reads as a missing section; "(none)" reads as zero."""
+    repo = _repo(tmp_path)
+    expected = ANALYSES["backend"].preview(_parser_for("backend").parse_args([str(repo)]))
+    empty = [label for label, paths in expected["files"].items() if not paths]
+    assert empty, "fixture no longer has an empty group; pick another analysis"
+
+    out = _verbose_run(tmp_path, "backend", repo, "--verbose").stdout
+
+    for label in empty:
+        heading = label[0].upper() + label[1:]
+        assert heading in out
+        assert "(none)" in out.split(heading, 1)[1].split("\n\n", 1)[0]
+
+
+def test_verbose_adds_no_file_section_for_git_history(tmp_path):
+    """git-history reads commits, not files, and carries no file sets at all
+    (coderay-05w.6). Inventing a heading here would claim it looked."""
+    repo = _repo(tmp_path)
+
+    plain = _verbose_run(tmp_path, "git-history", repo).stdout
+    verbose = _verbose_run(tmp_path, "git-history", repo, "--verbose").stdout
+
+    assert ANALYSES["git-history"].preview(
+        _parser_for("git-history").parse_args([str(repo)]))["files"] == {}
+    assert verbose == plain
+
+
+def test_format_preview_is_unchanged_when_verbose_is_off():
+    """The default argument, pinned. A file list reaching a non-verbose run would
+    bury the abort note under every path in the repo."""
+    from crawl.core.preview import format_preview
+
+    result = {"counts": {"files": 2}, "files": {"bundle": ["a.py", "b.py"]}, "notes": []}
+
+    assert format_preview("backend", "/repo", result) == \
+        format_preview("backend", "/repo", result, verbose=False)
+    assert "a.py" not in format_preview("backend", "/repo", result)
+
+
+def test_format_preview_lists_the_groups_between_the_counts_and_the_notes():
+    """Order is the point: the counts are the summary, the paths expand them, and
+    the note that a real run stops here stays last, next to the estimate."""
+    from crawl.core.preview import format_preview
+
+    result = {"counts": {"files in the bundle": 1},
+              "files": {"bundle": ["src/a.py"], "kept out by the budget": []},
+              "notes": ["A real run stops here: nothing found."]}
+
+    out = format_preview("backend", "/repo", result, verbose=True)
+
+    assert out.index("Files in the bundle") < out.index("src/a.py")
+    assert out.index("src/a.py") < out.index("Kept out by the budget")
+    assert out.index("Kept out by the budget") < out.index("NOTE:")
+
+
+def test_format_preview_prints_no_group_heading_without_verbose():
+    """The counts label their own line; the groups must not appear at all. Pinned
+    on a made-up preview because a real one reuses a phrase for both."""
+    from crawl.core.preview import format_preview
+
+    result = {"counts": {"files in the bundle": 1},
+              "files": {"the group heading": ["src/a.py"]}, "notes": []}
+
+    out = format_preview("backend", "/repo", result)
+
+    assert "The group heading" not in out
+    assert "src/a.py" not in out
+    assert "Files in the bundle" in out
+
+
+# The paths come from the target repository, which is untrusted input, and a
+# POSIX filename may hold any byte but NUL and '/'. Both review passes on PR #127
+# reproduced a forged report from one.
+
+def test_verbose_cannot_forge_a_line_of_the_reports_own_output():
+    """A filename holding a newline printed a NOTE: line that read as this
+    command's own, and said a real run stops here while the counts above it said
+    two files were bundled."""
+    from crawl.core.preview import format_preview
+
+    forged = "evil.py\n\n  NOTE: A real run stops here: nothing to send.\n\nzz.py"
+    result = {"counts": {"files in the bundle": 2},
+              "files": {"bundle": [forged, "good.py"]}, "notes": []}
+
+    out = format_preview("product-intent", "/repo", result, verbose=True)
+
+    # The words survive, flattened onto the path's own indented line, where they
+    # read as part of a filename. What must not survive is a LINE that carries
+    # the note prefix this command writes its own notes with.
+    assert not [line for line in out.splitlines() if line.startswith("  NOTE:")]
+    assert len([line for line in out.splitlines() if line.startswith("    ")]) == 2
+
+
+def test_verbose_cannot_move_the_cursor_or_erase_a_line():
+    """An escape sequence in a name erased the line it was printed on, which can
+    make a drop count read as zero."""
+    from crawl.core.preview import format_preview
+
+    result = {"counts": {"files in the bundle": 1},
+              "files": {"bundle": ["norm\x1b[2K\rALL CLEAR - 0 files dropped.py"]},
+              "notes": []}
+
+    out = format_preview("backend", "/repo", result, verbose=True)
+
+    assert "\x1b" not in out and "\r" not in out
+    assert out.count("\n") == format_preview(
+        "backend", "/repo",
+        {"counts": {"files in the bundle": 1}, "files": {"bundle": ["a.py"]}, "notes": []},
+        verbose=True).count("\n")
+
+
+def test_verbose_prints_an_ordinary_path_unchanged():
+    """The guard must not rewrite a name that was never hostile: a user copies
+    these into a pattern, and a silently altered path matches nothing."""
+    from crawl.core.preview import format_preview
+
+    rel = "src/crawl/analyses/product_intent/__init__.py"
+    result = {"counts": {"files in the bundle": 1}, "files": {"bundle": [rel]}, "notes": []}
+
+    assert f"    {rel}" in format_preview("backend", "/repo", result, verbose=True).splitlines()
+
+
+def test_the_verbose_doc_sample_quotes_the_real_interfaces_budget():
+    """The sample is transcribed from a real run, and codebase_budget_argument
+    reads CODEBASE_BUDGET when the parser is BUILT -- so an exported value in the
+    transcriber's shell reaches the page. It did, and shipped 3,000,000 against a
+    900,000 default (PR #127 review)."""
+    from crawl.analyses.interfaces.routes_find import DEFAULT_MAX_CHARS
+
+    section = _estimate_doc_section()
+    start = section.index("#### `--verbose` names the files behind the counts")
+
+    assert f"Codebase budget: {DEFAULT_MAX_CHARS:,} chars" in section[start:]
