@@ -61,7 +61,9 @@ Keep test output clean. When a test triggers an error on purpose, assert on that
 
 `.github/workflows/tests.yml` runs `uv sync --locked` and `uv run pytest tests/ -q` on every push and pull request, once on Python 3.11 and once on 3.13. The two versions are the declared floor in `pyproject.toml` and a recent release, so a 3.12-only feature landing in `src/` is caught before it ships in a wheel whose `Requires-Python` still says 3.11.
 
-That is all it runs. There is no linter, no formatter, no type checker and no coverage gate, and it runs the suite under default environment variables only, so the two variants above are yours to run locally. `.github/workflows/release.yml` runs the suite once more on a single interpreter, builds the sdist and wheel, and creates a GitHub Release when a `v*.*.*` tag is pushed. A green check means the suite passed. It does not mean anyone read the diff.
+Beside it, a `spelling` job runs `scripts/find_british_spellings.py` once, on one interpreter, with no dependencies installed. The suite already fails on a British spelling through `tests/test_find_british_spellings.py`; the job exists so that failure arrives as its own named check rather than one assertion inside a pytest run.
+
+That is all it runs. There is no formatter, no type checker and no coverage gate, the only linting is that spelling check, and it runs the suite under default environment variables only, so the two variants above are yours to run locally. `.github/workflows/release.yml` runs the suite once more on a single interpreter, builds the sdist and wheel, and creates a GitHub Release when a `v*.*.*` tag is pushed. A green check means the suite passed. It does not mean anyone read the diff.
 
 ## Tracking work
 
