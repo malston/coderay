@@ -1,6 +1,8 @@
 import os
 import pathlib
 import subprocess
+import sys
+from collections import Counter
 
 import pytest
 
@@ -343,6 +345,50 @@ def test_heatmap_and_pivots_flag_a_directory_that_went_silent(tmp_path):
     assert current == ["current/  born 2020-07  last active 2020-07"]
     heat = gl.heatmap_summary(commits)
     assert "legacy/" in heat and "total 1" in heat
+
+
+def test_directories_with_equal_totals_are_ranked_by_name():
+    """coderay-cxi. `dir_month_counts` inserts its keys in set-iteration order,
+    which varies with PYTHONHASHSEED. A stable sort with no secondary key let
+    that order settle ties, so two runs over the same repository produced
+    different heatmap and pivot summaries, and a different era naming prompt."""
+    tied = Counter({"2020-01": 3})
+    busiest = Counter({"2020-01": 9})
+    forward = {"alpha": tied, "beta": tied, "gamma": tied, "zeta": busiest}
+    backward = {"zeta": busiest, "gamma": tied, "beta": tied, "alpha": tied}
+    assert gl._top_dirs(forward, 4) == ["zeta", "alpha", "beta", "gamma"]
+    assert gl._top_dirs(backward, 4) == ["zeta", "alpha", "beta", "gamma"]
+
+
+def test_summaries_are_identical_under_different_hash_seeds(tmp_path):
+    """coderay-cxi's acceptance criterion, end to end: the summaries a real
+    repository produces must not depend on the interpreter's hash seed.
+
+    The fixture needs both properties to have anything to catch. The
+    directories must be equally busy, so that ordering decides the ranking,
+    and every commit must touch all of them, so that the set
+    `dir_month_counts` iterates holds more than one element. With one
+    directory per commit the set is a singleton, the keys land in commit
+    order, and this test passes whether the tie-break is there or not."""
+    names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+    commits = [(f"sweep {i}", {f"{n}/mod.py": f"{i}\n" for n in names}, [])
+               for i in range(3)]
+    repo = _repo(tmp_path, commits)
+    probe = (
+        "from crawl.analyses.git_history import gitlog as gl;"
+        "c = gl.git_log_commits(%r);"
+        "print(gl.heatmap_summary(c));"
+        "print(gl.pivots_summary(c))"
+    ) % repo
+
+    seen = set()
+    for seed in ("0", "1", "2", "3"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        out = subprocess.run([sys.executable, "-c", probe], env=env,
+                             check=True, capture_output=True, text=True)
+        seen.add(out.stdout)
+
+    assert len(seen) == 1, f"{len(seen)} distinct summaries across four hash seeds"
 
 
 def test_a_record_separator_in_a_subject_cannot_forge_a_commit(tmp_path):

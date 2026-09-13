@@ -6,10 +6,11 @@
 # capture before, capture after, `diff -r` the two directories. A difference is
 # a defect in the change until shown otherwise.
 #
-# Every capture runs under PYTHONHASHSEED=0. git-history's summaries vary with
-# the hash seed (coderay-e2m), so an unpinned pair differs by a few tokens on an
-# unchanged repository and hides whatever you were looking for. The pin is the
-# script's job, not the caller's; tests/test_capture_estimates.py holds it to that.
+# Every capture runs under PYTHONHASHSEED=0, so the only thing a diff between
+# two captures can show is the change under test. No crawler is known to depend
+# on the hash seed; the pin means a capture never has to establish that. It is
+# the script's job, not the caller's; tests/test_capture_estimates.py holds it
+# to that.
 #
 # Usage: scripts/capture_estimates.sh <out-dir> <repo> [<repo> ...]
 # Output: <out-dir>/<analysis>__<repo-basename>.txt holds stdout, the report;
