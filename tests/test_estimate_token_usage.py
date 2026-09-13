@@ -1330,3 +1330,68 @@ def test_format_preview_prints_no_group_heading_without_verbose():
     assert "The group heading" not in out
     assert "src/a.py" not in out
     assert "Files in the bundle" in out
+
+
+# The paths come from the target repository, which is untrusted input, and a
+# POSIX filename may hold any byte but NUL and '/'. Both review passes on PR #127
+# reproduced a forged report from one.
+
+def test_verbose_cannot_forge_a_line_of_the_reports_own_output():
+    """A filename holding a newline printed a NOTE: line that read as this
+    command's own, and said a real run stops here while the counts above it said
+    two files were bundled."""
+    from crawl.core.preview import format_preview
+
+    forged = "evil.py\n\n  NOTE: A real run stops here: nothing to send.\n\nzz.py"
+    result = {"counts": {"files in the bundle": 2},
+              "files": {"bundle": [forged, "good.py"]}, "notes": []}
+
+    out = format_preview("product-intent", "/repo", result, verbose=True)
+
+    # The words survive, flattened onto the path's own indented line, where they
+    # read as part of a filename. What must not survive is a LINE that carries
+    # the note prefix this command writes its own notes with.
+    assert not [line for line in out.splitlines() if line.startswith("  NOTE:")]
+    assert len([line for line in out.splitlines() if line.startswith("    ")]) == 2
+
+
+def test_verbose_cannot_move_the_cursor_or_erase_a_line():
+    """An escape sequence in a name erased the line it was printed on, which can
+    make a drop count read as zero."""
+    from crawl.core.preview import format_preview
+
+    result = {"counts": {"files in the bundle": 1},
+              "files": {"bundle": ["norm\x1b[2K\rALL CLEAR - 0 files dropped.py"]},
+              "notes": []}
+
+    out = format_preview("backend", "/repo", result, verbose=True)
+
+    assert "\x1b" not in out and "\r" not in out
+    assert out.count("\n") == format_preview(
+        "backend", "/repo",
+        {"counts": {"files in the bundle": 1}, "files": {"bundle": ["a.py"]}, "notes": []},
+        verbose=True).count("\n")
+
+
+def test_verbose_prints_an_ordinary_path_unchanged():
+    """The guard must not rewrite a name that was never hostile: a user copies
+    these into a pattern, and a silently altered path matches nothing."""
+    from crawl.core.preview import format_preview
+
+    rel = "src/crawl/analyses/product_intent/__init__.py"
+    result = {"counts": {"files in the bundle": 1}, "files": {"bundle": [rel]}, "notes": []}
+
+    assert f"    {rel}" in format_preview("backend", "/repo", result, verbose=True).splitlines()
+
+
+def test_the_verbose_doc_sample_quotes_the_real_interfaces_budget():
+    """The sample is transcribed from a real run, and codebase_budget_argument
+    reads CODEBASE_BUDGET when the parser is BUILT -- so an exported value in the
+    transcriber's shell reaches the page. It did, and shipped 3,000,000 against a
+    900,000 default (PR #127 review)."""
+    from crawl.analyses.interfaces.routes_find import DEFAULT_MAX_CHARS
+
+    section = _estimate_doc_section()
+    start = section.index("#### `--verbose` names the files behind the counts")
+
+    assert f"Codebase budget: {DEFAULT_MAX_CHARS:,} chars" in section[start:]

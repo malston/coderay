@@ -83,7 +83,7 @@ def main():
             crawled = analysis.crawl(args)
             result = analysis.preview(args, crawled)
             plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
-        print(format_preview(analysis.NAME, args.repo_path, result, args.verbose))
+        print(format_preview(analysis.NAME, args.repo_path, result, verbose=args.verbose))
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.
         if plan is not None:

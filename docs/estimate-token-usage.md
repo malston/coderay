@@ -115,17 +115,17 @@ interfaces: /Users/you/code/beads
   Did not reach the bundle (none)
 
   Model:           anthropic/claude-sonnet-5 (assumed: no LLM key is set)
-  Codebase budget: 3,000,000 chars
+  Codebase budget: 900,000 chars
   Input tokens:    86,715
   Output tokens:   up to 640,000 (worst case: every call hits the cap)
   Cost:            $0.1734 to $6.5734
 ```
 
-Each group carries the same label the crawler gave it, and the lists sit between the counts they expand and the `NOTE:` lines, so a note about a run that stops here is never buried under several hundred paths. A group with nothing in it prints `(none)` rather than disappearing, because an empty dropped list is an answer and a missing heading reads as a missing section.
+Each group carries the same label the crawler gave it, and the lists sit between the counts they expand and the `NOTE:` lines, so a note stays next to the token figures printed under it rather than several hundred paths above them. A group with nothing in it prints `(none)` rather than disappearing, because an empty dropped list is an answer and a missing heading reads as a missing section.
 
 The groups are not always two. `interfaces` separates the surface files it found from the ones it read and the ones that did not reach the bundle, as above. `backend` lists the bundle beside the files it matched to a layer but did not bundle. `schema` lists the migration names beside the schema files. `git-history` reads commits rather than files and carries no file lists at all, so `--verbose` adds nothing to its report.
 
-This is the list to read before writing an `--include` or `--exclude` pattern: it is what this repository actually dropped, not a guess at what a repository like it might drop.
+What the list is for depends on the analysis. `product-intent` is the only one that takes `--include`/`--exclude`, so it is the only one where the list feeds a pattern directly; there, these are the paths this repository actually dropped rather than a guess at what a repository like it might drop. Everywhere else the list tells you whether `--codebase-budget` is set high enough, and whether the crawler found the files you expected it to find. On an oversized repo with no pattern flags, it tells you which subdirectory to point the command at.
 
 ## Send the model more of the code
 

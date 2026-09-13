@@ -10,6 +10,13 @@ are the reader's phrases, not field names, so each says what it counted.
 import textwrap
 from typing import Dict, List, NotRequired, TypedDict
 
+from .text import printable
+
+# No filesystem allows a path this long; PATH_MAX is 1,024 on macOS and 4,096 on
+# Linux. High enough that a real path is never cut, low enough that a crafted one
+# cannot fill the terminal.
+PATH_LIMIT = 4096
+
 
 class Preview(TypedDict):
     """What a crawl step found. Not validated at runtime -- documents the contract.
@@ -21,7 +28,10 @@ class Preview(TypedDict):
             count, but not all: a dropped list can exist where no count says so.
             Not every count has a list (backend matches a layer without reading
             the file) and not every analysis reads files at all (git-history
-            reads commits).
+            reads commits). One group holds names rather than paths: schema's
+            "migrations" carries what find_migrations returned, and the crawl
+            discards the directory they sit in. `--verbose` prints them as it
+            finds them, and the user-facing doc calls them names (PR #127 review).
     notes:  what the counts alone would misstate: a budget that capped text
             rather than dropping files, a refusal, or a real run that stops here.
 
@@ -79,15 +89,24 @@ def format_preview(name: str, repo_path: str, result: Preview, verbose: bool = F
 
     `verbose` adds the paths behind the counts, one group per `files` entry, under
     that group's own label (coderay-05w.3). A count says how many files crossed
-    the budget line; only the paths say which, and a user writing an --exclude
-    pattern needs the second. They sit between the counts they expand and the
-    notes, so the note that a real run stops here stays last, beside the estimate
-    that follows it, rather than under several hundred paths.
+    the budget line; only the paths say which, and a user steering the next run
+    needs the second. They sit between the counts they expand and the notes, so a
+    note stays next to the estimate printed under it rather than several hundred
+    paths above it -- the tour's note that thousands of files never reached the
+    selection prompt is read against the token figure below it.
 
     A group with nothing in it is printed as `(none)` rather than omitted: it is
     the answer to "what did the budget drop?", and a missing heading reads as a
     missing section. An analysis that reads no files at all carries no groups and
     gains nothing here, which is the honest report for git-history (coderay-05w.6).
+
+    Every path goes through `printable` first. These names come from the target
+    repository, which is untrusted input, and a POSIX filename may hold any byte
+    but NUL and `/`. One holding a newline forged a `NOTE:` line that read as this
+    command's own output and contradicted the counts above it; one holding an
+    escape sequence erased the line it was printed on (PR #127 review). The cost
+    is that a run of spaces inside a name collapses to one, which `printable` does
+    to every string it guards.
     """
     width = max((len(label) for label in result["counts"]), default=0)
     lines = [f"{name}: {repo_path}", ""]
@@ -95,9 +114,9 @@ def format_preview(name: str, repo_path: str, result: Preview, verbose: bool = F
               for label, count in result["counts"].items()]
     if verbose:
         for label, paths in result["files"].items():
-            lines += ["", f"  {_titled(label)} ({len(paths):,})" if paths
-                      else f"  {_titled(label)} (none)"]
-            lines += [f"    {rel}" for rel in paths]
+            count = f"{len(paths):,}" if paths else "none"
+            lines += ["", f"  {_titled(label)} ({count})"]
+            lines += [f"    {printable(rel, PATH_LIMIT)}" for rel in paths]
     for note in result["notes"]:
         lines += ["", *textwrap.wrap(note, width=76, initial_indent="  NOTE: ",
                                      subsequent_indent="        ")]
@@ -105,6 +124,6 @@ def format_preview(name: str, repo_path: str, result: Preview, verbose: bool = F
 
 
 def _titled(label: str) -> str:
-    """Capitalize the reader's phrase without touching the rest of it: the labels
-    carry file names and parenthetical counts that str.title would mangle."""
+    """Capitalize the reader's phrase without touching the rest of it. str.title
+    would mangle an acronym, turning "SDK import lines" into "Sdk Import Lines"."""
     return label[0].upper() + label[1:] if label else label
