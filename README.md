@@ -184,4 +184,16 @@ make install   # uv sync --locked
 make test      # uv run pytest tests/ -q
 ```
 
+`make install` builds a virtual environment at `.venv/` inside the checkout and puts the `crawl` command at `.venv/bin/crawl`. It is not on your `PATH`. Three ways to run it:
+
+```bash
+uv run crawl tour path/to/repo      # from anywhere in the checkout; uv finds .venv
+.venv/bin/crawl tour path/to/repo   # the binary directly
+source .venv/bin/activate           # then plain `crawl ...` for the rest of the shell
+```
+
+To have `crawl` on your `PATH` in every shell, `make install-global` runs `uv tool install --editable .`, which puts a launcher in `uv tool dir --bin` (`~/.local/bin` by default). Editable means it runs the code in this checkout, so edits take effect without reinstalling. `make uninstall` removes it.
+
+The Quickstart's `pip install -e .` is the third route: it installs `crawl` into whatever Python environment is active when you run it.
+
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the rest: what the test suite holds and how to regenerate its fixtures, the scripts for measuring prompts and checking a refactor moved nothing, the conventions a change has to follow, what CI checks and what it does not, and how work is tracked.
