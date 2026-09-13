@@ -26,3 +26,15 @@ jobs:
         run: uv sync --locked
       - name: Run tests
         run: uv run pytest tests/ -q
+
+  spelling:
+    # The suite already fails on a British spelling, through
+    # test_find_british_spellings.py. This job is here so that failure arrives
+    # as its own named check rather than one assertion inside a pytest run.
+    # It reads git and the standard library only, so it needs no install, and
+    # spelling does not vary by interpreter, so it does not need the matrix.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check spelling
+        run: python3 scripts/find_british_spellings.py
