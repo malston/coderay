@@ -6,9 +6,10 @@
 # capture before, capture after, `diff -r` the two directories. A difference is
 # a defect in the change until shown otherwise.
 #
-# Pin PYTHONHASHSEED for both captures. git-history's summaries vary with the
-# hash seed (coderay-e2m), so an unpinned pair differs by a few tokens on an
-# unchanged repository and hides whatever you were looking for.
+# Every capture runs under PYTHONHASHSEED=0. git-history's summaries vary with
+# the hash seed (coderay-e2m), so an unpinned pair differs by a few tokens on an
+# unchanged repository and hides whatever you were looking for. The pin is the
+# script's job, not the caller's; tests/test_capture_estimates.py holds it to that.
 #
 # Usage: scripts/capture_estimates.sh <out-dir> <repo> [<repo> ...]
 # Output: <out-dir>/<analysis>__<repo-basename>.txt holds stdout, the report;
@@ -16,8 +17,12 @@
 #         not part of the contract and is kept only for diagnosing a failure.
 set -euo pipefail
 
+export PYTHONHASHSEED=0
+
 if [ $# -lt 2 ]; then
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+    # The header comment is the help text: every line from the shebang to the
+    # first line that is not a comment.
+    sed -n '2,/^[^#]/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 fi
 
