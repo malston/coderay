@@ -20,7 +20,7 @@ def test_build_bundle_rejects_a_repo_with_no_backend(tmp_path):
     header unconditionally, so the bundle was never empty, the guard never
     fired, and the run spent three LLM calls on a bundle of "0 files" lines.
     build_bundle now returns "" when it kept no files, so the guard stops the
-    run. This matches the behaviour architecture has always had.
+    run. This matches the behavior architecture has always had.
     """
     (tmp_path / "README.md").write_text("# hi\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="No backend source found"):

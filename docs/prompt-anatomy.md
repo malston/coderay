@@ -272,7 +272,7 @@ record, and the prompt text is assembled downstream in `NameEras.prep` and
 `name-eras.md` carries four summaries built from the whole log: a commit
 heatmap, a pivot summary, and one summary each for bulk additions and bulk
 deletions, the last two carrying commit subject lines verbatim. Pure renames are
-dropped before summarising, so this figure comes from calling `NameEras.prep`
+dropped before summarizing, so this figure comes from calling `NameEras.prep`
 rather than rebuilding its logic.
 
 `profile-era.md` is the largest single prompt in the codebase. Each call carries

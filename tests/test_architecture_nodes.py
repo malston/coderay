@@ -176,7 +176,7 @@ def test_inventory_stores_the_markdown_the_diagram_and_the_verdict(monkeypatch):
 
 
 def test_inventory_takes_the_verdict_line_and_not_another_bold_run(monkeypatch):
-    """The reply is full of bold text; only the labelled line is the verdict.
+    """The reply is full of bold text; only the labeled line is the verdict.
 
     The decoy comes first, so a naive "first **...**" read picks it up.
     """

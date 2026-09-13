@@ -1351,7 +1351,7 @@ def test_a_default_model_run_reports_no_unguarded_warning(monkeypatch, provider,
 def test_stopping_at_the_context_window_is_not_passed_off_as_a_whole_answer(monkeypatch):
     """Anthropic's window spans the response, so input plus max_tokens can pass
     the input check and still run out mid-generation. Only stop_reason
-    max_tokens was recognised, so this one fell through and the partial text
+    max_tokens was recognized, so this one fell through and the partial text
     returned as if complete (coderay-8vk)."""
     monkeypatch.setitem(sys.modules, "anthropic",
                         _fake_anthropic_module("model_context_window_exceeded",

@@ -51,7 +51,7 @@ The tour styles all read the same selected source files and differ in who the ch
 
 | You want to know | Run |
 | --- | --- |
-| How the code is organised, explained to someone new to it | `crawl tour` |
+| How the code is organized, explained to someone new to it | `crawl tour` |
 | The design decisions inside one codebase and what they cost | `crawl tour --instructions architecture-review` |
 | Where the trust boundaries and validation gaps are in the code | `crawl tour --instructions security-audit` |
 | What to touch first, and what to leave alone, in the first week | `crawl tour --instructions onboarding-guide` |

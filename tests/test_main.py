@@ -537,7 +537,7 @@ def test_the_skew_is_the_value_that_was_measured():
 
 
 def test_the_estimate_follows_a_target_files_override(tmp_path):
-    """prep honours the key, so an estimate that recomputed the default would
+    """prep honors the key, so an estimate that recomputed the default would
     model a different run than the one that would happen."""
     files, root = _repo(tmp_path, [1000] * 100)
     default = estimated_codebase_chars(files, root, budget=10_000_000).likely

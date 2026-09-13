@@ -44,7 +44,7 @@ The low end of the cost range assumes zero output tokens; the high end assumes e
 
 A count the model decides prints as a range. The chapter count, the era count in `git-history`, and the batch count in `schema` are each bounded by the prompt that asks for them, so the range is read out of the repository rather than guessed. `docs/prompt-anatomy.md` shows where every one of these numbers comes from.
 
-The tour's codebase figure is modelled rather than measured. A run bundles the files the model picks, and which those are is not knowable without asking it, so the mean previewed file stands in for one. Against five recorded runs the corrected figure landed between 0.7x and 2.3x the real bundle (coderay-3le). The input-ceiling check uses the most a run could send instead, since a guard that predicts a refusal must not read low.
+The tour's codebase figure is modeled rather than measured. A run bundles the files the model picks, and which those are is not knowable without asking it, so the mean previewed file stands in for one. Against five recorded runs the corrected figure landed between 0.7x and 2.3x the real bundle (coderay-3le). The input-ceiling check uses the most a run could send instead, since a guard that predicts a refusal must not read low.
 
 The estimate cannot account for prompt caching, since it never makes a real LLM call. A real run reuses the same codebase text across the Analyze, Relate, and WriteChapters calls, so part of what the estimate treats as full-price input ends up billed as cheaper cache reads. On a repo where caching kicks in heavily, the cost reported after a real run can come in below this estimate's low end.
 

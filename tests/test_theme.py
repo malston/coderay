@@ -2,7 +2,7 @@
 
 The analyses own different page shapes on purpose -- one page of card rails,
 a multi-file reading tour, two hand-built data pages -- but they present the
-same product, so the fonts, colour tokens, code typography and third-party
+same product, so the fonts, color tokens, code typography and third-party
 head tags are defined once in crawl.core.theme and included by all of them.
 """
 import json
@@ -96,7 +96,7 @@ TEMPLATES = {
 }
 
 # CSS a template reaches through a slot rather than writing inline. Without
-# these the colour scan below reads nothing at all for the tour, whose whole
+# these the color scan below reads nothing at all for the tour, whose whole
 # stylesheet arrives through {shared_style}.
 SLOT_CSS = {
     "tour/index": tour_render.SHARED_STYLE,
@@ -189,7 +189,7 @@ def test_dark_tokens_redefine_the_surface_palette():
 
 def test_dark_tokens_leave_the_accent_to_each_renderer():
     """Each renderer sets its own --accent; the dark block must not take it
-    back, or every page goes the same colour."""
+    back, or every page goes the same color."""
     assert "--accent:" not in theme.DARK_TOKENS
 
 
@@ -215,7 +215,7 @@ def test_diagrams_follow_the_colour_scheme():
     assert "'dark' : 'neutral'" in theme.HEAD_ASSETS
 
 
-# A colour written out rather than taken from a token. The value side covers
+# A color written out rather than taken from a token. The value side covers
 # more than hex on purpose: rgba() and the bare keywords are just as fixed, and
 # a light one leaves a bright band on a dark page exactly the same way. The
 # property side includes border, because a light rule on a dark surface is the
@@ -224,12 +224,12 @@ LITERAL_COLOUR = re.compile(
     r"#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?|oklch|oklab|lab|lch)\([^)]*\)"
     r"|\b(?:white|black|red|silver|gray|grey|whitesmoke|gainsboro|ivory)\b(?!-)")
 
-# Properties whose value may name a colour word without painting one.
+# Properties whose value may name a color word without painting one.
 NOT_A_COLOUR_PROPERTY = ("content", "font")
 
 
 def _literal_in(body):
-    """The first literal colour in a declaration block, or None.
+    """The first literal color in a declaration block, or None.
 
     Scans values rather than an enumerated property list. Enumerating was
     wrong twice over: it missed background-image, box-shadow, outline and
@@ -238,7 +238,7 @@ def _literal_in(body):
     and reading whatever is left covers both.
 
     A url() is dropped from the value rather than skipping the declaration:
-    an asset path can spell a colour word or carry a # fragment, and the rest
+    an asset path can spell a color word or carry a # fragment, and the rest
     of `background: url(x) #fff` still has to be read.
     """
     for declaration in body.split(";"):
@@ -253,7 +253,7 @@ def _literal_in(body):
             return prop, found.group(0)
     return None
 
-# Elements whose colour is fixed by design rather than by the scheme.
+# Elements whose color is fixed by design rather than by the scheme.
 SCHEME_INDEPENDENT = (".hero", ".eyebrow", ".gc-bar", ".bar-fill", ".tl-era", ".num")
 # .gc-bar, .tl-era and .num carry white text; .bar-fill is a saturated bar
 # with no text of its own; .hero and .eyebrow sit on a band that is dark in
@@ -333,7 +333,7 @@ def _rules(label, template):
 
 def test_flat_ink_matches_the_mix_the_stylesheet_does():
     """The flat value only renders where color-mix is unavailable, so it has to
-    land on the same colour the @supports rule would have produced."""
+    land on the same color the @supports rule would have produced."""
     # 60% of #2563eb toward the light #101828, channel by channel.
     assert theme.flat_ink("#2563eb") == "#1d459d"
     assert theme.INK_MIX == 0.60
@@ -345,11 +345,11 @@ def test_flat_ink_accepts_the_three_digit_shorthand():
     assert theme.flat_ink("#fff") == theme.flat_ink("#ffffff")
 
 
-def _relative_luminance(colour):
+def _relative_luminance(color):
     def channel(c):
         c /= 255
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-    h = colour.lstrip("#")
+    h = color.lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
     r, g, b = (channel(int(h[i:i + 2], 16)) for i in (0, 2, 4))
@@ -504,7 +504,7 @@ LIGHT_VALUE_HOLDS_IN_DARK = {
 
 
 def _tokens_with_a_colour(css):
-    """Every custom property in a :root block whose value names a colour.
+    """Every custom property in a :root block whose value names a color.
 
     A declaration ends at a semicolon or at the closing brace: CSS allows the
     last one in a block to drop its semicolon, and requiring it here made the
@@ -523,7 +523,7 @@ def test_every_colour_token_is_answered_by_the_dark_scheme():
     token is added; deriving the set from TOKENS does not."""
     light = _tokens_with_a_colour(theme.TOKENS)
     dark = _tokens_with_a_colour(theme.DARK_TOKENS)
-    assert light, "no colour tokens found in TOKENS; this check is not reading it"
+    assert light, "no color tokens found in TOKENS; this check is not reading it"
     missing = sorted(set(light) - set(dark) - LIGHT_VALUE_HOLDS_IN_DARK)
     assert not missing, (
         "these carry a light value into dark mode: "
@@ -548,9 +548,9 @@ def test_a_diagram_block_does_not_inherit_the_code_block_ink():
     text on the code surface is 1.05:1, no more readable than the inverse.
     """
     shared = re.search(r"pre\.mermaid\s*\{([^}]*)\}", theme.TOKENS)
-    assert shared, "pre.mermaid takes its colour from the pre rule, which is code-block ink"
+    assert shared, "pre.mermaid takes its color from the pre rule, which is code-block ink"
     assert "color:" in shared.group(1), (
-        "pre.mermaid takes its colour from the pre rule, which is code-block ink")
+        "pre.mermaid takes its color from the pre rule, which is code-block ink")
     assert "background" in shared.group(1), (
         "pre.mermaid keeps --code-bg from the pre rule, so page ink lands on the code surface")
     for label, template in TEMPLATES.items():
@@ -657,7 +657,7 @@ NETWORK_SPELLINGS = [
 def test_every_way_a_page_reaches_the_network_is_recognised(markup, description):
     """Each of these fetches from a host. A checker that sees only some of them
     reports a page as self-contained when it is not."""
-    assert network_refs(markup), f"{description} is not recognised as reaching the network"
+    assert network_refs(markup), f"{description} is not recognized as reaching the network"
 
 
 def test_a_self_contained_page_is_not_flagged():

@@ -21,7 +21,7 @@ NOT_PREVIEWABLE = ("--out",)
 def _add_analysis_parsers(subparsers, previewing):
     """One subparser per analysis, reusing each analysis's own add_arguments so a
     flag is declared once. The preview parsers then drop the flags that only a
-    real run can honour."""
+    real run can honor."""
     for name, analysis in ANALYSES.items():
         sub = subparsers.add_parser(name)
         sub.add_argument("repo_path")

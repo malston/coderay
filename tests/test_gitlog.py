@@ -431,7 +431,7 @@ def test_is_secret_path_covers_credential_files_beyond_the_noise_list(path):
 
 def test_repo_root_refuses_a_subdirectory_of_a_repo(tmp_path):
     """coderay-q2r.38. `git -C` walks up to the enclosing .git, so a plain folder
-    inside any repo would be analysed as its parent, under the wrong name."""
+    inside any repo would be analyzed as its parent, under the wrong name."""
     repo = _repo(tmp_path, [("first", {"pkg/a.py": "1\n"}, [])])
     assert gl.repo_root(repo) == os.path.realpath(repo)
     with pytest.raises(SystemExit) as e:
@@ -524,7 +524,7 @@ def test_hunk_paths_recovers_a_path_with_spaces_whole():
     "A" * 40 + "|16|a|s", "a" * 41 + "|16|a|s",
 ])
 def test_records_drops_a_head_that_does_not_validate(head):
-    """Defence in depth behind the NUL separator: no attacker text reaches
+    """Defense in depth behind the NUL separator: no attacker text reaches
     split, int() or fromtimestamp."""
     assert list(gl._records(f"\x00{head}\nfile.py\n")) == []
 

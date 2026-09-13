@@ -69,7 +69,7 @@ def test_every_cdn_resource_is_pinned_and_hash_checked(label):
 
 def test_every_renderer_loads_one_mermaid_build_from_the_shared_layer():
     """Two renderers pinning different mermaid builds means two sets of
-    diagram-rendering behaviour to reason about, and only one gets audited.
+    diagram-rendering behavior to reason about, and only one gets audited.
 
     Every page takes its mermaid tag from the one shared definition, so the
     check is that each carries it exactly once rather than that two copies
@@ -109,6 +109,6 @@ def test_every_renderer_initialises_mermaid_at_strict(label):
     """
     html = _sources()[label]
     if "mermaid.initialize" not in html:
-        pytest.skip(f"{label} does not initialise mermaid")
+        pytest.skip(f"{label} does not initialize mermaid")
     assert "securityLevel: 'strict'" in html
     assert "securityLevel: 'loose'" not in html

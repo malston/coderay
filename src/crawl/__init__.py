@@ -8,6 +8,6 @@
 # converting some fifty asserts would be a sweep nobody would keep up
 # (coderay-5wu.19).
 if not __debug__:
-    raise SystemExit("crawl does not run with Python optimisation on (python -O, or PYTHONOPTIMIZE "
+    raise SystemExit("crawl does not run with Python optimization on (python -O, or PYTHONOPTIMIZE "
                      "set): it relies on assert statements to reject bad model replies and retry "
                      "them. Run it without -O and with PYTHONOPTIMIZE unset.")

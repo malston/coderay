@@ -116,7 +116,7 @@ def test_mermaid_runs_at_security_level_strict():
     mermaid reads the element back out of textContent, which the browser has
     already decoded to the raw characters. securityLevel decides what happens
     next, and 'loose' does not sanitise. Every renderer takes its setting from
-    the one initialisation in crawl.core.theme, so this holds them all at once.
+    the one initialization in crawl.core.theme, so this holds them all at once.
     Deliberate divergence from the port source, was coderay-q2r.11.
     """
     import pathlib as _p
@@ -133,7 +133,7 @@ def test_mermaid_runs_at_security_level_strict():
 def test_no_renderer_sets_its_own_mermaid_security_level():
     """The renderers must not drift apart on this setting.
 
-    They take it from the one shared initialisation, so the check is that none
+    They take it from the one shared initialization, so the check is that none
     of them names the setting at all -- a renderer that starts mermaid itself
     is the drift this guards against, whichever level it picks.
     """

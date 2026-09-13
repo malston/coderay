@@ -104,7 +104,7 @@ SHALLOW_WARNING = ("This is a shallow clone; the log is a fragment of the histor
                    "(git fetch --unshallow).")
 
 NO_COMMITS = ("This checkout has no commits, so there is no history to read. "
-              "Every pass here summarises the log; over an empty one they would "
+              "Every pass here summarizes the log; over an empty one they would "
               "name eras that never happened.")
 
 

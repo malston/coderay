@@ -12,7 +12,7 @@ So: to learn how a service is put together inside, run the tour with the style t
 
 | You want to know | Run |
 | --- | --- |
-| How the code is organised, explained to someone new to it | `crawl tour` |
+| How the code is organized, explained to someone new to it | `crawl tour` |
 | The design decisions inside one codebase and what they cost | `crawl tour --instructions architecture-review` |
 | Where the trust boundaries and validation gaps are in the code | `crawl tour --instructions security-audit` |
 | What to touch first, and what to leave alone, in the first week | `crawl tour --instructions onboarding-guide` |
@@ -63,7 +63,7 @@ flowchart TD
     class repo,out io
 ```
 
-Purple boxes call the model once each, WriteChapters once per chapter; the dashed grey box does not call it at all. The labels on the arrows are what each node hands to the next through `shared`.
+Purple boxes call the model once each, WriteChapters once per chapter; the dashed gray box does not call it at all. The labels on the arrows are what each node hands to the next through `shared`.
 
 1. **SmartCrawl.** Two phases. First, filter files by extension and skip obvious noise (`tests/`, `docs/`, lock files, anything over 500 KB). Then build a preview manifest holding the first 800 characters of each remaining file, and ask the LLM to select the roughly 0.1-2% of files that matter most, using the selection rules in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md).
 2. **ExtractGraph.** No LLM call: deterministically parses each selected file's imports (Python/JS/TS/Go) into `symbol_graph`, the edges Relate later checks against.

@@ -72,7 +72,7 @@ def preview(args, crawled=None) -> Preview:
 
 
 def sent(shared):
-    """What left the machine: no files here. The whole log is summarised for the
+    """What left the machine: no files here. The whole log is summarized for the
     era names, with the biggest bulk changes' subject lines verbatim; each era's
     sampled commits' subject lines and the landmark and grave diffs go out
     whole (coderay-3eu)."""

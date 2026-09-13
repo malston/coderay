@@ -55,7 +55,7 @@ HTML_TEMPLATE = """<!doctype html>
     --radius: 10px;
   }}
   /* The flat values above read correctly on a light page. Mixing them against
-     the page's own surface and text makes them follow the colour scheme, so
+     the page's own surface and text makes them follow the color scheme, so
      the callout and the gains card stay legible in dark mode too. The
      @supports guard is what keeps the flat values on a browser without
      color-mix; crawl.core.theme explains why a bare declaration would not. */
