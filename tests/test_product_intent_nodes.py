@@ -1,4 +1,5 @@
 import pathlib
+import shlex
 
 import pytest
 
@@ -61,11 +62,34 @@ def test_bundle_keeps_whole_files_and_reports_what_the_budget_dropped(tmp_path):
     assert "File: src/f0.py" in bundle
     whole, whole_stats = n.bundle(repo, max_chars=10 ** 6)
     assert whole_stats == {"included": 10, "dropped": 0, "unreadable": 0,
-                           "files": [f"src/f{i}.py" for i in range(10)], "dropped_files": []}
+                           "files": [f"src/f{i}.py" for i in range(10)], "dropped_files": [],
+                           "file_chars": whole_stats["file_chars"]}
     # The count and the names are the same list, so they cannot disagree (coderay-05w.4)
     assert stats["dropped_files"] == [f"src/f{i}.py" for i in range(stats["included"], 10)]
     # coderay-3eu: the list is what reached the bundle, headers both ways
     assert stats["files"] == [b.split("\n", 1)[0] for b in bundle.split("File: ")[1:]]
+
+
+def test_bundle_reports_the_char_size_of_every_included_file(tmp_path):
+    """coderay-9d0.3: a recommendation to exclude something has to know which
+    included files are actually spending the budget, not just their names."""
+    repo = _tree(tmp_path, {"src/a.py": "x" * 10, "src/b.py": "y" * 40})
+    _bundle, stats = n.bundle(repo)
+    expected_a = len(f"{'=' * 60}\nFile: src/a.py\n{'=' * 60}\n{'x' * 10}\n")
+    expected_b = len(f"{'=' * 60}\nFile: src/b.py\n{'=' * 60}\n{'y' * 40}\n")
+    assert stats["file_chars"] == {"src/a.py": expected_a, "src/b.py": expected_b}
+
+
+def test_bundle_reports_no_char_size_for_a_dropped_file(tmp_path):
+    """A dropped file spent none of the budget, so it earns no entry --
+    excluding it would free nothing (the bug the review caught)."""
+    repo = _tree(tmp_path, {"src/a.py": "x" * 10, "src/b.py": "y" * 400})
+    a_block_len = len(f"{'=' * 60}\nFile: src/a.py\n{'=' * 60}\n{'x' * 10}\n")
+    # Exactly enough for a's block plus its separator and nothing more -- b's
+    # much larger block cannot fit and is dropped whole.
+    _bundle, stats = n.bundle(repo, max_chars=a_block_len + 1)
+    assert stats["dropped_files"] == ["src/b.py"]
+    assert set(stats["file_chars"]) == {"src/a.py"}
 
 
 def test_bundle_honours_include_and_exclude_patterns(tmp_path):
@@ -159,17 +183,43 @@ def test_bundle_counts_the_files_it_could_not_read(tmp_path, capsys):
     pathlib.Path(repo, "src/b.py").write_bytes(b"\xff\xfe\x00binary")
     bundle, stats = n.bundle(repo)
     assert stats == {"included": 1, "dropped": 0, "unreadable": 1, "files": ["src/a.py"],
-                     "dropped_files": []}
+                     "dropped_files": [], "file_chars": stats["file_chars"]}
+    assert set(stats["file_chars"]) == {"src/a.py"}
     n.FetchRepo().run({"repo_path": repo, "include": [], "exclude": []})
     assert "1 files could not be read" in capsys.readouterr().out
 
 
 def test_bundle_drop_line_tells_the_user_how_to_steer(tmp_path, capsys, monkeypatch):
-    """The budget itself is tested above; this pins the message."""
+    """The budget itself is tested above; this pins the message. Below the
+    significant-drop threshold (coderay-9d0.3), the generic hint stays."""
     monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 5, "unreadable": 0, "files": ["x"]}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert "Dropped 5 files" in out and "--include" in out and "--exclude" in out
+    assert "estimate-token-usage" not in out
+
+
+def test_bundle_drop_line_quotes_a_repo_path_with_a_space(capsys, monkeypatch, tmp_path):
+    """The suggested command has to be paste-able as-is; an unquoted path
+    with a space breaks it into two shell words."""
+    spaced = tmp_path / "my repo"
+    spaced.mkdir()
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"]}))
+    n.FetchRepo().run({"repo_path": str(spaced), "include": [], "exclude": []})
+    out = capsys.readouterr().out
+    assert shlex.quote(str(spaced)) in out
+
+
+def test_bundle_drop_line_points_to_estimate_token_usage_past_the_threshold(tmp_path, capsys, monkeypatch):
+    """coderay-9d0.3: once the drop is significant (repo_path already spent
+    money on this run), the pointer is toward checking before the *next* one,
+    not a generic --include/--exclude hint that arrives too late to act on."""
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"]}))
+    n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
+    out = capsys.readouterr().out
+    assert "Dropped 30" in out
+    assert f"estimate-token-usage product-intent {tmp_path} --verbose" in out
+    assert "before a real run" in out
 
 
 def test_list_files_walks_directories_in_sorted_order(tmp_path, monkeypatch):

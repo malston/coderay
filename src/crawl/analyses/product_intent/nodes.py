@@ -15,12 +15,14 @@ and the renderer's image slot stays empty (the port source already renders
 cleanly without one).
 """
 import os
+import shlex
 from importlib import resources
 
 from pocketflow import Node
 
 from crawl.core import call_llm, fill, list_files, read_prompt, safe_read, yaml_call
 from crawl.core.render import printable
+from crawl.core.drop_advice import significant_drop
 
 PROMPTS_DIR = resources.files("crawl.analyses.product_intent") / "prompts"
 
@@ -41,6 +43,7 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     order, which already refuses symlinks that resolve outside the repo.
     """
     parts, total, files, dropped, unreadable = [], 0, [], [], 0
+    file_chars = {}
     for path in list_files(repo, include=include or None, exclude=exclude or None):
         text = safe_read(path)
         if text is None:
@@ -56,8 +59,12 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
         parts.append(block)
         total += len(block) + 1
         files.append(rel)
+        # Only an included file spent any budget -- a recommendation to
+        # exclude something has to be grounded in what actually costs
+        # anything (coderay-9d0.3).
+        file_chars[rel] = len(block)
     return "\n".join(parts), {"included": len(files), "dropped": len(dropped), "unreadable": unreadable,
-                              "files": files, "dropped_files": dropped}
+                              "files": files, "dropped_files": dropped, "file_chars": file_chars}
 
 
 def no_source_reason(repo_path, include, exclude):
@@ -99,8 +106,16 @@ class FetchRepo(Node):
         if stats["unreadable"]:
             print(f"  {stats['unreadable']} files could not be read (binary or unreadable) and were skipped")
         if stats["dropped"]:
-            print(f"  Dropped {stats['dropped']} files over the codebase budget; "
-                  "use --include/--exclude to steer what goes in")
+            if significant_drop(stats["dropped"], stats["included"] + stats["dropped"]):
+                # The money for this run is already spent; the useful thing
+                # left to say is how to check before the next one, not a
+                # generic hint that arrives too late to act on (coderay-9d0.3).
+                print(f"  Dropped {stats['dropped']} files over the codebase budget. "
+                      f"Run 'crawl estimate-token-usage product-intent {shlex.quote(prep_res['repo_path'])} "
+                      "--verbose' before a real run to see which files and get --exclude suggestions.")
+            else:
+                print(f"  Dropped {stats['dropped']} files over the codebase budget; "
+                      "use --include/--exclude to steer what goes in")
 
 
 class PainScene(Node):

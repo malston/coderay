@@ -1,5 +1,6 @@
 import argparse
 import os
+import shlex
 
 import pytest
 
@@ -117,6 +118,154 @@ def test_run_rejects_a_path_that_is_not_a_directory(tmp_path):
     f.write_text("x", encoding="utf-8")
     with pytest.raises(SystemExit, match="is not a directory"):
         product_intent.run(argparse.Namespace(repo_path=str(f), out=None))
+
+
+def _drop_repo(tmp_path, n_more=30):
+    """A small src/ file, a big aaa_big/ chunk sorted ahead of it, and n_more
+    small files under zzz_more/ heavy enough and sorted late enough that a
+    tight budget drops all of them while keeping everything before it.
+    Nothing here is named vendor/ or similar: DEFAULT_SKIP_DIR prunes those
+    before the budget ever sees them."""
+    # A distinct extension from src/'s .py files, so the extension-level
+    # candidate can't trivially subsume both and mask which directory won.
+    # Must be a kept extension (DEFAULT_KEEP_EXT) or list_files drops it.
+    (tmp_path / "aaa_big").mkdir()
+    for i in range(3):
+        (tmp_path / "aaa_big" / f"f{i}.txt").write_text("z" * 2000, encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "zzz_more").mkdir()
+    for i in range(n_more):
+        (tmp_path / "zzz_more" / f"f{i}.py").write_text("y = 1\n" * 50, encoding="utf-8")
+    return str(tmp_path)
+
+
+def _args(repo_path, codebase_budget):
+    return argparse.Namespace(repo_path=repo_path, include=[], exclude=[],
+                              codebase_budget=codebase_budget)
+
+
+def _budget_covering(repo, *prefixes):
+    """The exact budget that keeps every file under `prefixes` (sorted ahead
+    of everything else) and nothing past them, used to build a fixture with a
+    known included/dropped split without hardcoding bundle()'s block format."""
+    from crawl.analyses.product_intent.nodes import bundle
+    _text, full = bundle(repo, max_chars=10 ** 9)
+    kept = [f for f in full["files"] if f.startswith(prefixes)]
+    return sum(full["file_chars"][f] + 1 for f in kept)
+
+
+def test_preview_recommends_excluding_the_biggest_included_consumer(tmp_path):
+    """coderay-9d0.3: past the significant-drop threshold, the note names a
+    concrete --exclude pattern grounded in what is actually IN the bundle.
+    Excluding an already-dropped file frees nothing (bundle() never spent
+    budget on it), so the recommendation has to target the included side --
+    here, aaa_big/, which dwarfs src/keep.py in the bundle."""
+    repo = _drop_repo(tmp_path)
+    budget = _budget_covering(repo, "aaa_big/", "src/")
+    result = product_intent.preview(_args(repo, codebase_budget=budget))
+    assert not any(f.startswith("zzz_more/") for f in result["included"])
+    assert any(f.startswith("zzz_more/") for f in result["dropped"])
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "aaa_big/**" in note
+    # A real, checkable percentage -- not an unverifiable "biggest" claim.
+    assert "%" in note
+    # Conditional, not imperative: on a repo with no obvious junk left, the
+    # biggest consumer can be the actual source, so this states a fact and
+    # leaves the judgment call to the user rather than telling them to run it.
+    assert "if" in note.lower() and "essential" in note.lower()
+
+
+def test_preview_recommendation_sanitizes_a_hostile_directory_name(tmp_path, monkeypatch):
+    """PR #127's review found a filename holding a newline or an escape
+    sequence could forge a fake NOTE: line or erase its own line. The
+    recommendation interpolates a directory/extension name pulled from the
+    target repository -- untrusted input -- so it needs the same guard."""
+    hostile = "ev\x1b[2K\x1b[31mil"
+    files = [f"{hostile}/a.py", f"{hostile}/b.py"]
+    monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
+        "x", {"included": 2, "dropped": 30, "unreadable": 0,
+             "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
+             "file_chars": {f: 100 for f in files}}))
+    result = product_intent.preview(_args("ignored", codebase_budget=1))
+    assert not any("\x1b" in note for note in result["notes"])
+
+
+def test_preview_recommendation_quotes_a_pattern_containing_a_quote(monkeypatch):
+    """A top-level directory named with a single quote produces an --exclude
+    pattern the user can paste as-is, not one a shell would split in two."""
+    files = ["o'dir/a.py", "o'dir/b.py"]
+    monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
+        "x", {"included": 2, "dropped": 30, "unreadable": 0,
+             "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
+             "file_chars": {f: 100 for f in files}}))
+    result = product_intent.preview(_args("ignored", codebase_budget=1))
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "--exclude " + shlex.quote("o'dir/**") in note
+
+
+def test_preview_gives_no_recommendation_when_the_top_group_is_too_small_a_share(monkeypatch):
+    """A group of 2+ files exists, but it is 2 files out of a bundle a huge
+    single file dominates -- excluding it would free almost nothing, so the
+    note must not claim it "would free that room for the dropped files"
+    (second-round review finding: a 0% share still claimed to help)."""
+    files = ["schema.sql", "app/a.py", "app/b.py"]
+    monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
+        "x", {"included": 3, "dropped": 60, "unreadable": 0,
+             "files": files, "dropped_files": [f"z{i}.py" for i in range(60)],
+             "file_chars": {"schema.sql": 300_000, "app/a.py": 100, "app/b.py": 100}}))
+    result = product_intent.preview(_args("ignored", codebase_budget=1))
+    assert not any("--exclude" in note for note in result["notes"])
+    assert not any("app/**" in note for note in result["notes"])
+    assert any("large enough to free meaningful room" in note for note in result["notes"]), result["notes"]
+
+
+def test_preview_recommends_a_pattern_exactly_at_the_meaningful_share_floor(monkeypatch):
+    """MEANINGFUL_SHARE is 5%: a group at exactly that share is worth naming,
+    one just under it is not -- the boundary itself, not just either side."""
+    from crawl.core.drop_advice import MEANINGFUL_SHARE
+    big_chars = 1900
+    small_chars = round(big_chars * MEANINGFUL_SHARE / (1 - MEANINGFUL_SHARE))
+    # Different extension on the big file, so the two small .py files don't
+    # get merged into it by the extension-level candidate.
+    file_chars = {"a/x.dat": big_chars, "small/x.py": small_chars // 2, "small/y.py": small_chars - small_chars // 2}
+    files = list(file_chars)
+    monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
+        "x", {"included": len(files), "dropped": 30, "unreadable": 0,
+             "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
+             "file_chars": file_chars}))
+    result = product_intent.preview(_args("ignored", codebase_budget=1))
+    assert any("--exclude" in note and "small/**" in note for note in result["notes"]), result["notes"]
+
+
+def test_preview_names_no_pattern_when_the_bundle_has_no_meaningful_group(tmp_path):
+    """Past the threshold, but every included directory holds exactly one
+    file -- no group of two exists to name. The else-branch, not a pattern."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "one.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "one.rb").write_text("y = 1\n", encoding="utf-8")
+    (tmp_path / "zzz_more").mkdir()
+    for i in range(30):
+        (tmp_path / "zzz_more" / f"f{i}.py").write_text("y = 1\n" * 50, encoding="utf-8")
+    repo = str(tmp_path)
+    budget = _budget_covering(repo, "a/", "b/")
+    result = product_intent.preview(_args(repo, codebase_budget=budget))
+    assert any(f.startswith("zzz_more/") for f in result["dropped"])
+    assert not any("--exclude" in note for note in result["notes"])
+    # States the real gate (no group covers more than one file), not a size
+    # claim the code never actually checked (PR review finding).
+    assert any("covers more than a single file" in note for note in result["notes"])
+
+
+def test_preview_gives_no_recommendation_below_the_significant_drop_threshold(tmp_path):
+    """A handful of dropped files is the common case, not the one this advice
+    is for."""
+    repo = _drop_repo(tmp_path, n_more=5)
+    budget = _budget_covering(repo, "aaa_big/", "src/")
+    result = product_intent.preview(_args(repo, codebase_budget=budget))
+    assert result["dropped"], "fixture must actually drop something to test this"
+    assert not any("--exclude" in note for note in result["notes"])
 
 
 def test_render_markdown_escapes_pipes_and_newlines_in_the_positioning_table_and_headlines():
