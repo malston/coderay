@@ -2,9 +2,11 @@
 most input each one accepts.
 
 Prices are $/token (not $/1M) since usage records store raw token counts.
-Anthropic's cache read/write figures use the standard 0.1x/1.25x-of-input
-formula documented in Anthropic's own pricing docs, not a per-model line
-item. See docs/superpowers/specs/2026-08-28-token-cost-reporting-design.md
+Anthropic publishes a cache read and cache write rate per model; the one
+Anthropic model below happens to equal 0.1x and 1.25x of its input rate, and
+not every model does (claude-fable-5-1 reads cache at 0.025x of input). Take
+the rate the page publishes rather than computing one.
+See docs/superpowers/specs/2026-08-28-token-cost-reporting-design.md
 for sourcing and promotional-pricing expiry dates.
 """
 
@@ -15,8 +17,10 @@ import sys
 from .files import write_text_atomic
 
 _PER_MILLION = {
-    # cache_read/cache_write are 0.1x/1.25x of input ($0.20 = 2.00*0.1, $2.50 =
-    # 2.00*1.25) -- if input ever changes, update these two together with it.
+    # All four are the rates claude.com/pricing publishes for this model. Its
+    # cache read and write happen to equal 0.1x and 1.25x of its input; reread
+    # the page rather than rescaling them, since a model whose rates do not
+    # follow that ratio is priced wrong by anyone who assumes it does.
     ("anthropic", "claude-sonnet-5"): {
         "input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_write": 2.50,
     },
@@ -25,7 +29,7 @@ _PER_MILLION = {
     },
     # TODO(2026-12-31): promotional pricing expiry -- reverify against Google's
     # published rates after this date.
-    ("gemini", "gemini-3.7-flash"): {
+    ("gemini", "gemini-3.8-flash"): {
         "input": 0.75, "output": 3.75, "cache_read": 0.075,
         "cache_write": 0.0,  # not modeled: Gemini bills cache storage hourly, not per-token
     },
@@ -61,18 +65,18 @@ INPUT_CEILINGS = {
     # client-side and a fetch of that shows the window alone.
     ("openai", "gpt-5.6-terra"): 922_000,
     # "Input token limit 1,048,576", beside "Output token limit 65,536" --
-    # ai.google.dev/gemini-api/docs/models/gemini-3.7-flash. Readable at run
+    # ai.google.dev/gemini-api/docs/models/gemini-3.8-flash. Readable at run
     # time as types.Model.input_token_limit, whose own docstring reads "The
     # maximum number of input tokens that the model can handle", if this ever
     # needs checking against the live API rather than the docs.
-    ("gemini", "gemini-3.7-flash"): 1_048_576,
+    ("gemini", "gemini-3.8-flash"): 1_048_576,
 }
 
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "crawl")
 OVERRIDE_FILE = os.path.join(CONFIG_DIR, "pricing.json")
 
 
-def _load_overrides():
+def load_overrides():
     if not os.path.exists(OVERRIDE_FILE):
         return {}
     try:
@@ -84,17 +88,37 @@ def _load_overrides():
     return data if isinstance(data, dict) else {}
 
 
-def _save_override(provider, model, per_million):
-    overrides = _load_overrides()
+def save_override(provider, model, per_million):
+    """Write one $/1M entry to the override file, leaving the others in place.
+    Keys beyond the four price fields are kept as written -- scripts/pricing_overrides.py
+    records a source URL and a verified date beside each price, and get_price
+    reads past them."""
+    overrides = load_overrides()
     overrides[f"{provider}:{model}"] = per_million
     os.makedirs(CONFIG_DIR, exist_ok=True)
     write_text_atomic(OVERRIDE_FILE, json.dumps(overrides, indent=2))
 
 
+def remove_override(provider, model):
+    """Drop (provider, model) from the override file, uncovering whatever the
+    built-in table holds. True if an entry was there, False if there was
+    nothing to remove -- a caller has to be able to tell those apart."""
+    overrides = load_overrides()
+    # Popped against a sentinel, not None: a hand-edited file can store an
+    # entry as JSON null, and that key is present. Read as absent it survives
+    # every remove, leaving a malformed entry nothing but an editor can clear.
+    missing = object()
+    if overrides.pop(f"{provider}:{model}", missing) is missing:
+        return False
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    write_text_atomic(OVERRIDE_FILE, json.dumps(overrides, indent=2))
+    return True
+
+
 def get_price(provider, model):
     """$/token dict for (provider, model): the override file wins, then the
     built-in table, else None if unpriced."""
-    overrides = _load_overrides()
+    overrides = load_overrides()
     entry = overrides.get(f"{provider}:{model}")
     if entry is not None:
         try:
@@ -146,7 +170,7 @@ def prompt_for_pricing(provider, model):
     if not any(per_million.values()):
         print("No pricing entered, skipping.")
         return None
-    _save_override(provider, model, per_million)
+    save_override(provider, model, per_million)
     return per_million
 
 
