@@ -348,16 +348,21 @@ def test_heatmap_and_pivots_flag_a_directory_that_went_silent(tmp_path):
 
 
 def test_directories_with_equal_totals_are_ranked_by_name():
-    """coderay-cxi. `dir_month_counts` inserts its keys in set-iteration order,
-    which varies with PYTHONHASHSEED. A stable sort with no secondary key let
-    that order settle ties, so two runs over the same repository produced
-    different heatmap and pivot summaries, and a different era naming prompt."""
+    """coderay-cxi. `dir_month_counts` keys its result in the order each
+    directory first appears, which crosses commit order with the iteration
+    order of a per-commit set, and so varies with PYTHONHASHSEED. A stable
+    sort with no secondary key let that decide ties, giving two runs over one
+    repository different heatmap and pivot summaries and a different era
+    naming prompt. The name in the sort key settles ties instead, so the
+    ranking is the same in every process."""
     tied = Counter({"2020-01": 3})
     busiest = Counter({"2020-01": 9})
     forward = {"alpha": tied, "beta": tied, "gamma": tied, "zeta": busiest}
     backward = {"zeta": busiest, "gamma": tied, "beta": tied, "alpha": tied}
     assert gl._top_dirs(forward, 4) == ["zeta", "alpha", "beta", "gamma"]
     assert gl._top_dirs(backward, 4) == ["zeta", "alpha", "beta", "gamma"]
+    # A cut inside the tie decides which directories appear at all.
+    assert gl._top_dirs(backward, 2) == ["zeta", "alpha"]
 
 
 def test_summaries_are_identical_under_different_hash_seeds(tmp_path):
@@ -389,6 +394,15 @@ def test_summaries_are_identical_under_different_hash_seeds(tmp_path):
         seen.add(out.stdout)
 
     assert len(seen) == 1, f"{len(seen)} distinct summaries across four hash seeds"
+
+    # Four agreeing empty summaries also satisfy the line above: an empty repo
+    # gives `git_log_commits` nothing and both summaries return "". Pin the
+    # fixture's two required properties so it cannot rot into a tautology.
+    summary = seen.pop()
+    assert all(f"{n}/" in summary for n in names), summary
+    totals = {sum(months.values()) for months in
+              gl.dir_month_counts(gl.git_log_commits(repo)).values()}
+    assert totals == {len(commits)}, f"directories are not equally busy: {totals}"
 
 
 def test_a_record_separator_in_a_subject_cannot_forge_a_commit(tmp_path):

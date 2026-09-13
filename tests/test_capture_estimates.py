@@ -1,7 +1,7 @@
 """scripts/capture_estimates.sh exists to prove that a change moved no number the
-estimate command prints. That proof holds only if both captures run under one
-hash seed, so that a difference between them can only be the change under test.
-The script has to pin the seed itself rather than ask the reader to.
+estimate command prints. Both captures run under one hash seed so that hash
+order can never be the reason two of them disagree. The script has to pin the
+seed itself rather than ask the reader to.
 """
 import os
 import pathlib

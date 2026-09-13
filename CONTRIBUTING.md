@@ -39,7 +39,7 @@ Some tests pin things a contributor would not expect, and their failures look li
 ## Development scripts
 
 * `uv run scripts/prompt_anatomy.py <repo>` measures what every prompt in every analysis sends: the fixed template cost, the repository text it carries, and how often it fires. Run it after editing a prompt template and refresh the tables in `docs/prompt-anatomy.md` from it. `--dump <template>` prints one prompt with its slots filled.
-* `scripts/capture_estimates.sh <out-dir> <repo>...` records `crawl estimate-token-usage` output for every analysis against every repo you name. Capture before a change, capture after, `diff -r` the two directories. Use it for any change that claims to move no number the command prints. It pins `PYTHONHASHSEED` itself, so a difference between two captures can only be the change under test.
+* `scripts/capture_estimates.sh <out-dir> <repo>...` records `crawl estimate-token-usage` output for every analysis against every repo you name. Capture before a change, capture after, `diff -r` the two directories. Use it whenever you expect a change to leave the estimate output untouched. It pins `PYTHONHASHSEED` itself, so hash order can never be the reason two captures disagree.
 
 ## Making a change
 
