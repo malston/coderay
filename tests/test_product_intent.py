@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import shlex
 
 import pytest
@@ -174,6 +175,47 @@ def test_preview_recommends_excluding_the_biggest_included_consumer(tmp_path):
     # biggest consumer can be the actual source, so this states a fact and
     # leaves the judgment call to the user rather than telling them to run it.
     assert "if" in note.lower() and "essential" in note.lower()
+
+
+def _source_tree(tmp_path, n_dropped=30):
+    """A tidy repository: no build output, no vendored copy, no fixture dump.
+    Every file is source a reader would want, and the weight sits in the
+    Python modules, so the largest group in the bundle is the source itself.
+    web/ sorts last and is what a tight budget drops."""
+    (tmp_path / "README.md").write_text("# Service\n\nWhat this does.\n" * 20, encoding="utf-8")
+    (tmp_path / "app" / "templates").mkdir(parents=True)
+    for name in ("models", "services", "views", "forms", "signals", "tasks"):
+        (tmp_path / "app" / f"{name}.py").write_text(f"# {name}\n" + "def f():\n    return 1\n" * 60,
+                                                    encoding="utf-8")
+    (tmp_path / "app" / "templates" / "index.html").write_text("<main>{{ body }}</main>\n" * 30,
+                                                              encoding="utf-8")
+    (tmp_path / "lib").mkdir()
+    for name in ("clock", "ids", "retry", "text"):
+        (tmp_path / "lib" / f"{name}.py").write_text(f"# {name}\n" + "x = 1\n" * 150, encoding="utf-8")
+    (tmp_path / "web").mkdir()
+    for i in range(n_dropped):
+        (tmp_path / "web" / f"handler{i:02d}.py").write_text("def handle():\n    pass\n" * 20,
+                                                           encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_preview_note_stays_conditional_when_the_top_group_is_the_source_itself(tmp_path):
+    """coderay-0u7.4. recommend_excludes ranks by size alone, so on a tidy repo
+    the largest group it can name is the repository's own source. The note
+    still states that fact and a checkable percentage, but it must not tell the
+    user to exclude it: 'if it is not essential' leaves the judgment with them
+    (coderay-9d0.3). Every other fixture plants an obvious junk directory, so
+    nothing else would notice the wording turn into a command."""
+    repo = _source_tree(tmp_path)
+    budget = _budget_covering(repo, "README.md", "app/", "lib/")
+    result = product_intent.preview(_args(repo, codebase_budget=budget))
+
+    assert result["dropped"] and all(f.startswith("web/") for f in result["dropped"])
+    assert not any(f.startswith("web/") for f in result["included"])
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "**/*.py accounts for" in note, note
+    assert re.search(r"accounts for \d+% of what is in the bundle", note), note
+    assert "; if it is not essential, --exclude '**/*.py' would free that room" in note, note
 
 
 def test_preview_recommendation_sanitizes_a_hostile_directory_name(tmp_path, monkeypatch):
