@@ -116,6 +116,34 @@ def test_smart_crawl_post_enforces_codebase_budget(tmp_path):
     assert len(shared["selected_files"]) < 10
 
 
+def test_smart_crawl_post_points_a_spent_run_at_the_pre_flight_command(tmp_path, capsys):
+    """coderay-0u7.3. The manifest cap has already decided what the model could
+    pick from, and this run's money is gone. The pointer carries this run's own
+    budget and filters, since a command with bare defaults would report on a
+    different pool. In post, not prep: crawl() runs prep, and the estimate must
+    not tell a user to re-run the estimate."""
+    _make_files(tmp_path, count=50)
+    shared = {"repo_path": str(tmp_path), "preview_budget": 4000,
+              "codebase_budget": 3000, "exclude": ["vendor/**"]}
+    SmartCrawl().prep(shared)
+    capsys.readouterr()
+    SmartCrawl().post(shared, None, (sorted(tmp_path.glob("file_*.py"))[:2], "because"))
+    out = capsys.readouterr().out
+    assert "crawl estimate-token-usage tour " in out
+    assert "--codebase-budget 3000" in out
+    assert "--exclude 'vendor/**'" in out
+    assert "before a real run to see which files and get --exclude suggestions." in out
+
+
+def test_smart_crawl_post_says_nothing_when_the_cap_dropped_little(tmp_path, capsys):
+    _make_files(tmp_path, count=4)
+    shared = {"repo_path": str(tmp_path)}
+    SmartCrawl().prep(shared)
+    capsys.readouterr()
+    SmartCrawl().post(shared, None, (sorted(tmp_path.glob("file_*.py")), "because"))
+    assert "estimate-token-usage" not in capsys.readouterr().out
+
+
 def test_analyze_rejects_duplicate_abstraction_names(monkeypatch):
     yaml_text = (
         "```yaml\n"

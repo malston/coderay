@@ -474,6 +474,51 @@ def test_tour_preview_notes_the_files_the_model_will_never_see(tmp_path, monkeyp
     assert any("never reach" in note for note in result["notes"])
 
 
+def test_tour_preview_recommends_a_pattern_past_a_significant_cap_drop(tmp_path, monkeypatch):
+    """coderay-0u7.3. The manifest cap is a file-count cap, so the note ranks
+    by file count and says what it is measuring: the pool the model may pick
+    from, not a bundle. --include/--exclude narrow that pool, so the advice is
+    actionable on tour."""
+    # Eight small files in aaa/ and two large ones in bbb/ are what the cap
+    # admits, so counting slots and counting characters disagree: aaa/ is 80%
+    # of the slots and a fraction of a percent of the characters. The
+    # percentage the note quotes has to be the one the cap actually spends.
+    # Two extensions, so the directory is the candidate rather than an
+    # extension pattern covering everything.
+    repo = tmp_path / "wide_repo"
+    (repo / "aaa").mkdir(parents=True)
+    for i in range(8):
+        (repo / "aaa" / f"a{i}.py").write_text(f"A = {i}\n", encoding="utf-8")
+    (repo / "bbb").mkdir()
+    for i in range(2):
+        (repo / "bbb" / f"b{i}.go").write_text("var B = 1\n" * 5_000, encoding="utf-8")
+    (repo / "zzz").mkdir()
+    for i in range(40):
+        (repo / "zzz" / f"z{i:02d}.py").write_text(f"Z = {i}\n", encoding="utf-8")
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE", 100_000)  # fits 10 files
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    assert len(result["dropped"]) == 40, result["counts"]
+    assert sorted(result["included"]) == sorted(
+        [f"aaa/a{i}.py" for i in range(8)] + [f"bbb/b{i}.go" for i in range(2)])
+    # The existing explanation of the cap stays; the advice is a second note.
+    assert any("never reach" in note for note in result["notes"])
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "aaa/** accounts for 80% of the files the model may pick from" in note
+    assert "of what is in the bundle" not in note
+    assert "if it is not essential" in note
+
+
+def test_tour_preview_advises_nothing_when_the_cap_dropped_little(tmp_path):
+    repo = tmp_path / "small_repo"
+    repo.mkdir()
+    for i in range(12):
+        (repo / f"mod_{i:02d}.py").write_text(f"VALUE = {i}\n", encoding="utf-8")
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+    assert not any("--exclude" in note for note in result["notes"])
+
+
 def test_architecture_bundle_count_and_bundle_list_agree(tmp_path):
     """The config-file count and the bundle list describe different populations:
     the list carries env files and dependency manifests too. Reporting the list's
