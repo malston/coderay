@@ -113,3 +113,97 @@ def recommend_excludes(file_chars, limit=3):
         if len(chosen) >= limit:
             break
     return chosen
+
+
+# What to tell a user of an analysis that finds its files by convention rather
+# than by walking the repository. Silence would leave someone who just read a
+# large drop with nothing to act on, and naming --include/--exclude would tell
+# them to run a command that fails: architecture, interfaces and schema do not
+# declare those flags (coderay-0u7.1). The levers named here are the ones
+# docs/estimate-token-usage.md already points those readers at.
+CONVENTION_NOTE = (
+    "This analysis finds its files by convention, so pattern flags do not apply to it. "
+    "Raise --codebase-budget, or point the command at a subdirectory, to change what goes in.")
+
+
+def drop_note(dropped_count, weights, unit="of what is in the bundle", scope="in the bundle"):
+    """One note for a drop worth advising about, in whichever of three shapes
+    the evidence supports: a pattern past both gates, a group that exists but
+    is too small a share to help, or no group of more than one file at all.
+
+    `weights` is {included path: how much that file consumed}, so the caller
+    decides what is being ranked: characters where the cap is a character
+    budget, and 1 per file where it is a file-count cap. `unit` and `scope`
+    are the caller's words for the population those weights describe -- a
+    note that said "of the bundle" over a selection manifest would quote a
+    percentage of something it never measured.
+
+    Every correction the coderay-9d0.3 reviews produced holds here, once,
+    rather than per analysis: the ranking is over the INCLUDED side, since a
+    dropped file cost the budget nothing; the note states a checkable
+    percentage rather than a "biggest" claim recommend_excludes cannot back;
+    it is conditional rather than a command, because ranking by size alone
+    can put the repo's real source on top; and the pattern is escaped, then
+    compiled and checked, before it is offered.
+    """
+    from .text import printable
+
+    patterns = recommend_excludes(weights)
+    total = sum(weights.values())
+    top, top_chars = patterns[0] if patterns else (None, 0)
+    share = (top_chars / total) if total else 0
+    # What is offered is the printable form, and printable collapses
+    # whitespace: a directory name holding a newline prints as a pattern that
+    # matches nothing. Check the string the user would actually run, not the
+    # one recommend_excludes validated (Codex adversarial review).
+    shown = printable(top, 200) if top else None
+    if shown and matching([shown], weights) != matching([top], weights):
+        patterns = []
+    if patterns and share >= MEANINGFUL_SHARE:
+        import shlex
+        return (f"{dropped_count:,} files were dropped by the budget. "
+                f"{shown} accounts for {round(100 * share)}% {unit}; if it is not "
+                f"essential, --exclude {shlex.quote(shown)} would free that room for "
+                "the dropped files.")
+    if patterns:
+        # A group of 2+ files exists, but it is too small a share to free
+        # meaningful room -- distinct from the no-group case below, and from
+        # claiming it "would free that room" when it demonstrably would not
+        # (coderay-9d0.3, second review round: a 0% share was still claimed
+        # to help).
+        return (f"{dropped_count:,} files were dropped by the budget, but "
+                f"no directory or extension {scope} is large enough to free "
+                "meaningful room by excluding it.")
+    return (f"{dropped_count:,} files were dropped by the budget, but "
+            f"no directory or extension {scope} covers more than a single file, "
+            "so there is no pattern worth naming.")
+
+
+def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude=None):
+    """The pre-flight command for THIS run, flags and all.
+
+    Bare defaults would describe a different bundle than the one that just
+    dropped files: a custom --codebase-budget or filter is the likeliest
+    reason the drop happened, so a command without them reports on something
+    else and can show no significant drop at all (Codex adversarial review).
+    Shell-quoted, so a path or pattern holding a space or a quote survives
+    being pasted.
+    """
+    import shlex
+
+    argv = ["crawl", "estimate-token-usage", analysis, repo_path,
+            "--codebase-budget", str(codebase_budget)]
+    for flag, patterns in (("--include", include), ("--exclude", exclude)):
+        for pattern in patterns or ():
+            argv += [flag, pattern]
+    return " ".join(shlex.quote(arg) for arg in argv) + " --verbose"
+
+
+def drop_pointer(analysis, repo_path, codebase_budget, include=None, exclude=None):
+    """What a run whose money is already spent can usefully say about the next
+    one. Repeating the pattern search here would arrive too late to act on
+    (coderay-9d0.3), so the run points at the pre-flight command instead, built
+    from its own budget and filters.
+    """
+    return (f"Run '{estimate_command(analysis, repo_path, codebase_budget, include, exclude)}' "
+            "before a real run to see which files and get --exclude suggestions.")

@@ -4,7 +4,8 @@ concrete --exclude pattern that actually frees room for the dropped files.
 Excluding an already-dropped file frees nothing -- bundle() never spent budget
 on it. The pattern has to target files that ARE in the bundle and are the
 biggest consumers of the budget the dropped files are competing for."""
-from crawl.core.drop_advice import recommend_excludes, significant_drop
+from crawl.core.drop_advice import (CONVENTION_NOTE, drop_note, drop_pointer, estimate_command,
+                                    recommend_excludes, significant_drop)
 
 
 def test_significant_drop_requires_both_share_and_floor():
@@ -125,3 +126,114 @@ def test_recommend_excludes_caps_the_result_at_the_limit():
         for i in range(count):
             file_chars[f"{name}/f{i}.ext{name}"] = per_file
     assert recommend_excludes(file_chars, limit=3) == [("a/**", 2000), ("b/**", 1600), ("c/**", 1200)]
+
+
+# ---- the note itself, shared by every analysis that can recommend a pattern
+# (coderay-0u7.3). product-intent's preview held the only copy; the three
+# branches and every correction the coderay-9d0.3 reviews produced now live
+# here so they are not re-learned per analysis.
+
+def test_drop_note_names_a_pattern_and_a_checkable_percentage():
+    """Past both gates the note states the share the group accounts for, and
+    frames the exclusion as conditional -- ranking is by size alone, so the
+    top group can be the repo's real source."""
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    note = drop_note(40, weights)
+    assert "40 files were dropped by the budget." in note
+    assert "vendor/** accounts for 90% of what is in the bundle" in note
+    assert "if it is not essential" in note
+    assert "--exclude 'vendor/**'" in note
+
+
+def test_drop_note_says_so_when_the_top_group_is_too_small_a_share():
+    """A group of 2+ files exists but covers under MEANINGFUL_SHARE of the
+    bundle: excluding it would not free room worth naming, and claiming it
+    would was a real review finding."""
+    weights = {"big.bin": 100_000, "a/x.py": 100, "a/y.py": 100}
+    note = drop_note(40, weights)
+    assert "large enough to free meaningful room" in note
+    assert "--exclude" not in note
+
+
+def test_drop_note_says_so_when_no_group_covers_more_than_one_file():
+    weights = {"only/big.bin": 50_000, "src/keep.py": 100}
+    note = drop_note(40, weights)
+    assert "covers more than a single file" in note
+    assert "--exclude" not in note
+
+
+def test_drop_note_takes_the_caller_s_words_for_what_it_is_measuring():
+    """tour's cap is a file-count cap on a selection manifest, not a bundle,
+    so it ranks by count and says what it is really measuring. A note that
+    kept 'of the bundle' would describe something it never measured."""
+    weights = {f"vendor/f{i}.js": 1 for i in range(9)}
+    weights["src/main.py"] = 1
+    note = drop_note(40, weights, unit="of the files the model may pick from",
+                     scope="among the files the model may pick from")
+    assert "accounts for 90% of the files the model may pick from" in note
+    assert "of what is in the bundle" not in note
+    assert "in the bundle" not in drop_note(40, {"only/big.bin": 5}, scope="among the files")
+
+
+def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently():
+    """What the user is offered is the printable form, and printable collapses
+    whitespace: a directory name holding a newline prints as a pattern that
+    matches nothing. The string the user would run is what gets checked."""
+    weights = {"we\nird/x.py": 500, "we\nird/y.rb": 500}
+    note = drop_note(40, weights)
+    assert "--exclude" not in note
+    # Suppression falls to the no-group wording, which is what product-intent
+    # has always done. The wording overstates the case -- a group did exist,
+    # its pattern was just not safe to print -- and that inaccuracy is filed
+    # rather than fixed here, because this bead holds product-intent's
+    # behavior fixed.
+    assert "covers more than a single file" in note
+
+
+def test_drop_note_counts_are_thousands_separated():
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    assert "2,039 files were dropped" in drop_note(2039, weights)
+
+
+# ---- the pre-flight command a real run points at (coderay-0u7.3)
+
+def test_estimate_command_carries_the_run_s_own_budget_and_patterns():
+    cmd = estimate_command("backend", "/repos/acme", 650_000,
+                           include=["src/**"], exclude=["vendor/**"])
+    assert cmd == ("crawl estimate-token-usage backend /repos/acme "
+                   "--codebase-budget 650000 --include 'src/**' "
+                   "--exclude 'vendor/**' --verbose")
+
+
+def test_estimate_command_shell_quotes_a_path_holding_a_space():
+    cmd = estimate_command("tour", "/repos/my repo", 100)
+    assert "'/repos/my repo'" in cmd
+    assert cmd.endswith(" --verbose")
+
+
+def test_estimate_command_omits_absent_patterns():
+    cmd = estimate_command("product-intent", "/r", 10, include=None, exclude=None)
+    assert "--include" not in cmd and "--exclude" not in cmd
+
+
+# ---- the analyses that find files by convention (coderay-0u7.3)
+
+def test_convention_note_names_the_levers_that_do_exist():
+    """architecture, interfaces and schema take no pattern flags. Silence
+    would leave a user who sees a large drop with nothing to act on, and
+    naming --include/--exclude would tell them to run a command that fails."""
+    assert "--include" not in CONVENTION_NOTE
+    assert "--codebase-budget" in CONVENTION_NOTE
+    assert "subdirectory" in CONVENTION_NOTE
+
+
+def test_drop_pointer_sends_a_spent_run_at_the_pre_flight_command():
+    """A real run's money is already gone; the useful thing left to say is how
+    to check before the next one."""
+    pointer = drop_pointer("tour", "/repos/acme", 650_000, exclude=["vendor/**"])
+    assert pointer.startswith("Run 'crawl estimate-token-usage tour /repos/acme ")
+    assert "--exclude 'vendor/**'" in pointer
+    assert pointer.endswith("--verbose' before a real run to see which files "
+                            "and get --exclude suggestions.")
