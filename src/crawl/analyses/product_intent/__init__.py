@@ -6,7 +6,8 @@ from pocketflow import Flow
 
 from crawl.core.runner import require_directory, run_analysis
 from crawl.core.files import matching
-from crawl.core.text import codebase_budget_argument, printable
+from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
+                             pattern_flags, printable)
 from crawl.core.preview import Preview, aborts
 from crawl.core.drop_advice import MEANINGFUL_SHARE, recommend_excludes, significant_drop
 from crawl.core.estimate import Prompt, shell_chars
@@ -24,26 +25,15 @@ INPUT_KEYS = frozenset({"codebase"})
 ENV_DEFAULTS = {}
 
 def add_arguments(parser):
-    parser.add_argument("--include", action="append", default=[],
-                        help=".gitignore-style pattern: keep only matching "
-                             "paths. Repeatable.")
-    parser.add_argument("--exclude", action="append", default=[],
-                        help=".gitignore-style pattern: drop matching paths. "
-                             "Repeatable.")
+    add_pattern_arguments(parser)
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
-
-def _patterns(args):
-    """The --include/--exclude patterns, as lists. `getattr` because the real run
-    and the estimate build args from different parsers."""
-    return (list(getattr(args, "include", []) or []),
-            list(getattr(args, "exclude", []) or []))
 
 
 def crawl(args):
     """The crawl step, run once and projected two ways by preview and
     prompt_plan. Returns what bundle returns; the shape stays private to this
     analysis (coderay-lfd)."""
-    include, exclude = _patterns(args)
+    include, exclude = pattern_flags(args)
     return bundle(args.repo_path, include=include or None,
                   exclude=exclude or None, max_chars=args.codebase_budget)
 
@@ -64,7 +54,7 @@ def preview(args, crawled=None) -> Preview:
     if not codebase.strip():
         # The reason names the patterns that produced the empty bundle, so it
         # reads them off args rather than off the bundle it did not get.
-        notes.append(aborts(no_source_reason(args.repo_path, *_patterns(args))))
+        notes.append(aborts(no_source_reason(args.repo_path, *pattern_flags(args))))
     elif significant_drop(len(stats["dropped_files"]), len(stats["files"]) + len(stats["dropped_files"])):
         # Excluding an already-dropped file frees nothing -- bundle() never
         # spent budget on it. The only files whose exclusion frees room for
@@ -124,10 +114,11 @@ def sent(shared):
 
 
 def init_shared(args):
+    include, exclude = pattern_flags(args)
     return {
         "repo_path": args.repo_path,
-        "include": list(getattr(args, "include", []) or []),
-        "exclude": list(getattr(args, "exclude", []) or []),
+        "include": include,
+        "exclude": exclude,
         "codebase_budget": args.codebase_budget,
     }
 

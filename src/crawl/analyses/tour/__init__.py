@@ -6,7 +6,7 @@ from datetime import date
 
 from crawl.core import ensure_priced, get_usage, reset_usage, resolve_provider_and_model
 from crawl.core.env import env_defaults
-from crawl.core.text import codebase_budget_argument
+from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
 from crawl.core.runner import (keeping_results, require_directory, run_flow,
                                 run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
@@ -32,6 +32,7 @@ def build_flow():
 
 def add_arguments(parser) -> None:
     parser.add_argument("--instructions", default="beginner-tutorial", choices=available_lenses())
+    add_pattern_arguments(parser)
     parser.add_argument("--codebase-budget", **codebase_budget_argument(CODEBASE_BUDGET))
 
 # A chapter can run past the 16384-token default on a large abstraction
@@ -82,7 +83,9 @@ def preview(args, crawled=None) -> Preview:
     decides whether this analysis reads the repo or a slice of it.
 
     --codebase-budget is accepted and does not move these counts: it sizes the
-    analyze, relate and chapter prompts, which no file crawl reaches."""
+    analyze, relate and chapter prompts, which no file crawl reaches.
+    --include/--exclude do move them: they narrow the files list_files returns,
+    which is the pool the manifest is cut from."""
     shared = crawl(args) if crawled is None else crawled
     if CRAWL_REFUSED in shared:
         return {"counts": {"source files found": 0, "read into the selection pass": 0,
@@ -108,8 +111,9 @@ def preview(args, crawled=None) -> Preview:
 
 
 def init_shared(args) -> PipelineState:
+    include, exclude = pattern_flags(args)
     return {"repo_path": args.repo_path, "instructions": args.instructions,
-            "codebase_budget": args.codebase_budget}
+            "codebase_budget": args.codebase_budget, "include": include, "exclude": exclude}
 
 
 def prompt_plan(args, crawled):

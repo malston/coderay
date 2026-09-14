@@ -36,7 +36,7 @@ flaky uploads`, which is a question wearing a task's clothes.
    in the graph.
 
 6. **No open design question.** If the bead asks whether to keep something,
-   which of two approaches to take, or what the behaviour should be, it is a
+   which of two approaches to take, or what the behavior should be, it is a
    decision and it belongs to a person. Tag it `human` and leave it out of the
    work set.
 

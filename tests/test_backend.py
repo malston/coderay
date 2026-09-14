@@ -24,17 +24,22 @@ def test_backend_declares_the_card_family_contract():
 def test_backend_raises_more_output_tokens():
     assert backend.ENV_DEFAULTS == {"LLM_MAX_OUTPUT_TOKENS": "32768"}
 
-def test_add_arguments_adds_only_codebase_budget():
+def test_add_arguments_adds_the_budget_and_the_pattern_flags():
     parser = argparse.ArgumentParser()
     parser.add_argument("repo_path")
     parser.add_argument("--out", default=None)
     before = {a.dest for a in parser._actions}
     backend.add_arguments(parser)
-    assert {a.dest for a in parser._actions} - before == {"codebase_budget"}
+    assert {a.dest for a in parser._actions} - before == {"codebase_budget", "include", "exclude"}
 
-def test_init_shared_carries_the_repo_path_and_budget():
-    args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000)
-    assert backend.init_shared(args) == {"repo_path": "/tmp/toy_repo", "codebase_budget": 650_000}
+def test_init_shared_carries_the_repo_path_budget_and_patterns():
+    args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000,
+                              include=["app/**"], exclude=["app/legacy/**"])
+    assert backend.init_shared(args) == {"repo_path": "/tmp/toy_repo", "codebase_budget": 650_000,
+                                         "include": ["app/**"], "exclude": ["app/legacy/**"]}
+    # A Namespace built without the pattern flags still gets empty lists.
+    bare = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000)
+    assert backend.init_shared(bare)["include"] == backend.init_shared(bare)["exclude"] == []
 
 
 # coderay-mlb: the codebase budget is settable from the command line and the
@@ -63,10 +68,11 @@ def test_build_bundle_prep_reads_the_budget_from_shared():
     from crawl.analyses.backend.backend_crawl import DEFAULT_MAX_CHARS
     from crawl.analyses.backend.nodes import BuildBundle
     node = BuildBundle()
-    assert node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242}) == ("/tmp/x", 4242)
+    assert node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242,
+                      "include": ["a/**"], "exclude": ["b/**"]}) == ("/tmp/x", 4242, ["a/**"], ["b/**"])
     # A shared dict built without going through init_shared (as unit tests do)
-    # still gets the crawl module's own default.
-    assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", DEFAULT_MAX_CHARS)
+    # still gets the crawl module's own default, and no patterns.
+    assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", DEFAULT_MAX_CHARS, None, None)
 
 
 def test_build_bundle_exec_hands_the_budget_to_build_bundle(monkeypatch):
@@ -74,13 +80,13 @@ def test_build_bundle_exec_hands_the_budget_to_build_bundle(monkeypatch):
     from crawl.analyses.backend.nodes import BuildBundle
     seen = {}
 
-    def fake_build_bundle(repo, max_chars):
-        seen["repo"], seen["max_chars"] = repo, max_chars
+    def fake_build_bundle(repo, max_chars, include, exclude):
+        seen.update(repo=repo, max_chars=max_chars, include=include, exclude=exclude)
         return "bundle", {"counts": {}}
 
     monkeypatch.setattr(backend_nodes.bc, "build_bundle", fake_build_bundle)
-    BuildBundle().exec(("/tmp/x", 4242))
-    assert seen == {"repo": "/tmp/x", "max_chars": 4242}
+    BuildBundle().exec(("/tmp/x", 4242, ["a/**"], None))
+    assert seen == {"repo": "/tmp/x", "max_chars": 4242, "include": ["a/**"], "exclude": None}
 
 def test_build_flow_starts_at_build_bundle():
     from crawl.analyses.backend.nodes import BuildBundle

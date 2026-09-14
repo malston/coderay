@@ -7,6 +7,8 @@ import argparse
 import os
 import unicodedata
 
+from .files import matching
+
 
 def _is_visible(ch):
     # Cc is the control characters (C0, DEL, C1); Cf the format characters
@@ -53,3 +55,40 @@ def codebase_budget_argument(default):
         "help": ("characters of selected source sent to the model. Default: the "
                   f"CODEBASE_BUDGET environment variable, else {default:,}"),
     }
+
+
+def _pattern(value):
+    """A .gitignore-style pattern, compiled the way list_files compiles it, so a
+    pattern pathspec cannot parse is refused here, naming its flag, rather than
+    surfacing as a traceback from inside the crawl (PR #130 review)."""
+    try:
+        matching([value], ())
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a valid .gitignore-style pattern ({e})") from None
+    return value
+
+
+def add_pattern_arguments(parser):
+    """--include and --exclude, for an analysis whose crawl walks the repository
+    through list_files. Declared once so every analysis that takes them words
+    them the same way."""
+    parser.add_argument("--include", action="append", default=[], type=_pattern,
+                        help=".gitignore-style pattern: keep only matching "
+                             "paths. Repeatable.")
+    parser.add_argument("--exclude", action="append", default=[], type=_pattern,
+                        help=".gitignore-style pattern: drop matching paths. "
+                             "Repeatable.")
+
+
+def pattern_flags(args):
+    """The --include/--exclude patterns, as lists. `getattr` because a Namespace
+    built by hand, as the tests build them, may carry neither."""
+    return (list(getattr(args, "include", []) or []),
+            list(getattr(args, "exclude", []) or []))
+
+
+def describe_patterns(include, exclude):
+    """The patterns a crawl ran with, for a message explaining why it found
+    nothing: a pattern that matched nothing is the likelier cause."""
+    return f"include={include or 'all'}, exclude={exclude or 'none'}"
