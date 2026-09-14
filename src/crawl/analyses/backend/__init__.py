@@ -96,10 +96,16 @@ def preview(args, crawled=None) -> Preview:
     steering the budget acts on which files missed it, not on why.
 
     The --exclude advice counts only the budget's own cuts, which is a smaller
-    set. Excluding a bundled group frees characters, so it can bring back a
-    file the budget could not fit and nothing else: a file held out by its
-    layer's sample cap, or one with no text, stays out at any budget
-    (coderay-0u7.3)."""
+    set: a file held out by its layer's sample cap, or one with no text, stays
+    out at any budget (coderay-0u7.3). That set is smaller again than every
+    file the budget kept out, because `build_bundle` trims it to the room each
+    layer's sample still has -- past that, the cap is what holds a file out
+    however much budget arrives.
+
+    What the advice may be BUILT from is a second question, answered by
+    `freeable_chars` rather than `file_chars`: a layer that still holds files
+    out for a reason the budget did not cause takes back any room freed inside
+    it, so no pattern is built from that layer (coderay-46b.17)."""
     bundle, stats = crawl(args) if crawled is None else crawled
     counts = {"files in the bundle": len(stats["files"]),
               # The note is sized from this set, so it needs a count and a list

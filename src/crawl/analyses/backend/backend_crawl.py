@@ -152,8 +152,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     populated = [layer for layer in BUNDLE_ORDER if queues[layer]]
     chosen = {layer: [] for layer in LAYERS}       # (rank, rel, block)
     set_aside = {layer: [] for layer in LAYERS}    # (rank, rel, size): read again only if chosen
-    # Which files the BUDGET is what keeps out, as opposed to their layer's
-    # sample cap or having no text. Only these could come back if room were
+    # Which files the BUDGET keeps out, as opposed to their layer's sample cap
+    # or having no text. Only these could come back if room were
     # freed elsewhere, so only these size the --exclude advice: raising the
     # budget or excluding another directory would not admit a sample-capped
     # file at any budget (coderay-0u7.3). Kept per layer and by rank, because

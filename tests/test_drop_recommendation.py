@@ -305,11 +305,14 @@ def test_drop_note_still_names_a_pattern_when_nothing_overlaps():
     assert "--exclude 'vendor/**'" in note
 
 
-def test_recommend_excludes_rejects_an_avoided_candidate_before_the_redundancy_rule():
+def test_recommend_excludes_rejects_an_avoided_candidate_and_keeps_the_narrower_one():
     """coderay-46b.13. The redundancy rule drops a narrower candidate whose
     files a broader chosen one already covers. If the broader one is rejected
-    for covering a dropped file, the narrower one has to survive -- rejecting
-    after the bookkeeping loses a safe pattern to an unsafe one.
+    for covering a dropped file, the narrower one has to survive. That is why
+    the rejection belongs inside recommend_excludes: a caller filtering the
+    returned list cannot recover a candidate the redundancy rule has already
+    discarded. The two checks inside the loop commute, so their order is not
+    what carries this.
 
     Here **/*.py covers both directories and matches the dropped files;
     aaa_lib/** covers a subset of it and matches none of them."""
