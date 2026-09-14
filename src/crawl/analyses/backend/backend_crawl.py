@@ -156,8 +156,13 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # sample cap or having no text. Only these could come back if room were
     # freed elsewhere, so only these size the --exclude advice: raising the
     # budget or excluding another directory would not admit a sample-capped
-    # file at any budget (coderay-0u7.3).
-    budget_cut = set()
+    # file at any budget (coderay-0u7.3). Kept per layer and by rank, because
+    # how many of a layer's set-aside files could ever return depends on the
+    # room its own sample has left.
+    set_aside_by_budget = {layer: [] for layer in LAYERS}   # (rank, rel)
+    # Had text when the first pass sized it and none when the round-robin read
+    # it again. Whatever changed, the budget is not why it is out.
+    vanished = set()
     total = len(header)
     for n, layer in enumerate(populated):
         # What remains, divided by the layers still to come, so a layer that
@@ -174,7 +179,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
             block = _block(layer, rel, text)
             if spent + len(block) > share:
                 set_aside[layer].append((rank, rel, len(block)))
-                budget_cut.add(rel)
+                set_aside_by_budget[layer].append((rank, rel))
                 continue
             chosen[layer].append((rank, rel, block))
             spent += len(block)
@@ -182,9 +187,6 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     while any(set_aside.values()):
         for layer in BUNDLE_ORDER:
             if len(chosen[layer]) >= limit.get(layer, float('inf')):
-                # The layer filled its sample. What is still set aside is held
-                # out by the cap now, whatever set it aside first.
-                budget_cut.difference_update(rel for _rank, rel, _size in set_aside[layer])
                 set_aside[layer] = []
             if not set_aside[layer]:
                 continue
@@ -193,9 +195,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
                 continue
             text = safe_read(os.path.join(repo, rel))
             if not text or not text.strip():
-                # It had text when the first pass sized it; whatever changed,
-                # the budget is not why it is out.
-                budget_cut.discard(rel)
+                vanished.add(rel)
                 continue
             chosen[layer].append((rank, rel, _block(layer, rel, text)))
             total += size
@@ -213,7 +213,20 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     bundled = set(files)
     dropped = sorted(rel for layer in BUNDLE_ORDER for rel in files_by_layer[layer]
                      if rel not in bundled)
-    budget_cut -= bundled
+    # A sampled layer can only still admit `limit - len(chosen)` more files,
+    # so past that its set-aside files are held out by the cap whatever the
+    # budget does: counting them would promise room an --exclude cannot free
+    # (PR #133 review). Trimmed in rank order, which is the order the
+    # round-robin would have reached them in. The spine layers carry no limit,
+    # so nothing there is trimmed.
+    budget_cut = []
+    for layer in BUNDLE_ORDER:
+        held = [rel for _rank, rel in sorted(set_aside_by_budget[layer])
+                if rel not in bundled and rel not in vanished]
+        room = limit.get(layer)
+        if room is not None:
+            held = held[:max(0, room - len(chosen[layer]))]
+        budget_cut += held
 
     if not files:
         # The counts header alone tells the model nothing it can read a backend
