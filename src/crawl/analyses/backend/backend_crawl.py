@@ -159,10 +159,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # file at any budget (coderay-0u7.3). Kept per layer and by rank, because
     # how many of a layer's set-aside files could ever return depends on the
     # room its own sample has left.
-    set_aside_by_budget = {layer: [] for layer in LAYERS}   # (rank, rel)
-    # Had text when the first pass sized it and none when the round-robin read
-    # it again. Whatever changed, the budget is not why it is out.
-    vanished = set()
+    set_aside_by_budget = {layer: [] for layer in LAYERS}   # rel, in rank order
     total = len(header)
     for n, layer in enumerate(populated):
         # What remains, divided by the layers still to come, so a layer that
@@ -179,7 +176,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
             block = _block(layer, rel, text)
             if spent + len(block) > share:
                 set_aside[layer].append((rank, rel, len(block)))
-                set_aside_by_budget[layer].append((rank, rel))
+                set_aside_by_budget[layer].append(rel)
                 continue
             chosen[layer].append((rank, rel, block))
             spent += len(block)
@@ -195,7 +192,10 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
                 continue
             text = safe_read(os.path.join(repo, rel))
             if not text or not text.strip():
-                vanished.add(rel)
+                # Had text when the first pass sized it and none now. Whatever
+                # changed, the budget is not why it is out, and the room its
+                # layer has left belongs to the next file in the queue.
+                set_aside_by_budget[layer].remove(rel)
                 continue
             chosen[layer].append((rank, rel, _block(layer, rel, text)))
             total += size
@@ -221,11 +221,12 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # so nothing there is trimmed.
     budget_cut = []
     for layer in BUNDLE_ORDER:
-        held = [rel for _rank, rel in sorted(set_aside_by_budget[layer])
-                if rel not in bundled and rel not in vanished]
+        held = [rel for rel in set_aside_by_budget[layer] if rel not in bundled]
         room = limit.get(layer)
         if room is not None:
-            held = held[:max(0, room - len(chosen[layer]))]
+            # Never negative: both passes stop adding once chosen reaches the
+            # limit, so chosen cannot overshoot it.
+            held = held[:room - len(chosen[layer])]
         budget_cut += held
 
     if not files:

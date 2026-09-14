@@ -69,7 +69,7 @@ class BuildBundle(Node):
         print(f"  Bundle: {stats['included']} files ({len(bundle):,} chars). Layers — "
               + ", ".join(f"{k}:{c.get(k, 0)}" for k in bc.LAYERS))
         cut = stats["budget_cut"]
-        if cut and significant_drop(len(cut), stats["included"] + len(cut)):
+        if significant_drop(len(cut), stats["included"] + len(cut)):
             # backend's crawl() calls build_bundle directly, so the estimate
             # never reaches this node: the pointer has to live here or a real
             # run says nothing (coderay-0u7.3).

@@ -512,9 +512,19 @@ def test_budget_cut_excludes_a_file_set_aside_whose_layer_then_filled_its_sample
     assert stats["budget_cut"] == []
 
 
-def test_budget_cut_is_present_even_when_nothing_reached_the_bundle(tmp_path):
-    """The empty-bundle return is a separate path; a preview reading this key
-    must not have to guess whether it is there."""
+def test_budget_cut_is_reported_on_the_empty_bundle_return_too(tmp_path):
+    """The empty-bundle return is a separate path. A whitespace-only file
+    yields [] there for a trivial reason, so the fixture is four real files
+    the budget could not fit: the key has to carry its value on that path,
+    not merely exist (PR #133 review)."""
+    files = {f"app/routes/r{i}.py": "x = 1\n" * 500 for i in range(4)}
+    repo = _repo(tmp_path, files)
+    bundle, stats = bc.build_bundle(repo, max_chars=300)
+    assert bundle == ""
+    assert stats["budget_cut"] == sorted(files), stats["budget_cut"]
+
+
+def test_budget_cut_is_empty_when_the_only_file_has_no_text(tmp_path):
     repo = _repo(tmp_path, {"app/urls.py": "\n"})
     bundle, stats = bc.build_bundle(repo)
     assert bundle == ""
@@ -571,7 +581,7 @@ def test_budget_cut_keeps_the_files_the_round_robin_would_have_reached_first(tmp
         for i in range(included, bc.PER_LAYER_SAMPLE)), stats["budget_cut"]
 
 
-def test_budget_cut_drops_a_file_that_lost_its_text_between_the_two_reads(tmp_path):
+def test_budget_cut_drops_a_file_that_lost_its_text_between_the_two_reads(tmp_path, monkeypatch):
     """The round-robin reads a set-aside file again before admitting it. If it
     comes back empty, the budget is not what is keeping it out, so it must not
     be advised on -- and the room its layer still has must not be spent
@@ -582,18 +592,15 @@ def test_budget_cut_drops_a_file_that_lost_its_text_between_the_two_reads(tmp_pa
     real_read, seen = bc.safe_read, set()
 
     def read_once(path, **kw):
-        """Empty on the second read of the same path, so exactly the file the
-        round-robin re-reads loses its text."""
+        """Empty on any second read of a path. Only the files the round-robin
+        re-reads get one, so those are the ones that lose their text."""
         if path in seen:
             return ""
         seen.add(path)
         return real_read(path, **kw)
 
-    bc.safe_read = read_once
-    try:
-        _bundle, stats = bc.build_bundle(repo, max_chars=5_000, per_layer_sample=3)
-    finally:
-        bc.safe_read = real_read
+    monkeypatch.setattr(bc, "safe_read", read_once)
+    _bundle, stats = bc.build_bundle(repo, max_chars=5_000, per_layer_sample=3)
     assert stats["dropped_files"] == [f"app/views/v{i}.py" for i in (1, 2, 3)]
     # Each of the three fit the budget on the re-read and came back empty, so
     # none of them is out because of the budget. Without that distinction the

@@ -115,7 +115,7 @@ def test_find_routes_exec_hands_the_budget_to_crawl_routes(monkeypatch):
 
     def fake_crawl_routes(repo, max_chars):
         seen["repo"], seen["max_chars"] = repo, max_chars
-        return "routes", [], []
+        return "routes", [], [], []
 
     monkeypatch.setattr(interfaces_nodes.rf, "crawl_routes", fake_crawl_routes)
     FindRoutes().exec(("/tmp/x", 4242))

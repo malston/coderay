@@ -111,6 +111,7 @@ def test_smart_crawl_post_enforces_codebase_budget(tmp_path):
     _make_files(tmp_path, count=10, size=1000)
     selected = sorted(tmp_path.glob("file_*.py"))
     shared = {"repo_path": str(tmp_path), "codebase_budget": 3000}
+    SmartCrawl().prep(shared)
     SmartCrawl().post(shared, None, (selected, "because"))
     assert len(shared["codebase"]) < 10 * 1000
     assert len(shared["selected_files"]) < 10
@@ -136,11 +137,14 @@ def test_smart_crawl_post_points_a_spent_run_at_the_pre_flight_command(tmp_path,
 
 
 def test_smart_crawl_post_says_nothing_when_the_cap_dropped_little(tmp_path, capsys):
-    _make_files(tmp_path, count=4)
-    shared = {"repo_path": str(tmp_path)}
+    """A real cap drop under the 25-file floor. A fixture that dropped nothing
+    would pass even if the threshold check were a bare truth test."""
+    _make_files(tmp_path, count=30)
+    shared = {"repo_path": str(tmp_path), "preview_budget": 800 * 20}
     SmartCrawl().prep(shared)
+    assert len(shared["preview_dropped_files"]) == 10, "fixture drifted"
     capsys.readouterr()
-    SmartCrawl().post(shared, None, (sorted(tmp_path.glob("file_*.py")), "because"))
+    SmartCrawl().post(shared, None, (sorted(tmp_path.glob("file_*.py"))[:2], "because"))
     assert "estimate-token-usage" not in capsys.readouterr().out
 
 

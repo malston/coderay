@@ -249,8 +249,11 @@ class SmartCrawl(Node):
         # Reported here rather than in prep because crawl() runs prep, and the
         # estimate must not answer itself with a pointer to the estimate
         # (coderay-0u7.3).
-        never_seen = shared.get("preview_dropped_files") or []
-        if significant_drop(len(never_seen), shared.get("source_files_found", 0)):
+        # Read hard, like tour's own preview does: prep writes both keys
+        # unconditionally before it can return, so a default here would turn
+        # a rename into silence rather than an error (PR #133 review).
+        never_seen = shared["preview_dropped_files"]
+        if significant_drop(len(never_seen), shared["source_files_found"]):
             print(f"  {len(never_seen)} files never reached the file-selection prompt. "
                   + drop_pointer("tour", root, budget,
                                  shared.get("include"), shared.get("exclude")))

@@ -66,7 +66,8 @@ def test_find_schema_concatenates_model_files_when_there_is_no_single_file(tmp_p
 
 def test_find_schema_returns_nothing_for_a_repo_with_no_schema(tmp_path):
     found = sf.find_schema(_repo(tmp_path, {"README.md": "# hi\n"}))
-    assert found == {"kind": None, "path": None, "files": [], "dropped": [], "text": ""}
+    assert found == {"kind": None, "path": None, "files": [], "dropped": [],
+                     "budget_cut": [], "text": ""}
 
 
 def test_find_schema_honours_an_explicit_override(tmp_path):
@@ -394,3 +395,25 @@ def test_find_schema_lists_every_models_file_it_joined(tmp_path):
 def test_find_schema_override_lists_the_override(tmp_path):
     repo = _repo(tmp_path, {"custom/ddl.sql": "CREATE TABLE t();\n"})
     assert sf.find_schema(repo, override="custom/ddl.sql")["files"] == ["custom/ddl.sql"]
+
+
+def test_find_schema_separates_the_budget_s_cuts_from_the_file_cap(tmp_path):
+    """PR #133 review. Only the first MAX_SCHEMA_FILES candidates are ever
+    considered, so a candidate past that is out at any budget. Advising a
+    reader to raise --codebase-budget for one of those names a lever that
+    admits none of them, which is why the two sets are reported apart."""
+    files = {f"app{i:03d}/models.py": "class User(Model):\n    name = CharField()\n"
+             for i in range(60)}
+    found = sf.find_schema(_repo(tmp_path, files))
+    assert len(found["files"]) == sf.MAX_SCHEMA_FILES, found["path"]
+    # Twenty past the cap: left out, but not by the budget.
+    assert len(found["dropped"]) == 20
+    assert found["budget_cut"] == []
+
+
+def test_find_schema_names_the_candidates_the_budget_itself_cut(tmp_path):
+    files = {f"app{i:02d}/models.py": "class User(Model):\n    name = CharField()\n" * 40
+             for i in range(10)}
+    found = sf.find_schema(_repo(tmp_path, files), budget=3_000)
+    assert 0 < len(found["files"]) < 10, found["path"]
+    assert found["budget_cut"] == found["dropped"], "every drop here is the budget's"

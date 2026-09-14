@@ -111,7 +111,7 @@ def preview(args, crawled=None) -> Preview:
         # manifest entry is capped at the same PREVIEW_CHARS_PER_FILE, so
         # ranking by characters would order the same groups while quoting a
         # share of something the cap never measured.
-        notes.append(drop_note(len(dropped), {rel: 1 for rel in previewed},
+        notes.append(drop_note(dropped, {rel: 1 for rel in previewed},
                                unit="of the files the model may pick from",
                                scope="among the files the model may pick from"))
     return {"counts": {"source files found": found,

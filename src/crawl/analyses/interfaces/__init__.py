@@ -215,7 +215,7 @@ def preview(args, crawled=None) -> Preview:
     convention, and the ones whose text actually reached the bundle. A found file
     is left out when it is empty or would not fit the budget (coderay-q2r.24), and
     is named as well as counted (coderay-05w.4)."""
-    routes, found, read = crawl(args) if crawled is None else crawled
+    routes, found, read, budget_cut = crawl(args) if crawled is None else crawled
     reached = set(read)
     dropped = [rel for rel in found if rel not in reached]
     notes = []
@@ -224,9 +224,11 @@ def preview(args, crawled=None) -> Preview:
                      "did not reach the bundle: empty, or past the budget.")
     if not routes.strip():
         notes.append(aborts(NO_SURFACE))
-    elif significant_drop(len(dropped), len(found)):
+    elif significant_drop(len(budget_cut), len(read) + len(budget_cut)):
         # Names the levers that do exist: no pattern flag reaches this crawl,
         # so silence past a large drop leaves a reader nothing to act on.
+        # Sized from the budget's own cuts, since an empty surface file stays
+        # out at any budget (PR #133 review).
         notes.append(CONVENTION_NOTE)
     return {"counts": {"surface files found": len(found), "surface files read": len(read)},
             "files": {"found": found, "read": read, "did not reach the bundle": dropped},
@@ -239,7 +241,7 @@ def prompt_plan(args, crawled):
     pick, then the diagram. The diagram prompt also carries the source files the
     pick named, read back off disk, which no pre-flight step can size."""
     from .nodes import PROMPTS_DIR, ROUTES_CAP, _PICK_PROMPT
-    routes, _found, _read = crawled
+    routes, _found, _read, _budget_cut = crawled
     body = len(routes)
     return [
         Prompt("api-menu.md", shell_chars(PROMPTS_DIR, "api-menu.md", ("routes",)),

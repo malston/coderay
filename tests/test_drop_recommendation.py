@@ -133,13 +133,19 @@ def test_recommend_excludes_caps_the_result_at_the_limit():
 # branches and every correction the coderay-9d0.3 reviews produced now live
 # here so they are not re-learned per analysis.
 
+def _dropped(n):
+    """n dropped paths no candidate pattern in these fixtures can match, so a
+    test about the note's shape is not also a test about overlap."""
+    return [f"dropped_elsewhere/d{i}.zzz" for i in range(n)]
+
+
 def test_drop_note_names_a_pattern_and_a_checkable_percentage():
     """Past both gates the note states the share the group accounts for, and
     frames the exclusion as conditional -- ranking is by size alone, so the
     top group can be the repo's real source."""
     weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
     weights["src/main.py"] = 1000
-    note = drop_note(40, weights)
+    note = drop_note(_dropped(40), weights)
     assert "40 files were dropped by the budget." in note
     assert "vendor/** accounts for 90% of what is in the bundle" in note
     assert "if it is not essential" in note
@@ -151,14 +157,14 @@ def test_drop_note_says_so_when_the_top_group_is_too_small_a_share():
     bundle: excluding it would not free room worth naming, and claiming it
     would was a real review finding."""
     weights = {"big.bin": 100_000, "a/x.py": 100, "a/y.py": 100}
-    note = drop_note(40, weights)
+    note = drop_note(_dropped(40), weights)
     assert "large enough to free meaningful room" in note
     assert "--exclude" not in note
 
 
 def test_drop_note_says_so_when_no_group_covers_more_than_one_file():
     weights = {"only/big.bin": 50_000, "src/keep.py": 100}
-    note = drop_note(40, weights)
+    note = drop_note(_dropped(40), weights)
     assert "covers more than a single file" in note
     assert "--exclude" not in note
 
@@ -169,11 +175,11 @@ def test_drop_note_takes_the_caller_s_words_for_what_it_is_measuring():
     kept 'of the bundle' would describe something it never measured."""
     weights = {f"vendor/f{i}.js": 1 for i in range(9)}
     weights["src/main.py"] = 1
-    note = drop_note(40, weights, unit="of the files the model may pick from",
+    note = drop_note(_dropped(40), weights, unit="of the files the model may pick from",
                      scope="among the files the model may pick from")
     assert "accounts for 90% of the files the model may pick from" in note
     assert "of what is in the bundle" not in note
-    assert "in the bundle" not in drop_note(40, {"only/big.bin": 5}, scope="among the files")
+    assert "in the bundle" not in drop_note(_dropped(40), {"only/big.bin": 5}, scope="among the files")
 
 
 def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently():
@@ -181,7 +187,7 @@ def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently
     whitespace: a directory name holding a newline prints as a pattern that
     matches nothing. The string the user would run is what gets checked."""
     weights = {"we\nird/x.py": 500, "we\nird/y.rb": 500}
-    note = drop_note(40, weights)
+    note = drop_note(_dropped(40), weights)
     assert "--exclude" not in note
     # Suppression falls to the no-group wording, which is what product-intent
     # has always done. The wording overstates the case -- a group did exist,
@@ -194,7 +200,7 @@ def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently
 def test_drop_note_counts_are_thousands_separated():
     weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
     weights["src/main.py"] = 1000
-    assert "2,039 files were dropped" in drop_note(2039, weights)
+    assert "2,039 files were dropped" in drop_note(_dropped(2039), weights)
 
 
 # ---- the pre-flight command a real run points at (coderay-0u7.3)
@@ -237,3 +243,77 @@ def test_drop_pointer_sends_a_spent_run_at_the_pre_flight_command():
     assert "--exclude 'vendor/**'" in pointer
     assert pointer.endswith("--verbose' before a real run to see which files "
                             "and get --exclude suggestions.")
+
+
+# ---- coderay-46b.13: a pattern that also matches a dropped file frees no room
+# for it. recommend_excludes only ever sees the included weights, so the check
+# has to happen where the note is written, against the dropped set itself.
+
+def test_drop_note_refuses_a_pattern_that_covers_the_dropped_files_too():
+    """The whole claim is "would free that room for the dropped files". On a
+    monolingual repo the top extension group is the repo, so running the
+    exclusion removes the dropped files as well and they never get the room.
+    Verified backwards on a real run: following the advice emptied the bundle."""
+    weights = {f"pkg/f{i}.py": 100 for i in range(10)}
+    dropped = [f"pkg/g{i}.py" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "--exclude" not in note
+    assert "also hold the dropped files" in note
+    assert "40 files were dropped" in note
+
+
+def test_drop_note_refuses_a_pattern_that_covers_only_some_dropped_files():
+    """Partial overlap is the common case and the trade can run backwards: a
+    group worth a few characters of room can take more dropped files out of
+    the pool than the freed room would ever bring back. Nothing here can
+    measure the gain, so nothing here may promise it."""
+    weights = {f"extra/f{i}.py": 1000 for i in range(5)}
+    dropped = ["extra/g0.py"] + [f"src/g{i}.py" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "extra/**" not in note
+    assert "--exclude" not in note
+
+
+def test_drop_note_takes_the_next_candidate_when_the_top_one_overlaps():
+    """Suppression is per candidate, not per note: a lower-ranked group that
+    leaves every dropped file alone is still real advice."""
+    weights = {f"aaa_big/f{i}.js": 1000 for i in range(5)}
+    weights.update({f"bbb/f{i}.rb": 200 for i in range(5)})
+    # Only aaa_big/ and **/*.js overlap; bbb/ and **/*.rb do not.
+    dropped = [f"aaa_big/g{i}.js" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "bbb/** accounts for 17%" in note, note
+    assert "aaa_big" not in note
+
+
+def test_drop_note_still_names_a_pattern_when_nothing_overlaps():
+    """The ordinary case has to keep working: the claim is true when the
+    pattern leaves every dropped file where it is."""
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    dropped = [f"src/g{i}.py" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "vendor/** accounts for 90% of what is in the bundle" in note
+    assert "--exclude 'vendor/**'" in note
+
+
+def test_recommend_excludes_rejects_an_avoided_candidate_before_the_redundancy_rule():
+    """coderay-46b.13. The redundancy rule drops a narrower candidate whose
+    files a broader chosen one already covers. If the broader one is rejected
+    for covering a dropped file, the narrower one has to survive -- rejecting
+    after the bookkeeping loses a safe pattern to an unsafe one.
+
+    Here **/*.py covers both directories and matches the dropped files;
+    aaa_lib/** covers a subset of it and matches none of them."""
+    weights = {"aaa_lib/a.py": 300, "aaa_lib/b.py": 300, "zzz_app/c.py": 100}
+    dropped = [f"zzz_app/d{i}.py" for i in range(40)]
+    # Without avoid, **/*.py is chosen and aaa_lib/** is discarded as
+    # redundant -- so a caller rejecting **/*.py afterwards is left with
+    # nothing, though a safe pattern existed all along.
+    assert recommend_excludes(weights) == [("**/*.py", 700)]
+    assert recommend_excludes(weights, avoid=dropped) == [("aaa_lib/**", 600)]
+
+
+def test_recommend_excludes_ignores_an_empty_avoid_set():
+    weights = {"a/x.py": 100, "a/y.py": 100}
+    assert recommend_excludes(weights, avoid=[]) == recommend_excludes(weights)

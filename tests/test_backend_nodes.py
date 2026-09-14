@@ -202,3 +202,18 @@ def test_build_bundle_says_nothing_about_excludes_when_the_budget_held(tmp_path,
     (tmp_path / "app" / "urls.py").write_text("urlpatterns = []\n", encoding="utf-8")
     n.BuildBundle().run({"repo_path": str(tmp_path)})
     assert "estimate-token-usage" not in capsys.readouterr().out
+
+
+def test_build_bundle_stays_silent_on_a_real_but_small_budget_cut(tmp_path, capsys):
+    """A real cut under the 25-file floor. The two other negatives here drop
+    nothing and a sample cap respectively, so both would pass even if the
+    threshold check were replaced by a bare truth test."""
+    (tmp_path / "app" / "routes").mkdir(parents=True)
+    for i in range(60):
+        (tmp_path / "app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 30,
+                                                                  encoding="utf-8")
+    shared = {"repo_path": str(tmp_path), "codebase_budget": 12_000}
+    n.BuildBundle().run(shared)
+    out = capsys.readouterr().out
+    assert len(shared["bundle_files"]) == 52, "wanted a small real cut; fixture drifted"
+    assert "estimate-token-usage" not in out, out

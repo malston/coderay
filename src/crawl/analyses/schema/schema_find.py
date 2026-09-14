@@ -67,16 +67,23 @@ def _join_within_budget(blocks, marker, budget=SCHEMA_BUDGET):
     """Concatenate (rel, text) blocks under `budget`, whole blocks and fewer of
     them rather than shorter ones (coderay-q2r.29); `marker` is the target
     language's comment lead so the model reads the header as a comment.
-    Returns (text, kept_rels)."""
+
+    Returns (text, kept_rels, budget_cut_rels). The third is the candidates the
+    BUDGET left out, which is a smaller set than everything left out: a
+    candidate past MAX_SCHEMA_FILES is never considered at any budget, so
+    advising a reader to raise --codebase-budget for it would name a lever that
+    admits none of them (PR #133 review)."""
     parts, total, kept = [], 0, []
-    for rel, text in blocks[:MAX_SCHEMA_FILES]:
+    considered = blocks[:MAX_SCHEMA_FILES]
+    for rel, text in considered:
         block = f"{marker} ===== {rel} =====\n{text}"
         if total + len(block) > budget and parts:
             break
         parts.append(block)
         total += len(block)
         kept.append(rel)
-    return "\n\n".join(parts), kept
+    return ("\n\n".join(parts), kept,
+            _left_out([rel for rel, _text in considered], kept))
 
 
 def _walk(root):
@@ -105,7 +112,8 @@ def _one_file(kind, repo, path, text):
     """The result for a schema that is one file: `path` and `files` agree. A
     single file is truncated rather than dropped, so nothing is left out by name."""
     rel = os.path.relpath(path, repo)
-    return {"kind": kind, "path": rel, "files": [rel], "dropped": [], "text": text}
+    return {"kind": kind, "path": rel, "files": [rel], "dropped": [], "budget_cut": [],
+            "text": text}
 
 
 def find_schema(repo, override=None, budget=SCHEMA_BUDGET):
@@ -150,11 +158,12 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET):
         # No single-file schema: concatenate the model files (Django/SQLAlchemy).
         models = sorted(models, key=lambda p: os.path.getsize(p), reverse=True)
         rels = [os.path.relpath(m, repo) for m in models]
-        text, kept = _join_within_budget(
+        text, kept, budget_cut = _join_within_budget(
             [(rel, _read(m, repo, budget)) for rel, m in zip(rels, models)], "#", budget)
         note = "" if len(kept) == len(models) else f" of {len(models)} found"
         return {"kind": "models", "path": f"{len(kept)} models.py files{note}",
-                "files": kept, "dropped": _left_out(rels, kept), "text": text}
+                "files": kept, "dropped": _left_out(rels, kept),
+                "budget_cut": budget_cut, "text": text}
 
     # Go, last: a models.py is a convention, DDL inside string literals is a
     # heuristic, and reading every Go file is the costly part, so it only
@@ -178,13 +187,15 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET):
         # since the columns it adds are part of the schema too.
         embedded.sort(key=lambda e: (-e[0], e[1]))
         blocks = [(os.path.relpath(full, repo), ddl) for _c, full, ddl in embedded]
-        text, kept = _join_within_budget(blocks, "--", budget)
+        text, kept, budget_cut = _join_within_budget(blocks, "--", budget)
         note = "" if len(kept) == len(embedded) else f" of {len(embedded)} found"
         return {"kind": "embedded-sql",
                 "path": f"{len(kept)} Go file{'s' if len(kept) != 1 else ''} with embedded SQL ({', '.join(kept)}){note}",
-                "files": kept, "dropped": _left_out([rel for rel, _ddl in blocks], kept), "text": text}
+                "files": kept, "dropped": _left_out([rel for rel, _ddl in blocks], kept),
+                "budget_cut": budget_cut, "text": text}
 
-    return {"kind": None, "path": None, "files": [], "dropped": [], "text": ""}
+    return {"kind": None, "path": None, "files": [], "dropped": [], "budget_cut": [],
+            "text": ""}
 
 
 def _left_out(candidates, kept):

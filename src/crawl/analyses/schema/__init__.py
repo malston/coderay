@@ -125,7 +125,12 @@ def preview(args, crawled=None) -> Preview:
                      "the model reads less than the whole file.")
     if read:
         notes.append(f"Schema read from {schema['path']} ({schema['kind']}).")
-        if significant_drop(len(schema["dropped"]), len(read) + len(schema["dropped"])):
+        # The budget's own cuts, not everything left out: a candidate past
+        # MAX_SCHEMA_FILES is never considered at any budget, so naming
+        # --codebase-budget for it would be a lever that admits none of them
+        # (PR #133 review).
+        cut = schema["budget_cut"]
+        if significant_drop(len(cut), len(read) + len(cut)):
             # Names the levers that do exist: no pattern flag reaches this crawl,
             # so silence past a large drop leaves a reader nothing to act on.
             notes.append(CONVENTION_NOTE)

@@ -510,13 +510,20 @@ def test_tour_preview_recommends_a_pattern_past_a_significant_cap_drop(tmp_path,
     assert "if it is not essential" in note
 
 
-def test_tour_preview_advises_nothing_when_the_cap_dropped_little(tmp_path):
+def test_tour_preview_advises_nothing_when_the_cap_dropped_little(tmp_path, monkeypatch):
+    """A real cap drop, but under the 25-file floor. A fixture that dropped
+    nothing would pass even if the threshold check were a bare truth test."""
     repo = tmp_path / "small_repo"
     repo.mkdir()
-    for i in range(12):
+    for i in range(30):
         (repo / f"mod_{i:02d}.py").write_text(f"VALUE = {i}\n", encoding="utf-8")
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE", 100_000)  # fits 10 files
+
     result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
-    assert not any("--exclude" in note for note in result["notes"])
+
+    assert len(result["dropped"]) == 20, result["counts"]
+    assert any("never reach" in note for note in result["notes"])
+    assert not any("--exclude" in note or "also hold" in note for note in result["notes"])
 
 
 def test_architecture_bundle_count_and_bundle_list_agree(tmp_path):
@@ -614,6 +621,64 @@ def test_preview_says_nothing_about_levers_when_the_budget_held(tmp_path, name):
     repo = _repo(tmp_path)
     result = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
     assert not any("point the command at a subdirectory" in n for n in result["notes"])
+
+
+@pytest.mark.parametrize("name,rel_template,body,budget", [
+    ("interfaces", "app{i:02d}/urls.py", "urlpatterns = [path('', index)]\n", 700),
+    ("schema", "app{i:02d}/models.py", "class User(Model):\n    name = CharField()\n", 700),
+    ("architecture", "k8s/dep{i:02d}.yaml",
+     "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n", 1_100),
+])
+def test_preview_stays_silent_on_a_real_but_small_drop(
+        tmp_path, name, rel_template, body, budget):
+    """A real drop under the 25-file floor. The other negative here drops
+    nothing at all, so it would pass even if the threshold check were replaced
+    by a bare truth test."""
+    repo = _convention_drop_repo(tmp_path, rel_template, body, count=12)
+    result = ANALYSES[name].preview(
+        _parser_for(name).parse_args([str(repo), "--codebase-budget", str(budget)]))
+
+    assert 0 < len(result["dropped"]) < 25, result["counts"]
+    assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
+
+
+def test_interfaces_preview_does_not_name_the_budget_for_empty_surface_files(tmp_path):
+    """PR #133 review. An empty route stub never reaches the bundle and no
+    budget admits it, so the lever note must not be sized from it. The note
+    printed above it already says "empty, or past the budget" -- naming
+    --codebase-budget for the empty half would be a lever that frees nothing.
+    This is the same distinction backend's budget_cut draws."""
+    repo = tmp_path / "scaffold"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "urls.py").write_text("urlpatterns = [path('', index)]\n", encoding="utf-8")
+    (repo / "pages" / "api").mkdir(parents=True)
+    for i in range(40):
+        (repo / "pages" / "api" / f"stub{i:02d}.ts").write_text("", encoding="utf-8")
+
+    result = ANALYSES["interfaces"].preview(
+        _parser_for("interfaces").parse_args([str(repo), "--codebase-budget", "1000000"]))
+
+    assert len(result["dropped"]) >= 25, result["counts"]
+    assert any("did not reach the bundle" in n for n in result["notes"])
+    assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
+
+
+def test_schema_preview_does_not_name_the_budget_for_the_file_cap(tmp_path):
+    """PR #133 review. Only MAX_SCHEMA_FILES candidates are ever considered,
+    so everything past the cap is out at any budget. Here the budget is
+    effectively infinite and the note must stay silent."""
+    from crawl.analyses.schema.schema_find import MAX_SCHEMA_FILES
+    repo = tmp_path / "many_models"
+    for i in range(MAX_SCHEMA_FILES + 30):
+        (repo / f"app{i:03d}").mkdir(parents=True)
+        (repo / f"app{i:03d}" / "models.py").write_text(
+            "class User(Model):\n    name = CharField()\n", encoding="utf-8")
+
+    result = ANALYSES["schema"].preview(
+        _parser_for("schema").parse_args([str(repo), "--codebase-budget", "1000000000"]))
+
+    assert len(result["dropped"]) == 30, result["counts"]
+    assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
 
 
 def test_git_history_labels_say_what_counts_as_bulk(tmp_path):

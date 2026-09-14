@@ -68,7 +68,7 @@ def _weighted_candidates(file_chars, key_fn, pattern_of):
             yield pattern_of(key), sum(members.values()), frozenset(members)
 
 
-def recommend_excludes(file_chars, limit=3):
+def recommend_excludes(file_chars, limit=3, avoid=()):
     """(pattern, chars) for whichever directories or extensions IN THE
     BUNDLE consume the most characters, ranked by total size. `chars` is the
     real total that pattern's group accounts for, so a caller can state a
@@ -97,6 +97,13 @@ def recommend_excludes(file_chars, limit=3):
     that true, but a name no pattern can express safely exists, and quoting
     a figure beside a pattern that would cover something else is the failure
     this guards (Codex adversarial review).
+
+    `avoid` is paths a candidate must not match -- the dropped files, for
+    every caller that has them. A candidate covering one of those frees no
+    room for it, since the exclusion takes it out of the pool as well
+    (coderay-46b.13). It is rejected here rather than by the caller because
+    the redundancy rule below would otherwise discard a narrower candidate
+    that is safe, on the strength of a broader one that is not.
     """
     candidates = list(_weighted_candidates(file_chars, _top_level_dir,
                                            lambda k: f"{_literal(k)}/**"))
@@ -106,6 +113,8 @@ def recommend_excludes(file_chars, limit=3):
 
     chosen, chosen_covered = [], []
     for pattern, chars, covered in candidates:
+        if avoid and matching([pattern], avoid):
+            continue
         if any(covered <= already for already in chosen_covered):
             continue
         if matching([pattern], file_chars) != set(covered):
@@ -128,10 +137,11 @@ CONVENTION_NOTE = (
     "Raise --codebase-budget, or point the command at a subdirectory, to change what goes in.")
 
 
-def drop_note(dropped_count, weights, unit="of what is in the bundle", scope="in the bundle"):
-    """One note for a drop worth advising about, in whichever of three shapes
+def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the bundle"):
+    """One note for a drop worth advising about, in whichever of four shapes
     the evidence supports: a pattern past both gates, a group that exists but
-    is too small a share to help, or no group of more than one file at all.
+    is too small a share to help, groups that exist but all hold dropped files
+    themselves, or no group of more than one file at all.
 
     `weights` is {included path: how much that file consumed}, so the caller
     decides what is being ranked: characters where the cap is a character
@@ -139,6 +149,16 @@ def drop_note(dropped_count, weights, unit="of what is in the bundle", scope="in
     are the caller's words for the population those weights describe -- a
     note that said "of the bundle" over a selection manifest would quote a
     percentage of something it never measured.
+
+    `dropped` is the paths that missed the cut, not a count, because the
+    claim being made is about them: a pattern that also matches a dropped
+    file takes it out of the pool as well, so the room it frees never
+    reaches it. recommend_excludes only ever sees the included side and
+    cannot make that check (coderay-46b.13). The trade in the partial case
+    can run backwards -- a small group can carry more dropped files out than
+    the freed room would bring back -- and nothing here can measure the gain,
+    so nothing here may promise it. Such a candidate is passed over for the
+    next one down.
 
     Every correction the coderay-9d0.3 reviews produced holds here, once,
     rather than per analysis: the ranking is over the INCLUDED side, since a
@@ -148,32 +168,50 @@ def drop_note(dropped_count, weights, unit="of what is in the bundle", scope="in
     can put the repo's real source on top; and the pattern is escaped, then
     compiled and checked, before it is offered.
     """
-    patterns = recommend_excludes(weights)
+    # Two passes over the same ranking: what groups exist at all, and which of
+    # them leave every dropped file where it is. The difference is what tells
+    # an overlap apart from a bundle with no structure to name.
+    groups = recommend_excludes(weights)
+    safe = recommend_excludes(weights, avoid=dropped)
     total = sum(weights.values())
-    top, top_chars = patterns[0] if patterns else (None, 0)
-    share = (top_chars / total) if total else 0
-    # What is offered is the printable form, and printable collapses
-    # whitespace: a directory name holding a newline prints as a pattern that
-    # matches nothing. Check the string the user would actually run, not the
-    # one recommend_excludes validated (Codex adversarial review).
-    shown = printable(top, 200) if top else None
-    if shown and matching([shown], weights) != matching([top], weights):
-        patterns = []
-    if patterns and share >= MEANINGFUL_SHARE:
-        return (f"{dropped_count:,} files were dropped by the budget. "
+    shown, share = None, 0
+    # Ranked by size, so the first candidate that survives is the largest one
+    # worth offering and nothing below it can clear the share.
+    for pattern, chars in safe:
+        printed = printable(pattern, 200)
+        # What is offered is the printable form, and printable collapses
+        # whitespace: a directory name holding a newline prints as a pattern
+        # that matches nothing. Check the string the user would actually run,
+        # not the one recommend_excludes validated (Codex adversarial review).
+        if matching([printed], weights) != matching([pattern], weights):
+            continue
+        if matching([printed], dropped):
+            continue
+        shown, share = printed, (chars / total) if total else 0
+        break
+    n = len(dropped)
+    if shown and share >= MEANINGFUL_SHARE:
+        return (f"{n:,} files were dropped by the budget. "
                 f"{shown} accounts for {round(100 * share)}% {unit}; if it is not "
                 f"essential, --exclude {shlex.quote(shown)} would free that room for "
                 "the dropped files.")
-    if patterns:
+    if shown:
         # A group of 2+ files exists, but it is too small a share to free
         # meaningful room -- distinct from the no-group case below, and from
         # claiming it "would free that room" when it demonstrably would not
         # (coderay-9d0.3, second review round: a 0% share was still claimed
         # to help).
-        return (f"{dropped_count:,} files were dropped by the budget, but "
+        return (f"{n:,} files were dropped by the budget, but "
                 f"no directory or extension {scope} is large enough to free "
                 "meaningful room by excluding it.")
-    return (f"{dropped_count:,} files were dropped by the budget, but "
+    if not safe and groups:
+        return (f"{n:,} files were dropped by the budget, but the directories and "
+                f"extensions {scope} large enough to name also hold the dropped files, "
+                "so excluding one would take them out of the pool too.")
+    # No group of more than one file, or none whose name can be expressed as a
+    # pattern safe to print. The second case is overstated by this wording and
+    # is filed as coderay-46b.15 rather than fixed here.
+    return (f"{n:,} files were dropped by the budget, but "
             f"no directory or extension {scope} covers more than a single file, "
             "so there is no pattern worth naming.")
 

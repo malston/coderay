@@ -61,7 +61,7 @@ def preview(args, crawled=None) -> Preview:
         # (coderay-9d0.3; a PR review caught the first version recommending a
         # pattern that would have been a no-op). Shared with every other
         # analysis that can offer a pattern (coderay-0u7.3).
-        notes.append(drop_note(len(stats["dropped_files"]), stats["file_chars"]))
+        notes.append(drop_note(stats["dropped_files"], stats["file_chars"]))
     return {"counts": {"files in the bundle": len(stats["files"]),
                        "dropped by the budget": len(stats["dropped_files"]),
                        "unreadable": stats["unreadable"]},

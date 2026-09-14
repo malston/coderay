@@ -130,12 +130,18 @@ def test_overview_spec_name_matches_the_name_the_page_is_rendered_with(tmp_path,
 # candidate grounded in the bundle, the same advice product-intent gives.
 
 def _drop_repo(tmp_path, count=40):
-    """A repo whose route layer is uncapped, so a small budget cuts whole
-    files rather than hitting the per-layer sample."""
-    (tmp_path / "app" / "routes").mkdir(parents=True)
+    """A repo whose route layer is uncapped, so a small budget cuts whole files
+    rather than hitting the per-layer sample. The budget keeps aaa_lib/ and
+    cuts zzz_app/, two separate top-level directories, so a pattern aimed at
+    what is in the bundle leaves every cut file where it is."""
+    (tmp_path / "aaa_lib" / "routes").mkdir(parents=True)
+    for i in range(3):
+        (tmp_path / "aaa_lib" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
+                                                                      encoding="utf-8")
+    (tmp_path / "zzz_app" / "routes").mkdir(parents=True)
     for i in range(count):
-        (tmp_path / "app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
-                                                                  encoding="utf-8")
+        (tmp_path / "zzz_app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
+                                                                      encoding="utf-8")
     return str(tmp_path)
 
 
@@ -149,7 +155,9 @@ def test_preview_recommends_a_pattern_when_the_budget_cut_a_large_share(tmp_path
     result = backend.preview(_args(repo, codebase_budget=6_000))
     assert len(result["dropped"]) >= 25, "the budget kept too much; this tests nothing"
     note = next(n for n in result["notes"] if "--exclude" in n)
-    assert "app/**" in note
+    assert "aaa_lib/**" in note, note
+    from crawl.core.files import matching
+    assert not matching(["aaa_lib/**"], result["dropped"]), "the named pattern covers a cut file"
     assert "% of what is in the bundle" in note
     # Conditional, not a command: ranking is by size alone, so the top group
     # can be the repo's real source.
@@ -178,3 +186,35 @@ def test_preview_does_not_advise_on_a_drop_the_sample_cap_made(tmp_path):
     assert significant_drop(len(dropped), len(included) + len(dropped)), \
         "the sample cap did not drop a significant share; this tests nothing"
     assert not any("--exclude" in n for n in result["notes"])
+
+
+def test_preview_will_not_name_a_pattern_that_covers_the_cut_files_too(tmp_path):
+    """coderay-46b.13. A repo with one source tree is the ordinary case, not a
+    corner: the only group large enough to name is where the cut files live,
+    so excluding it takes them out of the bundle instead of making room for
+    them. Verified on a real run: following the old advice emptied the bundle
+    and the next run aborted."""
+    (tmp_path / "app" / "routes").mkdir(parents=True)
+    for i in range(40):
+        (tmp_path / "app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
+                                                                  encoding="utf-8")
+    result = backend.preview(_args(str(tmp_path), codebase_budget=6_000))
+
+    assert len(result["dropped"]) >= 25, "the budget kept too much; this tests nothing"
+    assert not any("--exclude" in n for n in result["notes"]), result["notes"]
+    assert any("also hold the dropped files" in n for n in result["notes"]), result["notes"]
+
+
+def test_preview_stays_silent_on_a_real_but_small_budget_cut(tmp_path):
+    """The threshold is the whole reason this advice is not noise on every
+    run. A repo where the budget genuinely cut files, but under the 25-file
+    floor, must get no note -- distinct from a repo that dropped nothing,
+    which would pass even if the gate were replaced by a bare truth test."""
+    (tmp_path / "app" / "routes").mkdir(parents=True)
+    for i in range(60):
+        (tmp_path / "app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 30,
+                                                                  encoding="utf-8")
+    result = backend.preview(_args(str(tmp_path), codebase_budget=12_000))
+    cut = [f for f in result["dropped"] if f not in result["included"]]
+    assert 0 < len(cut) < 25, f"wanted a small real cut, got {len(cut)}"
+    assert not any("--exclude" in n or "also hold" in n for n in result["notes"]), result["notes"]
