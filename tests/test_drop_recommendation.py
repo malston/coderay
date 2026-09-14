@@ -316,3 +316,37 @@ def test_recommend_excludes_rejects_an_avoided_candidate_before_the_redundancy_r
 def test_recommend_excludes_ignores_an_empty_avoid_set():
     weights = {"a/x.py": 100, "a/y.py": 100}
     assert recommend_excludes(weights, avoid=[]) == recommend_excludes(weights)
+
+
+def test_drop_note_blames_the_overlap_not_the_size_when_the_big_group_is_unsafe():
+    """PR #133 review. A repository with one source tree and a small stray
+    directory: the tree is nearly the whole bundle and holds the dropped files,
+    the stray is safe but tiny. The reader is looking at a listing where the
+    tree is visibly everything, so telling them nothing is large enough
+    contradicts what is on their screen. The true reason is that the large one
+    would take the dropped files with it."""
+    weights = {f"src/m{i:03d}.py": 150 for i in range(200)}
+    weights.update({f"misc/n{i}.txt": 142 for i in range(2)}) 
+    dropped = [f"src/m{i:03d}.py" for i in range(200, 240)]
+    note = drop_note(dropped, weights)
+    assert "--exclude" not in note
+    assert "also hold the dropped files" in note, note
+    assert "large enough to free meaningful room" not in note, note
+
+
+def test_drop_note_still_blames_size_when_the_unsafe_group_is_too_small_to_matter():
+    """The overlap wording is only the truth when the group it refuses is big
+    enough to have helped. A single huge file dominates this bundle, and both
+    groups are specks; refusing the larger speck for overlap does not make
+    size the wrong diagnosis, so the note must still say nothing is large
+    enough rather than blaming the overlap."""
+    # The dominant file carries an extension nothing else shares, so it forms no
+    # group of its own: a single file is never a candidate. Every group here is
+    # a speck of the bundle beside it.
+    weights = {"huge.bin": 100_000}
+    weights.update({f"tiny/a{i}.py": 300 for i in range(2)})
+    weights.update({f"safe_small/b{i}.txt": 100 for i in range(2)})
+    dropped = ["tiny/a9.py"] + [f"gone/g{i}.md" for i in range(39)]
+    note = drop_note(dropped, weights)
+    assert "large enough to free meaningful room" in note, note
+    assert "also hold the dropped files" not in note, note

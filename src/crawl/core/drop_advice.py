@@ -195,7 +195,16 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
                 f"{shown} accounts for {round(100 * share)}% {unit}; if it is not "
                 f"essential, --exclude {shlex.quote(shown)} would free that room for "
                 "the dropped files.")
-    if shown:
+    # Where the largest group of all clears the share gate and was refused for
+    # holding dropped files, the reason to report is the overlap, not the size.
+    # Saying nothing is large enough contradicts the listing the reader has in
+    # front of them, in which that group is most of the bundle. Without this,
+    # one tiny safe group elsewhere in the repo decides the wording for the
+    # whole note (PR #133 review).
+    biggest = groups[0] if groups else None
+    overlap = (biggest is not None and biggest not in safe
+               and (biggest[1] / total if total else 0) >= MEANINGFUL_SHARE)
+    if shown and not overlap:
         # A group of 2+ files exists, but it is too small a share to free
         # meaningful room -- distinct from the no-group case below, and from
         # claiming it "would free that room" when it demonstrably would not
@@ -204,7 +213,7 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         return (f"{n:,} files were dropped by the budget, but "
                 f"no directory or extension {scope} is large enough to free "
                 "meaningful room by excluding it.")
-    if not safe and groups:
+    if overlap or (not safe and groups):
         return (f"{n:,} files were dropped by the budget, but the directories and "
                 f"extensions {scope} large enough to name also hold the dropped files, "
                 "so excluding one would take them out of the pool too.")
