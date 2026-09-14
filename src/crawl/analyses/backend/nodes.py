@@ -57,8 +57,8 @@ class BuildBundle(Node):
     def post(self, shared, prep_res, exec_res):
         bundle, stats = exec_res
         c = stats["counts"]
+        repo, budget, include, exclude = prep_res
         if not bundle.strip():
-            _repo, _budget, include, exclude = prep_res
             why = empty_bundle_reason(c, include, exclude)
             # SystemExit, not assert: python -O strips asserts, and three paid
             # passes would run over nothing (coderay-q2r.50).
@@ -68,7 +68,6 @@ class BuildBundle(Node):
         shared["bundle_files"] = stats["files"]
         print(f"  Bundle: {stats['included']} files ({len(bundle):,} chars). Layers — "
               + ", ".join(f"{k}:{c.get(k, 0)}" for k in bc.LAYERS))
-        repo, budget, include, exclude = prep_res
         cut = stats["budget_cut"]
         if cut and significant_drop(len(cut), stats["included"] + len(cut)):
             # backend's crawl() calls build_bundle directly, so the estimate

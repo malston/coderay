@@ -225,9 +225,8 @@ def preview(args, crawled=None) -> Preview:
     if not routes.strip():
         notes.append(aborts(NO_SURFACE))
     elif significant_drop(len(dropped), len(found)):
-    # No pattern flag reaches this crawl, so silence past a large drop would
-    # leave a reader with nothing to act on. The note names what does work
-    # (coderay-0u7.3).
+        # Names the levers that do exist: no pattern flag reaches this crawl,
+        # so silence past a large drop leaves a reader nothing to act on.
         notes.append(CONVENTION_NOTE)
     return {"counts": {"surface files found": len(found), "surface files read": len(read)},
             "files": {"found": found, "read": read, "did not reach the bundle": dropped},

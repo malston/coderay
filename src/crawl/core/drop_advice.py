@@ -5,8 +5,10 @@ drops a handful of files needs no advice, and a run that drops a small share
 of a huge repo is not the case this exists for either (coderay-9d0.3).
 """
 import os
+import shlex
 
 from .files import matching
+from .text import printable
 
 # Characters that mean something other than themselves in a .gitignore-style
 # pattern. A POSIX file name may hold any of them, so a name carrying one has
@@ -146,8 +148,6 @@ def drop_note(dropped_count, weights, unit="of what is in the bundle", scope="in
     can put the repo's real source on top; and the pattern is escaped, then
     compiled and checked, before it is offered.
     """
-    from .text import printable
-
     patterns = recommend_excludes(weights)
     total = sum(weights.values())
     top, top_chars = patterns[0] if patterns else (None, 0)
@@ -160,7 +160,6 @@ def drop_note(dropped_count, weights, unit="of what is in the bundle", scope="in
     if shown and matching([shown], weights) != matching([top], weights):
         patterns = []
     if patterns and share >= MEANINGFUL_SHARE:
-        import shlex
         return (f"{dropped_count:,} files were dropped by the budget. "
                 f"{shown} accounts for {round(100 * share)}% {unit}; if it is not "
                 f"essential, --exclude {shlex.quote(shown)} would free that room for "
@@ -189,8 +188,6 @@ def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude
     Shell-quoted, so a path or pattern holding a space or a quote survives
     being pasted.
     """
-    import shlex
-
     argv = ["crawl", "estimate-token-usage", analysis, repo_path,
             "--codebase-budget", str(codebase_budget)]
     for flag, patterns in (("--include", include), ("--exclude", exclude)):

@@ -179,9 +179,8 @@ def preview(args, crawled=None) -> Preview:
         notes.append(aborts(empty_bundle_reason(stats["sdk_unavailable"])))
     elif significant_drop(len(stats["dropped_files"]),
                           len(stats["files"]) + len(stats["dropped_files"])):
-    # No pattern flag reaches this crawl, so silence past a large drop would
-    # leave a reader with nothing to act on. The note names what does work
-    # (coderay-0u7.3).
+        # Names the levers that do exist: no pattern flag reaches this crawl,
+        # so silence past a large drop leaves a reader nothing to act on.
         notes.append(CONVENTION_NOTE)
     # This crawler does both: it cuts its assembled text mid-line, which the
     # truncation note above carries, and it leaves out whole sections, whose

@@ -126,9 +126,8 @@ def preview(args, crawled=None) -> Preview:
     if read:
         notes.append(f"Schema read from {schema['path']} ({schema['kind']}).")
         if significant_drop(len(schema["dropped"]), len(read) + len(schema["dropped"])):
-        # No pattern flag reaches this crawl, so silence past a large drop would
-        # leave a reader with nothing to act on. The note names what does work
-        # (coderay-0u7.3).
+            # Names the levers that do exist: no pattern flag reaches this crawl,
+            # so silence past a large drop leaves a reader nothing to act on.
             notes.append(CONVENTION_NOTE)
     else:
         notes.append(aborts(NO_SCHEMA))
