@@ -102,10 +102,12 @@ def preview(args, crawled=None) -> Preview:
     layer's sample still has -- past that, the cap is what holds a file out
     however much budget arrives.
 
-    What the advice may be BUILT from is a second question, answered by
-    `freeable_chars` rather than `file_chars`: a layer that still holds files
-    out for a reason the budget did not cause takes back any room freed inside
-    it, so no pattern is built from that layer (coderay-46b.17)."""
+    Whether a candidate would help is measured rather than reasoned about: the
+    crawl runs again with the pattern applied, and the candidate is offered
+    only if a cut file actually returns and the bundle is no smaller. Each
+    layer takes an equal share of what is left when its turn comes, so
+    removing a layer changes the arithmetic for every layer after it, and no
+    rule over the bundle can predict the result (coderay-46b.17)."""
     bundle, stats = crawl(args) if crawled is None else crawled
     counts = {"files in the bundle": len(stats["files"]),
               # The note is sized from this set, so it needs a count and a list
@@ -119,7 +121,31 @@ def preview(args, crawled=None) -> Preview:
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
     elif significant_drop(len(stats["budget_cut"]), len(stats["files"])):
-        notes.append(drop_note(stats["budget_cut"], stats["freeable_chars"]))
+        include, exclude = pattern_flags(args)
+
+        def helps(pattern):
+            """Whether excluding this leaves the model with more than it has.
+
+            Measured rather than reasoned about: each layer takes an equal
+            share of what is left when its turn comes, so removing a layer
+            changes the arithmetic for every layer after it, and the freed
+            characters can buy fewer, larger files. One more crawl, no LLM
+            call and no network, on the estimate path only -- a real run
+            prints a pointer to this command rather than repeating the search
+            (PR #133 round 3)."""
+            _, after = build_bundle(args.repo_path, max_chars=args.codebase_budget,
+                                    include=include, exclude=[*exclude, pattern])
+            # Two conditions, because either alone can be satisfied by a trade
+            # that helps nobody. A cut file has to actually come back, since
+            # budget_cut also falls when the excluded files simply leave the
+            # pool; and the bundle may not end up smaller, since the freed
+            # characters can buy fewer, larger files. Equal is enough: swapping
+            # excluded files for cut ones at the same count is what the note
+            # offers.
+            rescued = set(stats["budget_cut"]) & set(after["files"])
+            return bool(rescued) and len(after["files"]) >= len(stats["files"])
+
+        notes.append(drop_note(stats["budget_cut"], stats["file_chars"], helps=helps))
     return {"counts": counts,
             "files": {"bundle": stats["files"],
                       "matched but not bundled": stats["dropped_files"],

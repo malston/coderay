@@ -147,11 +147,24 @@ CONVENTION_NOTE = (
     "Raise --codebase-budget, or point the command at a subdirectory, to change what goes in.")
 
 
-def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the bundle"):
+def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the bundle",
+              helps=None):
     """One note for a drop worth advising about, in whichever of four shapes
     the evidence supports: a pattern past both gates, a group that exists but
     is too small a share to help, groups that exist but all hold dropped files
     themselves, or no group of more than one file at all.
+
+    `helps` is an optional check a candidate must pass before it is offered:
+    it takes the pattern and answers whether excluding it would actually leave
+    the model with more than it has now. Where a crawler spends its budget as
+    one queue, that is guaranteed and no check is needed -- freeing characters
+    admits the next files waiting. backend does not: each layer takes an equal
+    share of what is left when its turn comes, so removing a layer changes the
+    arithmetic for every layer after it, and the freed characters can buy
+    fewer, larger files. No rule over the bundle can predict that, so backend
+    runs the crawl again with the candidate applied and compares. Measured
+    over generated repositories, the rule this replaced named eighteen
+    patterns of which seven helped (PR #133 round 3).
 
     `weights` is {included path: how much that file consumed}, so the caller
     decides what is being ranked: characters where the cap is a character
@@ -208,6 +221,8 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         # transformation that widened a pattern would land here (PR #133
         # review).
         if matching([printed], dropped):
+            continue
+        if helps is not None and not helps(printed):
             continue
         shown, share = printed, (chars / total) if total else 0
         break

@@ -171,6 +171,52 @@ def _refill_repo(tmp_path):
     return str(tmp_path)
 
 
+def test_the_advice_is_measured_not_predicted(tmp_path):
+    """PR #133 round 3. Each layer takes an equal share of what is left when its
+    turn comes, so removing a layer changes the arithmetic for every layer after
+    it, and freed characters can buy fewer, larger files. No rule over the
+    bundle can predict that. Here excluding the named directory would leave the
+    model with less than it started with, so nothing may be named.
+
+    Reviewer measurement over generated repositories: of eighteen patterns the
+    old rule named, seven helped and eleven freed nothing, four of those
+    shrinking the bundle outright."""
+    for d, n, total in (("middleware", 26, 630_500), ("models", 4, 66_500),
+                        ("routes", 30, 860_000)):
+        (tmp_path / d).mkdir(parents=True)
+        per = total // n
+        for i in range(n):
+            (tmp_path / d / f"f{i:02d}.py").write_text("x = 1\n" * (per // 6),
+                                                       encoding="utf-8")
+
+    result = backend.preview(_args(str(tmp_path), codebase_budget=300_000))
+
+    named = [n for n in result["notes"] if "--exclude" in n]
+    assert not named, f"named a pattern that leaves the model with less: {named}"
+
+
+def test_an_empty_file_does_not_disqualify_its_layer_from_the_advice(tmp_path):
+    """PR #133 round 3. A layer is left out of the advice when it holds a file
+    that would take back any room freed inside it. A file with no text takes
+    nothing back: build_bundle skips it however much room there is. Counting
+    it as a refill let one empty __init__.py in a routes/ directory suppress a
+    working recommendation and replace it with a false one."""
+    (tmp_path / "alpha" / "routes").mkdir(parents=True)
+    for i in range(20):
+        (tmp_path / "alpha" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
+                                                                    encoding="utf-8")
+    (tmp_path / "beta" / "routes").mkdir(parents=True)
+    for i in range(38):
+        (tmp_path / "beta" / "routes" / f"r{i:02d}.rb").write_text("y = 2\n" * 200,
+                                                                    encoding="utf-8")
+    (tmp_path / "beta" / "routes" / "__init__.py").write_text("", encoding="utf-8")
+
+    result = backend.preview(_args(str(tmp_path), codebase_budget=42_000))
+
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "alpha/**" in note, note
+
+
 def test_the_note_s_count_has_a_list_beside_it_that_equals_it(tmp_path):
     """PR #133 review. The note is sized from the budget's own cuts, and the
     preview published only the larger matched-but-not-bundled set, so a reader
