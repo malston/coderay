@@ -446,3 +446,19 @@ def test_build_bundle_records_the_size_of_each_bundled_file_and_no_other(tmp_pat
     assert stats["dropped_files"], "the sample kept everything; this tests the split"
     assert stats["file_chars"] == {
         rel: len(bc._block(bc.classify(rel), rel, files[rel])) for rel in stats["files"]}
+
+
+def test_file_chars_counts_a_file_the_round_robin_added_after_the_shares(tmp_path):
+    """PR #130 review. The equal per-layer shares leave budget unspent, and the
+    round-robin that follows can add a file set aside earlier. file_chars has to
+    be measured after that pass, or it misses what the round-robin spent."""
+    files = {f"app/routes/r{i}.py": "x" * 2000 for i in range(3)}
+    files["app/views/tiny.py"] = "def t(): pass\n"
+    repo = _repo(tmp_path, files)
+    bundle, stats = bc.build_bundle(repo, max_chars=5200)
+    routes = [rel for rel in stats["files"] if rel.startswith("app/routes/")]
+    assert len(routes) == 2, "the round-robin added no route; this tests nothing"
+    assert stats["dropped_files"], "the budget kept everything; this tests nothing"
+    assert set(stats["file_chars"]) == set(stats["files"])
+    header = bundle.index("\n===== LAYER ROUTE")
+    assert sum(stats["file_chars"].values()) == len(bundle) - header

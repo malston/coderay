@@ -216,6 +216,23 @@ def test_exclude_reaches_the_crawl_step(tmp_path, name):
     assert not any(f.endswith(".py") for f in filtered["included"])
 
 
+@pytest.mark.parametrize("flag,pattern", [("--include", "nothing/**"), ("--exclude", "**")])
+@pytest.mark.parametrize("name", TAKES_PATTERNS)
+def test_the_abort_note_names_the_patterns_that_left_nothing(tmp_path, name, flag, pattern):
+    """PR #130 review. The run path names the patterns when they left nothing;
+    this pins the preview path, which reaches the refusal separately (tour
+    through CRAWL_REFUSED, backend through its own empty_bundle_reason call).
+    An exclude alone has to be named too, not only an include."""
+    repo = _repo(tmp_path)
+
+    result = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo), flag, pattern]))
+
+    side = "include" if flag == "--include" else "exclude"
+    stops = [n for n in result["notes"] if n.startswith("A real run stops here:")]
+    assert stops, result["notes"]
+    assert f"{side}={[pattern]!r}" in stops[0], stops[0]
+
+
 @pytest.mark.parametrize("name", [n for n in ANALYSIS_NAMES if n not in TAKES_PATTERNS])
 def test_an_analysis_that_walks_nothing_refuses_the_pattern_flags(name):
     """A flag that parsed and filtered nothing would promise a narrower run than
