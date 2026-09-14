@@ -135,7 +135,9 @@ def recommend_excludes(file_chars, limit=3, avoid=()):
 
 
 # What to tell a user of an analysis that finds its files by convention rather
-# than by walking the repository. Silence would leave someone who just read a
+# than by walking the repository. It is printed past a significant drop by
+# each of the three, which is why the reason lives here rather than three
+# times beside them: silence would leave someone who just read a
 # large drop with nothing to act on, and naming --include/--exclude would tell
 # them to run a command that fails: architecture, interfaces and schema do not
 # declare those flags (coderay-0u7.1). The levers named here are the ones

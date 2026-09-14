@@ -178,8 +178,8 @@ def preview(args, crawled=None) -> Preview:
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["sdk_unavailable"])))
     elif significant_drop(len(stats["dropped_files"]), len(stats["files"])):
-        # Names the levers that do exist: no pattern flag reaches this crawl,
-        # so silence past a large drop leaves a reader nothing to act on.
+        # Sized from every dropped section, all of which the budget itself
+        # cut: an empty or unreadable config never became a section at all.
         notes.append(CONVENTION_NOTE)
     # This crawler does both: it cuts its assembled text mid-line, which the
     # truncation note above carries, and it leaves out whole sections, whose

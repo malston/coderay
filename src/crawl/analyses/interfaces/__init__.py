@@ -225,8 +225,6 @@ def preview(args, crawled=None) -> Preview:
     if not routes.strip():
         notes.append(aborts(NO_SURFACE))
     elif significant_drop(len(budget_cut), len(read)):
-        # Names the levers that do exist: no pattern flag reaches this crawl,
-        # so silence past a large drop leaves a reader nothing to act on.
         # Sized from the budget's own cuts, since an empty surface file stays
         # out at any budget (PR #133 review).
         notes.append(CONVENTION_NOTE)
