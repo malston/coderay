@@ -193,6 +193,18 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         # not the one recommend_excludes validated (Codex adversarial review).
         if matching([printed], weights) != matching([pattern], weights):
             continue
+        # Kept deliberately, though no input is known to reach it: `safe`
+        # already refused every candidate matching a dropped path, and the
+        # check above refuses a printable form that matches the weights
+        # differently. Both known ways printable can change a pattern --
+        # collapsing whitespace and truncating at 200 -- narrow it, so they
+        # change what it matches in `weights` first and the check above fires.
+        # Deleting this passes the suite. It stays because the pattern is built
+        # from a repository's own directory names, the reasoning above is a
+        # proof about two transformations rather than about `printable`, and
+        # the cost is one match against a list already in hand. Any third
+        # transformation that widened a pattern would land here (PR #133
+        # review).
         if matching([printed], dropped):
             continue
         shown, share = printed, (chars / total) if total else 0
