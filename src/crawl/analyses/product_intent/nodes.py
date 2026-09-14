@@ -106,7 +106,7 @@ class FetchRepo(Node):
         if stats["unreadable"]:
             print(f"  {stats['unreadable']} files could not be read (binary or unreadable) and were skipped")
         if stats["dropped"]:
-            if significant_drop(stats["dropped"], stats["included"] + stats["dropped"]):
+            if significant_drop(stats["dropped"], stats["included"]):
                 # The money for this run is already spent; the useful thing
                 # left to say is how to check before the next one, not a
                 # generic hint that arrives too late to act on (coderay-9d0.3).

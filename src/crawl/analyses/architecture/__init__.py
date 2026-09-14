@@ -177,8 +177,7 @@ def preview(args, crawled=None) -> Preview:
         notes.append("SDK import evidence was capped; more imports may exist than are counted.")
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["sdk_unavailable"])))
-    elif significant_drop(len(stats["dropped_files"]),
-                          len(stats["files"]) + len(stats["dropped_files"])):
+    elif significant_drop(len(stats["dropped_files"]), len(stats["files"])):
         # Names the levers that do exist: no pattern flag reaches this crawl,
         # so silence past a large drop leaves a reader nothing to act on.
         notes.append(CONVENTION_NOTE)

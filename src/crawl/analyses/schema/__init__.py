@@ -130,7 +130,7 @@ def preview(args, crawled=None) -> Preview:
         # --codebase-budget for it would be a lever that admits none of them
         # (PR #133 review).
         cut = schema["budget_cut"]
-        if significant_drop(len(cut), len(read) + len(cut)):
+        if significant_drop(len(cut), len(read)):
             # Names the levers that do exist: no pattern flag reaches this crawl,
             # so silence past a large drop leaves a reader nothing to act on.
             notes.append(CONVENTION_NOTE)

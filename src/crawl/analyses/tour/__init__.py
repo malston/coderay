@@ -106,7 +106,7 @@ def preview(args, crawled=None) -> Preview:
             f"{len(dropped):,} of {found:,} source files never reach the file-selection "
             f"prompt: it holds {len(previewed):,} at {PREVIEW_CHARS_PER_FILE:,} chars "
             "each. The model cannot pick a file it never saw.")
-    if significant_drop(len(dropped), found):
+    if significant_drop(len(dropped), len(previewed)):
         # One slot per file, because that is what the cap spends: every
         # manifest entry is capped at the same PREVIEW_CHARS_PER_FILE, so
         # ranking by characters would order the same groups while quoting a

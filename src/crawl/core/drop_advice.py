@@ -37,8 +37,16 @@ MIN_GROUP_SIZE = 2
 MEANINGFUL_SHARE = 0.05
 
 
-def significant_drop(dropped: int, readable: int) -> bool:
-    """Whether a drop is worth surfacing advice about."""
+def significant_drop(dropped: int, kept: int) -> bool:
+    """Whether a drop is worth surfacing advice about.
+
+    The share is of everything the crawl had to choose from, which is what
+    was kept plus what was dropped, so the total is computed here rather than
+    at each caller. Nine call sites each building it by hand is nine chances
+    to divide by the kept side alone, which reads high and fires the advice
+    on a drop that is not significant: 30 dropped against 100 kept is 23% of
+    the choice and 30% of the kept (PR #133 review)."""
+    readable = kept + dropped
     return readable > 0 and dropped >= SIGNIFICANT_FLOOR and dropped / readable >= SIGNIFICANT_SHARE
 
 

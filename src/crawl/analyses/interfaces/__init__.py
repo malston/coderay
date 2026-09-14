@@ -224,7 +224,7 @@ def preview(args, crawled=None) -> Preview:
                      "did not reach the bundle: empty, or past the budget.")
     if not routes.strip():
         notes.append(aborts(NO_SURFACE))
-    elif significant_drop(len(budget_cut), len(read) + len(budget_cut)):
+    elif significant_drop(len(budget_cut), len(read)):
         # Names the levers that do exist: no pattern flag reaches this crawl,
         # so silence past a large drop leaves a reader nothing to act on.
         # Sized from the budget's own cuts, since an empty surface file stays

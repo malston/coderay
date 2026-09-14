@@ -53,7 +53,7 @@ def preview(args, crawled=None) -> Preview:
         # The reason names the patterns that produced the empty bundle, so it
         # reads them off args rather than off the bundle it did not get.
         notes.append(aborts(no_source_reason(args.repo_path, *pattern_flags(args))))
-    elif significant_drop(len(stats["dropped_files"]), len(stats["files"]) + len(stats["dropped_files"])):
+    elif significant_drop(len(stats["dropped_files"]), len(stats["files"])):
         # Excluding an already-dropped file frees nothing -- bundle() never
         # spent budget on it. The only files whose exclusion frees room for
         # something currently dropped are files already IN the bundle, so the

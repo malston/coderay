@@ -253,7 +253,7 @@ class SmartCrawl(Node):
         # unconditionally before it can return, so a default here would turn
         # a rename into silence rather than an error (PR #133 review).
         never_seen = shared["preview_dropped_files"]
-        if significant_drop(len(never_seen), shared["source_files_found"]):
+        if significant_drop(len(never_seen), len(shared["previewed_files"])):
             print(f"  {len(never_seen)} files never reached the file-selection prompt. "
                   + drop_pointer("tour", root, budget,
                                  shared.get("include"), shared.get("exclude")))

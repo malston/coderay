@@ -12,13 +12,22 @@ def test_significant_drop_requires_both_share_and_floor():
     """A tiny repo dropping almost everything is not significant (below the
     floor); a huge repo dropping a small slice is not significant either
     (below the share). Both have to clear at once."""
-    assert significant_drop(dropped=3, readable=4) is False  # 75% share, under the 25-file floor
-    assert significant_drop(dropped=30, readable=2000) is False  # under the 25% share
-    assert significant_drop(dropped=25, readable=100) is True  # exactly 25%, exactly the floor
+    assert significant_drop(dropped=3, kept=1) is False  # 75% share, under the 25-file floor
+    assert significant_drop(dropped=30, kept=1970) is False  # under the 25% share
+    assert significant_drop(dropped=25, kept=75) is True  # exactly 25%, exactly the floor
+
+
+def test_significant_drop_divides_by_the_whole_choice_not_the_kept_side():
+    """The share is of everything the crawl had to choose from. Dividing by the
+    kept side alone reads high and fires the advice on a drop that is not
+    significant, and the caller cannot get it wrong because the total is not
+    the caller's to build (PR #133 review)."""
+    # 30 of 130 is 23%, under the share; 30 of 100 would be 30%, over it.
+    assert significant_drop(dropped=30, kept=100) is False
 
 
 def test_significant_drop_false_when_nothing_was_readable():
-    assert significant_drop(dropped=0, readable=0) is False
+    assert significant_drop(dropped=0, kept=0) is False
 
 
 def test_recommend_excludes_ranks_directories_by_total_chars_consumed():

@@ -112,8 +112,7 @@ def preview(args, crawled=None) -> Preview:
     notes = []
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
-    elif significant_drop(len(stats["budget_cut"]),
-                          len(stats["files"]) + len(stats["budget_cut"])):
+    elif significant_drop(len(stats["budget_cut"]), len(stats["files"])):
         notes.append(drop_note(stats["budget_cut"], stats["freeable_chars"]))
     return {"counts": counts,
             "files": {"bundle": stats["files"],
