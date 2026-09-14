@@ -510,6 +510,25 @@ def test_tour_preview_recommends_a_pattern_past_a_significant_cap_drop(tmp_path,
     assert "if it is not essential" in note
 
 
+def test_tour_preview_will_not_name_a_pattern_that_covers_the_dropped_files(tmp_path, monkeypatch):
+    """PR #133 review. Every file under one directory is the ordinary repository
+    shape, and there the only candidate covers the files the cap dropped.
+    Naming it would tell the reader to exclude the pool they are trying to get
+    files back into. The existing fixture uses disjoint directories, so it
+    never reaches this."""
+    repo = tmp_path / "one_tree"
+    (repo / "src").mkdir(parents=True)
+    for i in range(60):
+        (repo / "src" / f"m{i:03d}.py").write_text(f"M = {i}\n", encoding="utf-8")
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE", 100_000)  # fits 10 files
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    assert len(result["dropped"]) == 50, result["counts"]
+    assert not [n for n in result["notes"] if "--exclude" in n], result["notes"]
+    assert any("also hold the dropped files" in n for n in result["notes"]), result["notes"]
+
+
 def test_tour_preview_advises_nothing_when_the_cap_dropped_little(tmp_path, monkeypatch):
     """A real cap drop, but under the 25-file floor. A fixture that dropped
     nothing would pass even if the threshold check were a bare truth test."""
