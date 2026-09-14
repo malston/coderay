@@ -101,7 +101,13 @@ def preview(args, crawled=None) -> Preview:
     layer's sample cap, or one with no text, stays out at any budget
     (coderay-0u7.3)."""
     bundle, stats = crawl(args) if crawled is None else crawled
-    counts = {"files in the bundle": len(stats["files"])}
+    counts = {"files in the bundle": len(stats["files"]),
+              # The note is sized from this set, so it needs a count and a list
+              # of its own: a reader given only the larger matched-but-not-
+              # bundled group cannot tell which files the note means, and the
+              # preview contract says a count and its list cannot disagree
+              # (PR #133 review).
+              "files dropped by the budget": len(stats["budget_cut"])}
     counts.update({f"matched as {layer}": stats["counts"].get(layer, 0) for layer in LAYERS})
     notes = []
     if not bundle.strip():
@@ -110,7 +116,9 @@ def preview(args, crawled=None) -> Preview:
                           len(stats["files"]) + len(stats["budget_cut"])):
         notes.append(drop_note(stats["budget_cut"], stats["freeable_chars"]))
     return {"counts": counts,
-            "files": {"bundle": stats["files"], "matched but not bundled": stats["dropped_files"]},
+            "files": {"bundle": stats["files"],
+                      "matched but not bundled": stats["dropped_files"],
+                      "dropped by the budget": stats["budget_cut"]},
             "included": stats["files"], "dropped": stats["dropped_files"],
             "notes": notes}
 

@@ -171,6 +171,26 @@ def _refill_repo(tmp_path):
     return str(tmp_path)
 
 
+def test_the_note_s_count_has_a_list_beside_it_that_equals_it(tmp_path):
+    """PR #133 review. The note is sized from the budget's own cuts, and the
+    preview published only the larger matched-but-not-bundled set, so a reader
+    saw a list of one length and a note asserting another with no way to tell
+    which files it meant. The preview contract says a count and its list cannot
+    disagree."""
+    repo = _drop_repo(tmp_path)
+    # Twenty handlers against a sample cap of eighteen: two are out for the cap,
+    # not the budget, so the two sets genuinely differ here.
+    (tmp_path / "app" / "views").mkdir(parents=True)
+    for i in range(PER_LAYER_SAMPLE + 2):
+        (tmp_path / "app" / "views" / f"v{i:02d}.py").write_text("y = 2\n" * 5, encoding="utf-8")
+    result = backend.preview(_args(repo, codebase_budget=6_000))
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    cut = result["files"]["dropped by the budget"]
+    assert len(cut) < len(result["dropped"]), "this repo no longer separates the two sets"
+    assert f"{len(cut):,} files were dropped by the budget" in note, (note, len(cut))
+    assert result["counts"]["files dropped by the budget"] == len(cut)
+
+
 def test_preview_will_not_name_a_directory_whose_room_its_own_layer_takes_back(tmp_path):
     """coderay-46b.17. Each layer draws from its own queue, so room freed inside
     a layer goes to that layer's own waiting files, never to the layer the
