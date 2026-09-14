@@ -576,6 +576,46 @@ def test_schema_preview_notes_a_truncated_schema(tmp_path):
     assert any("truncated" in note for note in result["notes"])
 
 
+# coderay-0u7.3: architecture, interfaces and schema find their files by
+# convention and take no pattern flags. Silence past a large drop would leave a
+# reader with nothing to act on; naming --include/--exclude would tell them to
+# run a command that fails. The note names the levers that do exist.
+
+def _convention_drop_repo(tmp_path, rel_template, body, count=30):
+    repo = tmp_path / "wide_repo"
+    for i in range(count):
+        path = repo / rel_template.format(i=i)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    return repo
+
+
+@pytest.mark.parametrize("name,rel_template,body,budget", [
+    ("interfaces", "app{i:02d}/urls.py", "urlpatterns = [path('', index)]\n", 200),
+    ("schema", "app{i:02d}/models.py", "class User(Model):\n    name = CharField()\n", 200),
+    ("architecture", "k8s/dep{i:02d}.yaml",
+     "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n", 300),
+])
+def test_preview_names_the_levers_that_exist_when_no_pattern_flag_does(
+        tmp_path, name, rel_template, body, budget):
+    repo = _convention_drop_repo(tmp_path, rel_template, body)
+    result = ANALYSES[name].preview(
+        _parser_for(name).parse_args([str(repo), "--codebase-budget", str(budget)]))
+
+    assert result["included"], f"{name} read nothing; this tests the budget, not an abort"
+    assert len(result["dropped"]) >= 25, result["counts"]
+    note = next(n for n in result["notes"] if "--codebase-budget" in n)
+    assert "--include" not in note and "--exclude" not in note
+    assert "subdirectory" in note
+
+
+@pytest.mark.parametrize("name", ["interfaces", "schema", "architecture"])
+def test_preview_says_nothing_about_levers_when_the_budget_held(tmp_path, name):
+    repo = _repo(tmp_path)
+    result = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
+    assert not any("point the command at a subdirectory" in n for n in result["notes"])
+
+
 def test_git_history_labels_say_what_counts_as_bulk(tmp_path):
     """The two thresholds differ (10 files added, 5 deleted) and are hardcoded in
     the crawl, so the bare labels make two incomparable numbers look comparable."""

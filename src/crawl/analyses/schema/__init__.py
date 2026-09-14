@@ -10,6 +10,7 @@ from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
 from .schema_find import (SCHEMA_BUDGET, TRUNCATION_MARKER, find_migrations,
                           find_schema)
+from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .nodes import (FindSchema, SchemaTour, TraceFlows, TableDeepDive,
@@ -124,6 +125,11 @@ def preview(args, crawled=None) -> Preview:
                      "the model reads less than the whole file.")
     if read:
         notes.append(f"Schema read from {schema['path']} ({schema['kind']}).")
+        if significant_drop(len(schema["dropped"]), len(read) + len(schema["dropped"])):
+        # No pattern flag reaches this crawl, so silence past a large drop would
+        # leave a reader with nothing to act on. The note names what does work
+        # (coderay-0u7.3).
+            notes.append(CONVENTION_NOTE)
     else:
         notes.append(aborts(NO_SCHEMA))
     if mig_names and len(mig_names) < MIGRATION_FLOOR:

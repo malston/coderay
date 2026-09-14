@@ -11,6 +11,7 @@ from crawl.core.render import (
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
 from .routes_find import DEFAULT_MAX_CHARS, crawl_routes
+from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .nodes import (FindRoutes, ApiMenu, TraceActions, EndpointSequence,
@@ -223,6 +224,11 @@ def preview(args, crawled=None) -> Preview:
                      "did not reach the bundle: empty, or past the budget.")
     if not routes.strip():
         notes.append(aborts(NO_SURFACE))
+    elif significant_drop(len(dropped), len(found)):
+    # No pattern flag reaches this crawl, so silence past a large drop would
+    # leave a reader with nothing to act on. The note names what does work
+    # (coderay-0u7.3).
+        notes.append(CONVENTION_NOTE)
     return {"counts": {"surface files found": len(found), "surface files read": len(read)},
             "files": {"found": found, "read": read, "did not reach the bundle": dropped},
             "included": read, "dropped": dropped, "notes": notes}
