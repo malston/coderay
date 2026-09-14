@@ -166,3 +166,39 @@ def test_the_no_backend_message_names_the_patterns_that_left_nothing(tmp_path):
     (tmp_path / "app" / "urls.py").write_text("urlpatterns = []\n", encoding="utf-8")
     with pytest.raises(SystemExit, match=r"include=\['docs/\*\*'\], exclude=none"):
         n.BuildBundle().run({"repo_path": str(tmp_path), "include": ["docs/**"]})
+
+
+def test_build_bundle_points_a_spent_run_at_the_pre_flight_command(tmp_path, capsys):
+    """coderay-0u7.3. The money for this run is gone; the useful thing left to
+    say is how to check before the next one, with this run's own budget and
+    filters, not a generic hint that arrives too late to act on."""
+    (tmp_path / "app" / "routes").mkdir(parents=True)
+    for i in range(40):
+        (tmp_path / "app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
+                                                                  encoding="utf-8")
+    n.BuildBundle().run({"repo_path": str(tmp_path), "codebase_budget": 6_000,
+                         "exclude": ["vendor/**"]})
+    out = capsys.readouterr().out
+    assert "crawl estimate-token-usage backend " in out
+    assert "--codebase-budget 6000" in out
+    assert "--exclude 'vendor/**'" in out
+    assert out.rstrip().endswith("--verbose' before a real run to see which files "
+                                 "and get --exclude suggestions.")
+
+
+def test_build_bundle_does_not_point_at_a_drop_the_sample_cap_made(tmp_path, capsys):
+    """No pattern frees room for a file the per-layer sample kept out, so a
+    run whose only drops are sample-cap drops has nothing to point at."""
+    (tmp_path / "app" / "views").mkdir(parents=True)
+    for i in range(50):
+        (tmp_path / "app" / "views" / f"v{i:02d}.py").write_text(f"def v{i}(): pass\n",
+                                                                 encoding="utf-8")
+    n.BuildBundle().run({"repo_path": str(tmp_path)})
+    assert "estimate-token-usage" not in capsys.readouterr().out
+
+
+def test_build_bundle_says_nothing_about_excludes_when_the_budget_held(tmp_path, capsys):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "urls.py").write_text("urlpatterns = []\n", encoding="utf-8")
+    n.BuildBundle().run({"repo_path": str(tmp_path)})
+    assert "estimate-token-usage" not in capsys.readouterr().out

@@ -8,6 +8,7 @@ from crawl.core import OverviewNode
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
+from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, PER_LAYER_SAMPLE, build_bundle
@@ -92,13 +93,22 @@ def preview(args, crawled=None) -> Preview:
     count, never instead of it.
 
     `dropped` is those four outcomes as one set, not bucketed by reason: a user
-    steering the budget acts on which files missed it, not on why."""
+    steering the budget acts on which files missed it, not on why.
+
+    The --exclude advice counts only the budget's own cuts, which is a smaller
+    set. Excluding a bundled group frees characters, so it can bring back a
+    file the budget could not fit and nothing else: a file held out by its
+    layer's sample cap, or one with no text, stays out at any budget
+    (coderay-0u7.3)."""
     bundle, stats = crawl(args) if crawled is None else crawled
     counts = {"files in the bundle": len(stats["files"])}
     counts.update({f"matched as {layer}": stats["counts"].get(layer, 0) for layer in LAYERS})
     notes = []
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
+    elif significant_drop(len(stats["budget_cut"]),
+                          len(stats["files"]) + len(stats["budget_cut"])):
+        notes.append(drop_note(len(stats["budget_cut"]), stats["file_chars"]))
     return {"counts": counts,
             "files": {"bundle": stats["files"], "matched but not bundled": stats["dropped_files"]},
             "included": stats["files"], "dropped": stats["dropped_files"],

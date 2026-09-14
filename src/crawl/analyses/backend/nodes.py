@@ -13,6 +13,7 @@ from importlib import resources
 
 from pocketflow import Node
 
+from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns
 from crawl.core import call_llm, read_prompt, fill, extract_mermaid
 from . import backend_crawl as bc
@@ -67,6 +68,14 @@ class BuildBundle(Node):
         shared["bundle_files"] = stats["files"]
         print(f"  Bundle: {stats['included']} files ({len(bundle):,} chars). Layers — "
               + ", ".join(f"{k}:{c.get(k, 0)}" for k in bc.LAYERS))
+        repo, budget, include, exclude = prep_res
+        cut = stats["budget_cut"]
+        if cut and significant_drop(len(cut), stats["included"] + len(cut)):
+            # backend's crawl() calls build_bundle directly, so the estimate
+            # never reaches this node: the pointer has to live here or a real
+            # run says nothing (coderay-0u7.3).
+            print(f"  Dropped {len(cut)} files over the codebase budget. "
+                  + drop_pointer("backend", repo, budget, include, exclude))
 
 
 class Pipeline(Node):

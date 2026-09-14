@@ -5,6 +5,7 @@ import pytest
 
 from crawl.analyses import ANALYSES
 from crawl.analyses import backend
+from crawl.core.drop_advice import significant_drop
 from budget_cli import BAD_BUDGET_VALUES, assert_rejects_bad_budget, assert_rejects_bad_budget_env, parse_with_budget
 
 def test_backend_is_registered():
@@ -123,3 +124,57 @@ def test_overview_spec_name_matches_the_name_the_page_is_rendered_with(tmp_path,
     # "." is the shape that separates the two implementations: a naive
     # os.path.basename(repo_path) returns "." here, not the directory name.
     assert spec["name"] != os.path.basename(".")
+
+
+# coderay-0u7.3: past a significant budget cut, the preview names an --exclude
+# candidate grounded in the bundle, the same advice product-intent gives.
+
+def _drop_repo(tmp_path, count=40):
+    """A repo whose route layer is uncapped, so a small budget cuts whole
+    files rather than hitting the per-layer sample."""
+    (tmp_path / "app" / "routes").mkdir(parents=True)
+    for i in range(count):
+        (tmp_path / "app" / "routes" / f"r{i:02d}.py").write_text("x = 1\n" * 200,
+                                                                  encoding="utf-8")
+    return str(tmp_path)
+
+
+def _args(repo_path, codebase_budget, include=None, exclude=None):
+    return argparse.Namespace(repo_path=repo_path, include=include or [],
+                              exclude=exclude or [], codebase_budget=codebase_budget)
+
+
+def test_preview_recommends_a_pattern_when_the_budget_cut_a_large_share(tmp_path):
+    repo = _drop_repo(tmp_path)
+    result = backend.preview(_args(repo, codebase_budget=6_000))
+    assert len(result["dropped"]) >= 25, "the budget kept too much; this tests nothing"
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "app/**" in note
+    assert "% of what is in the bundle" in note
+    # Conditional, not a command: ranking is by size alone, so the top group
+    # can be the repo's real source.
+    assert "if it is not essential" in note
+
+
+def test_preview_says_nothing_extra_when_the_drop_is_small(tmp_path):
+    repo = _drop_repo(tmp_path, count=3)
+    result = backend.preview(_args(repo, codebase_budget=650_000))
+    assert result["dropped"] == []
+    assert not any("--exclude" in n for n in result["notes"])
+
+
+def test_preview_does_not_advise_on_a_drop_the_sample_cap_made(tmp_path):
+    """The per-layer sample is not a budget: no pattern frees room for a file
+    the cap kept out, so a note offering one would promise nothing."""
+    # Enough over the sample cap that the drop would clear both significance
+    # gates if it were counted, so the test fails if the note is sized from
+    # dropped_files instead of the budget's own cuts.
+    (tmp_path / "app" / "views").mkdir(parents=True)
+    for i in range(50):
+        (tmp_path / "app" / "views" / f"v{i:02d}.py").write_text(f"def v{i}(): pass\n",
+                                                                 encoding="utf-8")
+    result = backend.preview(_args(str(tmp_path), codebase_budget=650_000))
+    dropped, included = result["dropped"], result["included"]
+    assert significant_drop(len(dropped), len(included) + len(dropped)), \
+        "the sample cap did not drop a significant share; this tests nothing"
+    assert not any("--exclude" in n for n in result["notes"])
