@@ -244,15 +244,23 @@ def test_preview_will_not_name_a_directory_whose_room_its_own_layer_takes_back(t
     deliver, and following the advice leaves the cut count unchanged."""
     repo = _refill_repo(tmp_path)
     result = backend.preview(_args(repo, codebase_budget=30_000))
-    assert len(result["dropped"]) >= 25, "the budget kept too much; this tests nothing"
+    # Guard on the set the gate is sized from, not the larger matched-but-not-
+    # bundled one: 18 of those are handler files out for their layer's sample
+    # cap, which the gate never counts. Guarding on the wrong set let this pass
+    # with no note at all if the gate stopped firing (PR #133 round 3).
+    assert len(result["files"]["dropped by the budget"]) >= 25, result["counts"]
+    assert any("also hold the dropped files" in n for n in result["notes"]), result["notes"]
     named = [n for n in result["notes"] if "--exclude" in n]
     assert not named, f"named a directory its own layer would refill: {named}"
 
 
 def test_following_the_named_pattern_actually_reduces_the_cut(tmp_path):
-    """coderay-46b.17. The advice is only true if acting on it helps: every test
-    before this one checked the pattern avoids the cut files, which is a
-    different question from whether excluding it brings any of them back."""
+    """The advice is only true if acting on it helps: every test before this one
+    checked the pattern avoids the cut files, which is a different question
+    from whether excluding it brings any of them back. This fixture has one
+    uncapped layer, so it is the good case -- the pattern is named and it
+    works. The case where naming would be wrong is
+    test_the_advice_is_measured_not_predicted."""
     repo = _drop_repo(tmp_path)
     before = backend.preview(_args(repo, codebase_budget=6_000))
     note = next(n for n in before["notes"] if "--exclude" in n)

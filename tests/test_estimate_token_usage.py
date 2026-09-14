@@ -661,6 +661,34 @@ def test_preview_stays_silent_on_a_real_but_small_drop(
     assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
 
 
+def test_tour_preview_speaks_when_the_share_only_clears_against_the_whole_choice(
+        tmp_path, monkeypatch):
+    """PR #133 round 3. significant_drop takes the KEPT count and adds the
+    dropped side itself. A caller that passed the total instead would divide by
+    too much, so the share would read low and the note would go silent where it
+    was due. Every other fixture drops far more than a quarter, so both forms
+    agree on them. This one sits in the band between a quarter and a third,
+    where they disagree: 30 dropped of 105 is 28.6% of the whole choice and
+    22.2% if the dropped side is counted twice."""
+    repo = tmp_path / "band"
+    (repo / "src").mkdir(parents=True)
+    for i in range(105):
+        (repo / "src" / f"m{i:03d}.py").write_text(f"M = {i}\n", encoding="utf-8")
+    # 75 previewed, 30 dropped by the manifest cap: the cap is
+    # preview_budget // PREVIEW_CHARS_PER_FILE, so fixing the second at the
+    # budget's 75th share leaves room for exactly 75 entries.
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE",
+                        tour_nodes.PREVIEW_BUDGET // 75)
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    kept, dropped = len(result["included"]), len(result["dropped"])
+    assert dropped == 30 and kept == 75, result["counts"]
+    assert 0.25 <= dropped / (kept + dropped) < 0.333, "fixture left the band"
+    assert dropped / (kept + 2 * dropped) < 0.25, "the wrong divisor would still fire"
+    assert any("dropped by the budget" in n for n in result["notes"]), result["notes"]
+
+
 def test_interfaces_preview_does_not_name_the_budget_for_empty_surface_files(tmp_path):
     """PR #133 review. An empty route stub never reaches the bundle and no
     budget admits it, so the lever note must not be sized from it. The note

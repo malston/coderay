@@ -27,6 +27,11 @@ def test_significant_drop_divides_by_the_whole_choice_not_the_kept_side():
 
 
 def test_significant_drop_false_when_nothing_was_readable():
+    """The floor answers this on its own now: readable is kept + dropped, so it
+    cannot be zero once dropped has cleared 25. The `readable > 0` guard beside
+    it is dead, and deleting it passes the suite. Kept because the function is
+    public and a future caller may pass a pair this does not hold for (PR #133
+    round 3)."""
     assert significant_drop(dropped=0, kept=0) is False
 
 
@@ -338,7 +343,7 @@ def test_drop_note_blames_the_overlap_not_the_size_when_the_big_group_is_unsafe(
     contradicts what is on their screen. The true reason is that the large one
     would take the dropped files with it."""
     weights = {f"src/m{i:03d}.py": 150 for i in range(200)}
-    weights.update({f"misc/n{i}.txt": 142 for i in range(2)}) 
+    weights.update({f"misc/n{i}.txt": 142 for i in range(2)})
     dropped = [f"src/m{i:03d}.py" for i in range(200, 240)]
     note = drop_note(dropped, weights)
     assert "--exclude" not in note
