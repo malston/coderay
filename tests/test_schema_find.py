@@ -417,3 +417,17 @@ def test_find_schema_names_the_candidates_the_budget_itself_cut(tmp_path):
     found = sf.find_schema(_repo(tmp_path, files), budget=3_000)
     assert 0 < len(found["files"]) < 10, found["path"]
     assert found["budget_cut"] == found["dropped"], "every drop here is the budget's"
+
+
+def test_find_schema_names_the_budget_s_cuts_on_the_embedded_sql_path_too(tmp_path):
+    """PR #133 review. Both budget_cut tests above go through the models.py
+    branch. The Go branch reaches find_schema only when every file convention
+    has come up empty, and it returns its own budget_cut; zeroing that one
+    passed the whole suite, so a Go repository with a real budget cut would
+    print no note and nothing would show it."""
+    ddl = 'const s = `CREATE TABLE t%02d (id INT);\nCREATE INDEX i%02d ON t%02d (id);`\n'
+    files = {f"pkg{i:02d}/store.go": ddl % (i, i, i) for i in range(10)}
+    found = sf.find_schema(_repo(tmp_path, files), budget=400)
+    assert found["kind"] == "embedded-sql", found
+    assert 0 < len(found["files"]) < 10, found["path"]
+    assert found["budget_cut"] == found["dropped"], "every drop here is the budget's"
