@@ -129,9 +129,8 @@ def test_recommend_excludes_caps_the_result_at_the_limit():
 
 
 # ---- the note itself, shared by every analysis that can recommend a pattern
-# (coderay-0u7.3). product-intent's preview held the only copy; the three
-# branches and every correction the coderay-9d0.3 reviews produced now live
-# here so they are not re-learned per analysis.
+# (coderay-0u7.3). The four branches and every correction the coderay-9d0.3
+# reviews produced live here, so they are not re-learned per analysis.
 
 def _dropped(n):
     """n dropped paths no candidate pattern in these fixtures can match, so a
@@ -189,8 +188,8 @@ def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently
     weights = {"we\nird/x.py": 500, "we\nird/y.rb": 500}
     note = drop_note(_dropped(40), weights)
     assert "--exclude" not in note
-    # Suppression falls to the no-group wording, which is what product-intent
-    # has always done. The wording overstates the case -- a group did exist,
+    # Suppression falls to the no-group wording, the same wording product-intent
+    # uses. That overstates the case -- a group did exist,
     # its pattern was just not safe to print -- and that inaccuracy is filed
     # rather than fixed here, because this bead holds product-intent's
     # behavior fixed.
