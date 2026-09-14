@@ -7,7 +7,7 @@ from pocketflow import Flow
 from crawl.core import OverviewNode
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
-from crawl.core.text import codebase_budget_argument
+from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, PER_LAYER_SAMPLE, build_bundle
@@ -79,7 +79,9 @@ def crawl(args):
     """The crawl step, run once and projected two ways by preview and
     prompt_plan. Returns what build_bundle returns; the shape stays private to
     this analysis (coderay-lfd)."""
-    return build_bundle(args.repo_path, max_chars=args.codebase_budget)
+    include, exclude = pattern_flags(args)
+    return build_bundle(args.repo_path, max_chars=args.codebase_budget,
+                        include=include, exclude=exclude)
 
 
 def preview(args, crawled=None) -> Preview:
@@ -96,7 +98,7 @@ def preview(args, crawled=None) -> Preview:
     counts.update({f"matched as {layer}": stats["counts"].get(layer, 0) for layer in LAYERS})
     notes = []
     if not bundle.strip():
-        notes.append(aborts(empty_bundle_reason(stats["counts"])))
+        notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
     return {"counts": counts,
             "files": {"bundle": stats["files"], "matched but not bundled": stats["dropped_files"]},
             "included": stats["files"], "dropped": stats["dropped_files"],
@@ -105,7 +107,9 @@ def preview(args, crawled=None) -> Preview:
 
 
 def init_shared(args):
-    return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget}
+    include, exclude = pattern_flags(args)
+    return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget,
+            "include": include, "exclude": exclude}
 
 def build_flow():
     bundle, pipeline = BuildBundle(), Pipeline()
@@ -132,6 +136,7 @@ def overview_spec(shared):
     }
 
 def add_arguments(parser) -> None:
+    add_pattern_arguments(parser)
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
 
 

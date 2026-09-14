@@ -7,12 +7,12 @@ from crawl.analyses.tour.nodes import Analyze, ExtractGraph, PipelineState, Rela
 
 def test_pipeline_state_documents_every_key_the_nodes_use():
     expected = {
-        "repo_path", "instructions",
+        "repo_path", "instructions", "include", "exclude",
         "preview_budget", "target_files", "codebase_budget", "chapter_context_window",
         # Written by SmartCrawl.prep. previewed_files has been in sent() and the
         # manifest since coderay-3eu without ever being declared here;
         # source_files_found joins it for the pre-flight preview.
-        "previewed_files", "source_files_found",
+        "previewed_files", "source_files_found", "preview_file_chars",
         "codebase", "selected_files", "selection_reasoning",
         "symbol_graph",
         "summary", "abstractions", "order",
@@ -429,3 +429,42 @@ def test_smart_crawl_records_the_files_whose_previews_it_sent(tmp_path):
     SmartCrawl().prep(shared)
     assert len(shared["previewed_files"]) == 5
     assert all(f.startswith("file_") and "/" not in f for f in shared["previewed_files"])
+
+
+def test_smart_crawl_honors_include_and_exclude(tmp_path):
+    """coderay-0u7.2: the patterns narrow the pool the model may pick from, and
+    source_files_found counts what survived them."""
+    _make_files(tmp_path, count=4, size=100)
+    (tmp_path / "extra").mkdir()
+    (tmp_path / "extra" / "lib.py").write_text("y" * 100)
+
+    excluded = {"repo_path": str(tmp_path), "exclude": ["extra/**"]}
+    SmartCrawl().prep(excluded)
+    assert excluded["source_files_found"] == 4
+    assert "extra/lib.py" not in excluded["previewed_files"]
+
+    only = {"repo_path": str(tmp_path), "include": ["extra/**"]}
+    SmartCrawl().prep(only)
+    assert only["previewed_files"] == ["extra/lib.py"]
+
+
+def test_smart_crawl_records_each_previewed_files_share_of_the_manifest(tmp_path):
+    """coderay-0u7.2. Only a previewed file cost the manifest anything, and a
+    short file costs less than PREVIEW_CHARS_PER_FILE, so each entry is measured
+    rather than assumed."""
+    _make_files(tmp_path, count=10)
+    (tmp_path / "a_short.py").write_text("x")
+    shared = {"repo_path": str(tmp_path), "preview_budget": 4000}
+    SmartCrawl().prep(shared)
+    sizes = shared["preview_file_chars"]
+    assert shared["preview_dropped_files"], "the cap kept everything; this tests the split"
+    assert list(sizes) == shared["previewed_files"]
+    assert sizes["a_short.py"] < sizes["file_0.py"]
+    # The manifest joins its entries with one newline each.
+    assert sum(sizes.values()) + len(sizes) - 1 == shared["preview_manifest_chars"]
+
+
+def test_smart_crawl_refusal_names_the_patterns_that_left_nothing(tmp_path):
+    _make_files(tmp_path, count=2, size=10)
+    with pytest.raises(SystemExit, match=r"include=\['docs/\*\*'\], exclude=none"):
+        SmartCrawl().prep({"repo_path": str(tmp_path), "include": ["docs/**"]})

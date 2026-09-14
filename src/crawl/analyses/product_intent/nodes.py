@@ -22,6 +22,7 @@ from pocketflow import Node
 
 from crawl.core import call_llm, fill, list_files, read_prompt, safe_read, yaml_call
 from crawl.core.render import printable
+from crawl.core.text import describe_patterns
 from crawl.core.drop_advice import significant_drop
 
 PROMPTS_DIR = resources.files("crawl.analyses.product_intent") / "prompts"
@@ -89,7 +90,7 @@ def no_source_reason(repo_path, include, exclude):
     """Why a product-intent crawl came back with nothing to send. Shared with
     this analysis's preview(), so the pre-flight report and the run agree."""
     return (f"No source found under {repo_path} "
-            f"(include={include or 'all'}, exclude={exclude or 'none'}). "
+            f"({describe_patterns(include, exclude)}). "
             "Nothing to read a product story from.")
 
 

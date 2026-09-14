@@ -197,17 +197,31 @@ def test_codebase_budget_reaches_the_crawl_step(tmp_path):
     assert tiny["counts"]["files in the bundle"] < generous["counts"]["files in the bundle"]
 
 
-def test_exclude_reaches_the_crawl_step(tmp_path):
-    """product-intent's own --exclude, honored the same way --codebase-budget is."""
+# The analyses that take --include/--exclude: the three whose crawl walks the
+# repository through list_files (coderay-0u7.1). The other four find their
+# files by convention, so there is no walk for a pattern to narrow.
+TAKES_PATTERNS = ["backend", "product-intent", "tour"]
+
+
+@pytest.mark.parametrize("name", TAKES_PATTERNS)
+def test_exclude_reaches_the_crawl_step(tmp_path, name):
+    """--exclude, honored the same way --codebase-budget is."""
     repo = _repo(tmp_path)
-    parser = _parser_for("product-intent")
+    parser = _parser_for(name)
 
-    everything = ANALYSES["product-intent"].preview(parser.parse_args([str(repo)]))
-    filtered = ANALYSES["product-intent"].preview(
-        parser.parse_args([str(repo), "--exclude", "*.py"]))
+    everything = ANALYSES[name].preview(parser.parse_args([str(repo)]))
+    filtered = ANALYSES[name].preview(parser.parse_args([str(repo), "--exclude", "*.py"]))
 
-    assert filtered["counts"]["files in the bundle"] < everything["counts"]["files in the bundle"]
-    assert not any(f.endswith(".py") for f in filtered["files"]["bundle"])
+    assert len(filtered["included"]) < len(everything["included"])
+    assert not any(f.endswith(".py") for f in filtered["included"])
+
+
+@pytest.mark.parametrize("name", [n for n in ANALYSIS_NAMES if n not in TAKES_PATTERNS])
+def test_an_analysis_that_walks_nothing_refuses_the_pattern_flags(name):
+    """A flag that parsed and filtered nothing would promise a narrower run than
+    the one that happens."""
+    with pytest.raises(SystemExit):
+        _parser_for(name).parse_args(["repo", "--exclude", "*.py"])
 
 
 def test_schema_override_reaches_the_crawl_step(tmp_path):
@@ -580,17 +594,20 @@ def test_estimate_token_usage_prices_the_run(tmp_path):
     assert "output tokens" in result.stdout.lower()
 
 
-def test_analysis_flags_reach_the_crawl_step_through_the_cli(tmp_path):
+@pytest.mark.parametrize("name", TAKES_PATTERNS)
+def test_analysis_flags_reach_the_crawl_step_through_the_cli(tmp_path, name):
     """Every other flag test builds its own parser and never touches cli.py, so
     the `analysis.add_arguments(sub)` line itself goes unpinned."""
     repo = _repo(tmp_path)
     run = lambda *extra: subprocess.run(
-        [sys.executable, "-m", "crawl.cli", "estimate-token-usage", "product-intent",
+        [sys.executable, "-m", "crawl.cli", "estimate-token-usage", name,
          str(repo), *extra],
         capture_output=True, text=True, env=_env(tmp_path), check=True).stdout
 
-    assert run() != run("--codebase-budget", "1")
-    assert run() != run("--exclude", "*.py")
+    if name != "tour":
+        # tour's file preview is sized by preview_budget, which no flag sets.
+        assert run() != run("--codebase-budget", "1")
+    assert run() != run("--exclude", "app/models.py")
 
 
 def test_git_history_flags_parse_but_do_not_change_the_crawl(tmp_path):
@@ -628,14 +645,14 @@ def test_git_history_flags_do_change_the_estimate_under_those_counts(tmp_path):
     assert estimate() != estimate("--profile-diff-chars", "50000", "--max-graves", "50")
 
 
-def test_product_intent_include_reaches_the_crawl_step(tmp_path):
+@pytest.mark.parametrize("name", TAKES_PATTERNS)
+def test_include_reaches_the_crawl_step(tmp_path, name):
     repo = _repo(tmp_path)
-    parser = _parser_for("product-intent")
+    parser = _parser_for(name)
 
-    only_json = ANALYSES["product-intent"].preview(
-        parser.parse_args([str(repo), "--include", "*.json"]))
+    only_urls = ANALYSES[name].preview(parser.parse_args([str(repo), "--include", "app/urls.py"]))
 
-    assert only_json["files"]["bundle"] == ["package.json"]
+    assert only_urls["included"] == ["app/urls.py"]
 
 
 # ------------------------------------------------------------------ invariants

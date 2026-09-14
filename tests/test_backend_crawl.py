@@ -142,6 +142,7 @@ def test_build_bundle_returns_an_empty_bundle_for_a_repo_with_no_backend(tmp_pat
     bundle, stats = bc.build_bundle(repo)
     assert stats["counts"] == {}
     assert stats["included"] == 0
+    assert stats["file_chars"] == {}
 
 
 def test_build_bundle_caps_total_size(tmp_path):
@@ -285,7 +286,9 @@ def test_build_bundle_samples_from_readable_files_not_from_the_first_n_paths(tmp
     repo = _repo(tmp_path, files)
     bundle, stats = bc.build_bundle(repo)
     assert stats == {"counts": {"handler": 19}, "included": 1, "files": ["app/views/zeta.py"],
-                     "dropped_files": [f"app/views/a{i:02d}.py" for i in range(18)]}
+                     "dropped_files": [f"app/views/a{i:02d}.py" for i in range(18)],
+                     "file_chars": {"app/views/zeta.py": len(
+                         bc._block("handler", "app/views/zeta.py", "def z(): pass\n"))}}
     assert "app/views/zeta.py" in bundle
 
 
@@ -412,3 +415,34 @@ def test_build_bundle_lists_exactly_the_files_whose_text_reached_it(tmp_path):
     headers = re.findall(r"^===== LAYER [A-Z]+: (\S+) =====$", bundle, re.M)
     assert headers and sorted(stats["files"]) == sorted(headers)
     assert "app/views/message.py" not in stats["files"]
+
+
+def test_build_bundle_honors_include_and_exclude(tmp_path):
+    """coderay-0u7.2: the patterns reach list_files, so a filtered file leaves
+    the layer counts as well as the bundle."""
+    repo = _repo(tmp_path, {
+        "app/urls.py": "urlpatterns = []\n",
+        "app/views/message.py": "def send(): pass\n",
+        "legacy/models.py": "class Old: pass\n",
+    })
+    _bundle, excluded = bc.build_bundle(repo, exclude=["legacy/**"])
+    assert excluded["counts"] == {"route": 1, "handler": 1}
+    assert "legacy/models.py" not in excluded["files"] + excluded["dropped_files"]
+
+    _bundle, only = bc.build_bundle(repo, include=["app/views/**"])
+    assert only["counts"] == {"handler": 1}
+    assert only["files"] == ["app/views/message.py"]
+
+
+def test_build_bundle_records_the_size_of_each_bundled_file_and_no_other(tmp_path):
+    """coderay-0u7.2. An --exclude recommendation has to rest on what a file
+    cost the bundle, so the sizes are recorded after sampling: a file the sample
+    left out spent nothing, and counting it would name a pattern that frees no
+    room."""
+    files = {f"app/views/v{i:02d}.py": f"def v{i}(): pass\n" for i in range(5)}
+    files["app/urls.py"] = "urlpatterns = []\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, per_layer_sample=2)
+    assert stats["dropped_files"], "the sample kept everything; this tests the split"
+    assert stats["file_chars"] == {
+        rel: len(bc._block(bc.classify(rel), rel, files[rel])) for rel in stats["files"]}

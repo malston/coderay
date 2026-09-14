@@ -146,3 +146,23 @@ def test_sent_names_the_files_the_bundle_carried(tmp_path):
     shared = {"repo_path": str(tmp_path)}
     n.BuildBundle().run(shared)
     assert sorted(backend.sent(shared)["files"]) == ["app/models.py", "app/urls.py"]
+
+
+def test_build_bundle_honors_the_patterns_a_run_was_given(tmp_path):
+    """coderay-0u7.2: a real run reads --include/--exclude off shared, not just
+    the preview."""
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "urls.py").write_text("urlpatterns = []\n", encoding="utf-8")
+    (tmp_path / "app" / "models.py").write_text("class User: pass\n", encoding="utf-8")
+    shared = {"repo_path": str(tmp_path), "exclude": ["app/models.py"]}
+    n.BuildBundle().run(shared)
+    assert shared["bundle_files"] == ["app/urls.py"]
+
+
+def test_the_no_backend_message_names_the_patterns_that_left_nothing(tmp_path):
+    """A pattern that matched nothing must not read as a repo with no backend
+    and nothing more: the user's own flag is the likelier cause."""
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "urls.py").write_text("urlpatterns = []\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"include=\['docs/\*\*'\], exclude=none"):
+        n.BuildBundle().run({"repo_path": str(tmp_path), "include": ["docs/**"]})

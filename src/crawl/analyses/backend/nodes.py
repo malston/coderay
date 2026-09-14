@@ -13,6 +13,7 @@ from importlib import resources
 
 from pocketflow import Node
 
+from crawl.core.text import describe_patterns
 from crawl.core import call_llm, read_prompt, fill, extract_mermaid
 from . import backend_crawl as bc
 
@@ -22,7 +23,7 @@ def load_prompt(name):
     return read_prompt(PROMPTS_DIR, name)
 
 
-def empty_bundle_reason(counts):
+def empty_bundle_reason(counts, include=None, exclude=None):
     """Why a backend crawl came back with nothing to send. Shared with this
     analysis's preview(), so the pre-flight report and the run agree."""
     if counts:
@@ -31,8 +32,11 @@ def empty_bundle_reason(counts):
         # coderay-q2r.57).
         found = ", ".join(f"{v} file{'s' if v != 1 else ''} in {k}" for k, v in sorted(counts.items()))
         return f"Found {found}, but none had readable text: each is empty, unreadable or not UTF-8."
-    return ("No backend source found (no routes/views/models). This analysis "
-            "expects a server-side backend (Django, Express, Rails, FastAPI, Go net/http, …).")
+    reason = ("No backend source found (no routes/views/models). This analysis "
+              "expects a server-side backend (Django, Express, Rails, FastAPI, Go net/http, …).")
+    if include or exclude:
+        reason += f" The crawl ran with {describe_patterns(include, exclude)}."
+    return reason
 
 
 class BuildBundle(Node):
@@ -42,17 +46,19 @@ class BuildBundle(Node):
     before any paid call when nothing matched. Writes `codebase`, `layer_counts`
     and `bundle_files`."""
     def prep(self, shared):
-        return shared["repo_path"], shared.get("codebase_budget", bc.DEFAULT_MAX_CHARS)
+        return (shared["repo_path"], shared.get("codebase_budget", bc.DEFAULT_MAX_CHARS),
+                shared.get("include") or None, shared.get("exclude") or None)
 
     def exec(self, ctx):
-        repo, budget = ctx
-        return bc.build_bundle(repo, max_chars=budget)
+        repo, budget, include, exclude = ctx
+        return bc.build_bundle(repo, max_chars=budget, include=include, exclude=exclude)
 
     def post(self, shared, prep_res, exec_res):
         bundle, stats = exec_res
         c = stats["counts"]
         if not bundle.strip():
-            why = empty_bundle_reason(c)
+            _repo, _budget, include, exclude = prep_res
+            why = empty_bundle_reason(c, include, exclude)
             # SystemExit, not assert: python -O strips asserts, and three paid
             # passes would run over nothing (coderay-q2r.50).
             raise SystemExit(why)

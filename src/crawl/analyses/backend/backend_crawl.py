@@ -106,7 +106,8 @@ DEFAULT_MAX_CHARS = 650_000
 # and the rest of the budget is better spent on the layers it has not seen.
 PER_LAYER_SAMPLE = 18
 
-def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_SAMPLE):
+def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_SAMPLE,
+                 include=None, exclude=None):
     files_by_layer = {k: [] for k in LAYERS}
     counts = Counter()
     # list_files carries the repo containment and credential-name checks every
@@ -114,7 +115,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # backend's own source set because list_files applies them to a symlink's
     # target name too: with the defaults, `app/urls.py -> ../notes.md` would
     # pass and classify() would file the link as a route.
-    for path in list_files(repo, keep_ext=SRC_EXT, skip_dirs=SKIP_DIRS, keep_names=frozenset()):
+    for path in list_files(repo, keep_ext=SRC_EXT, skip_dirs=SKIP_DIRS, keep_names=frozenset(),
+                           include=include or None, exclude=exclude or None):
         rel = os.path.relpath(path, repo)
         layer = classify(rel)
         if layer:
@@ -187,6 +189,10 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     ordered = [(rel, block) for layer in BUNDLE_ORDER for _rank, rel, block in sorted(chosen[layer])]
     parts = [header] + [block for _rel, block in ordered]
     files = [rel for rel, _block in ordered]  # what left the machine (coderay-3eu)
+    # Measured here, after sampling and the budget, because only a bundled file
+    # spent anything: an --exclude recommendation grounded in a file the sample
+    # left out would free no room (coderay-0u7.2).
+    file_chars = {rel: len(block) for rel, block in ordered}
     # A file can match a layer and still not reach the bundle: empty, unreadable,
     # past the budget, or past its layer's sample cap. They are named as one set
     # rather than bucketed by reason -- the user steers the budget, not the
@@ -198,7 +204,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     if not files:
         # The counts header alone tells the model nothing it can read a backend
         # from, and a truthy bundle hides "found nothing" from the caller.
-        return "", {"counts": dict(counts), "included": 0, "files": [], "dropped_files": dropped}
+        return "", {"counts": dict(counts), "included": 0, "files": [], "dropped_files": dropped,
+                    "file_chars": {}}
 
     return "".join(parts), {"counts": dict(counts), "included": len(files), "files": files,
-                            "dropped_files": dropped}
+                            "dropped_files": dropped, "file_chars": file_chars}

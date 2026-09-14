@@ -53,3 +53,28 @@ def codebase_budget_argument(default):
         "help": ("characters of selected source sent to the model. Default: the "
                   f"CODEBASE_BUDGET environment variable, else {default:,}"),
     }
+
+
+def add_pattern_arguments(parser):
+    """--include and --exclude, for an analysis whose crawl walks the repository
+    through list_files. Declared once so every analysis that takes them words
+    them the same way."""
+    parser.add_argument("--include", action="append", default=[],
+                        help=".gitignore-style pattern: keep only matching "
+                             "paths. Repeatable.")
+    parser.add_argument("--exclude", action="append", default=[],
+                        help=".gitignore-style pattern: drop matching paths. "
+                             "Repeatable.")
+
+
+def pattern_flags(args):
+    """The --include/--exclude patterns, as lists. `getattr` because the real run
+    and the estimate build args from different parsers."""
+    return (list(getattr(args, "include", []) or []),
+            list(getattr(args, "exclude", []) or []))
+
+
+def describe_patterns(include, exclude):
+    """The patterns a crawl ran with, for a message explaining why it found
+    nothing: a pattern that matched nothing is the likelier cause."""
+    return f"include={include or 'all'}, exclude={exclude or 'none'}"
