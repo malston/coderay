@@ -242,6 +242,11 @@ def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude
     else and can show no significant drop at all (Codex adversarial review).
     Shell-quoted, so a path or pattern holding a space or a quote survives
     being pasted.
+
+    On tour the budget is carried to reproduce the run rather than because it
+    caused the drop: tour's drop is the manifest cap, which --codebase-budget
+    does not reach. The patterns are the lever there, and they are carried too
+    (PR #133 review).
     """
     argv = ["crawl", "estimate-token-usage", analysis, repo_path,
             "--codebase-budget", str(codebase_budget)]
