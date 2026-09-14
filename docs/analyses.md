@@ -36,31 +36,7 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 
 ### How the tour runs
 
-```mermaid
-%%{init: {"flowchart": {"wrappingWidth": 420}}}%%
-flowchart TD
-    repo[("target repository")]
-    crawl["<b>SmartCrawl</b> &nbsp;·&nbsp; asks the model which ~0.1-2% of files matter"]
-    extract["<b>ExtractGraph</b> &nbsp;·&nbsp; parses their imports into symbol_graph, no model call"]
-    analyze["<b>Analyze</b> &nbsp;·&nbsp; names 5-10 abstractions and a learning order"]
-    relate["<b>Relate</b> &nbsp;·&nbsp; draws the edges, each EXTRACTED from an import or INFERRED"]
-    write["<b>WriteChapters</b> &nbsp;·&nbsp; one chapter at a time, prior chapters as context"]
-    out[("index.html + one file per chapter")]
-
-    repo -->|"every source file, 800 chars each"| crawl
-    crawl -->|"the selected files, whole"| extract
-    extract -->|"files + symbol_graph"| analyze
-    analyze -->|"abstractions + order"| relate
-    relate -->|"relationships"| write
-    write --> out
-
-    classDef llm fill:#ede9fe,stroke:#6d28d9,color:#111
-    classDef local fill:#e5e7eb,stroke:#4b5563,color:#111,stroke-dasharray:4 3
-    classDef io fill:#fff,stroke:#9ca3af,color:#111
-    class crawl,analyze,relate,write llm
-    class extract local
-    class repo,out io
-```
+![How the tour runs](images/tour-flow.svg)
 
 Purple boxes call the model once each, WriteChapters once per chapter; the dashed gray box does not call it at all. The labels on the arrows are what each node hands to the next through `shared`.
 
