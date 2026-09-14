@@ -108,7 +108,7 @@ def preview(args, crawled=None) -> Preview:
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
     elif significant_drop(len(stats["budget_cut"]),
                           len(stats["files"]) + len(stats["budget_cut"])):
-        notes.append(drop_note(stats["budget_cut"], stats["file_chars"]))
+        notes.append(drop_note(stats["budget_cut"], stats["freeable_chars"]))
     return {"counts": counts,
             "files": {"bundle": stats["files"], "matched but not bundled": stats["dropped_files"]},
             "included": stats["files"], "dropped": stats["dropped_files"],

@@ -229,12 +229,32 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
             held = held[:room - len(chosen[layer])]
         budget_cut += held
 
+    # Characters an --exclude could actually give back to a cut file. Each layer
+    # fills from its own queue, so room freed inside a layer goes to that
+    # layer's own waiting files before it goes anywhere else. Where a layer
+    # holds a file that is out for a reason the budget did not cause -- its
+    # sample cap, or no text -- excluding anything in that layer hands the room
+    # straight to that file and the cut layer gains nothing. Two equally sized
+    # handler directories are the ordinary case: drop one and the other takes
+    # the same characters, while the route files the budget cut stay out
+    # (coderay-46b.17). Such a layer's files are left out of the weights, so no
+    # pattern can be built from them.
+    cut = set(budget_cut)
+    refills = {layer for layer in BUNDLE_ORDER
+               if any(rel not in cut for rel in files_by_layer[layer] if rel not in bundled)}
+    layer_of = {rel: layer for layer in BUNDLE_ORDER
+                for _rank, rel, _block in chosen[layer]}
+    freeable_chars = {rel: n for rel, n in file_chars.items()
+                      if layer_of[rel] not in refills}
+
     if not files:
         # The counts header alone tells the model nothing it can read a backend
         # from, and a truthy bundle hides "found nothing" from the caller.
         return "", {"counts": dict(counts), "included": 0, "files": [], "dropped_files": dropped,
-                    "file_chars": {}, "budget_cut": sorted(budget_cut)}
+                    "file_chars": {}, "freeable_chars": {},
+                    "budget_cut": sorted(budget_cut)}
 
     return "".join(parts), {"counts": dict(counts), "included": len(files), "files": files,
                             "dropped_files": dropped, "file_chars": file_chars,
+                            "freeable_chars": freeable_chars,
                             "budget_cut": sorted(budget_cut)}

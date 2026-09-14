@@ -5,6 +5,7 @@ import pytest
 
 from crawl.analyses import ANALYSES
 from crawl.analyses import backend
+from crawl.analyses.backend.backend_crawl import PER_LAYER_SAMPLE
 from crawl.core.drop_advice import significant_drop
 from budget_cli import BAD_BUDGET_VALUES, assert_rejects_bad_budget, assert_rejects_bad_budget_env, parse_with_budget
 
@@ -148,6 +149,52 @@ def _drop_repo(tmp_path, count=40):
 def _args(repo_path, codebase_budget, include=None, exclude=None):
     return argparse.Namespace(repo_path=repo_path, include=include or [],
                               exclude=exclude or [], codebase_budget=codebase_budget)
+
+
+def _refill_repo(tmp_path):
+    """Two handler directories of equal size, and a route layer the budget cuts.
+
+    The handler layer fills to its sample cap from either directory alone, so
+    excluding one lets the other take the same characters and the cut route
+    files stay out. Any pattern aimed at a handler directory here frees
+    nothing (coderay-46b.17).
+    """
+    (tmp_path / "zzz_app" / "routes").mkdir(parents=True)
+    for i in range(40):
+        (tmp_path / "zzz_app" / "routes" / f"r{i:02d}.py").write_text(
+            "# route\n" + "x = 1\n" * 250, encoding="utf-8")
+    for d in ("aaa_lib", "mmm_core"):
+        (tmp_path / d / "views").mkdir(parents=True)
+        for i in range(PER_LAYER_SAMPLE):
+            (tmp_path / d / "views" / f"v{i:02d}.py").write_text(
+                "# handler\n" + "y = 2\n" * 59, encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_preview_will_not_name_a_directory_whose_room_its_own_layer_takes_back(tmp_path):
+    """coderay-46b.17. Each layer draws from its own queue, so room freed inside
+    a layer goes to that layer's own waiting files, never to the layer the
+    budget cut. Naming such a directory promises room the exclusion cannot
+    deliver, and following the advice leaves the cut count unchanged."""
+    repo = _refill_repo(tmp_path)
+    result = backend.preview(_args(repo, codebase_budget=30_000))
+    assert len(result["dropped"]) >= 25, "the budget kept too much; this tests nothing"
+    named = [n for n in result["notes"] if "--exclude" in n]
+    assert not named, f"named a directory its own layer would refill: {named}"
+
+
+def test_following_the_named_pattern_actually_reduces_the_cut(tmp_path):
+    """coderay-46b.17. The advice is only true if acting on it helps: every test
+    before this one checked the pattern avoids the cut files, which is a
+    different question from whether excluding it brings any of them back."""
+    repo = _drop_repo(tmp_path)
+    before = backend.preview(_args(repo, codebase_budget=6_000))
+    note = next(n for n in before["notes"] if "--exclude" in n)
+    assert "aaa_lib/**" in note, note
+    after = backend.preview(_args(repo, codebase_budget=6_000, exclude=["aaa_lib/**"]))
+    assert len(after["dropped"]) < len(before["dropped"]), (
+        f"excluding the named pattern freed nothing: {len(before['dropped'])} "
+        f"cut before, {len(after['dropped'])} after")
 
 
 def test_preview_recommends_a_pattern_when_the_budget_cut_a_large_share(tmp_path):
