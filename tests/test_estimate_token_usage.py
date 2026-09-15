@@ -474,6 +474,77 @@ def test_tour_preview_notes_the_files_the_model_will_never_see(tmp_path, monkeyp
     assert any("never reach" in note for note in result["notes"])
 
 
+def test_tour_preview_recommends_a_pattern_past_a_significant_cap_drop(tmp_path, monkeypatch):
+    """coderay-0u7.3. The manifest cap is a file-count cap, so the note ranks
+    by file count and says what it is measuring: the pool the model may pick
+    from, not a bundle. --include/--exclude narrow that pool, so the advice is
+    actionable on tour."""
+    # Eight small files in aaa/ and two large ones in bbb/ are what the cap
+    # admits, so counting slots and counting characters disagree: aaa/ is 80%
+    # of the slots and a fraction of a percent of the characters. The
+    # percentage the note quotes has to be the one the cap actually spends.
+    # Two extensions, so the directory is the candidate rather than an
+    # extension pattern covering everything.
+    repo = tmp_path / "wide_repo"
+    (repo / "aaa").mkdir(parents=True)
+    for i in range(8):
+        (repo / "aaa" / f"a{i}.py").write_text(f"A = {i}\n", encoding="utf-8")
+    (repo / "bbb").mkdir()
+    for i in range(2):
+        (repo / "bbb" / f"b{i}.go").write_text("var B = 1\n" * 5_000, encoding="utf-8")
+    (repo / "zzz").mkdir()
+    for i in range(40):
+        (repo / "zzz" / f"z{i:02d}.py").write_text(f"Z = {i}\n", encoding="utf-8")
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE", 100_000)  # fits 10 files
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    assert len(result["dropped"]) == 40, result["counts"]
+    assert sorted(result["included"]) == sorted(
+        [f"aaa/a{i}.py" for i in range(8)] + [f"bbb/b{i}.go" for i in range(2)])
+    # The existing explanation of the cap stays; the advice is a second note.
+    assert any("never reach" in note for note in result["notes"])
+    note = next(n for n in result["notes"] if "--exclude" in n)
+    assert "aaa/** accounts for 80% of the files the model may pick from" in note
+    assert "of what is in the bundle" not in note
+    assert "if it is not essential" in note
+
+
+def test_tour_preview_will_not_name_a_pattern_that_covers_the_dropped_files(tmp_path, monkeypatch):
+    """PR #133 review. Every file under one directory is the ordinary repository
+    shape, and there the only candidate covers the files the cap dropped.
+    Naming it would tell the reader to exclude the pool they are trying to get
+    files back into. The existing fixture uses disjoint directories, so it
+    never reaches this."""
+    repo = tmp_path / "one_tree"
+    (repo / "src").mkdir(parents=True)
+    for i in range(60):
+        (repo / "src" / f"m{i:03d}.py").write_text(f"M = {i}\n", encoding="utf-8")
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE", 100_000)  # fits 10 files
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    assert len(result["dropped"]) == 50, result["counts"]
+    assert not [n for n in result["notes"] if "--exclude" in n], result["notes"]
+    assert any("also hold the dropped files" in n for n in result["notes"]), result["notes"]
+
+
+def test_tour_preview_advises_nothing_when_the_cap_dropped_little(tmp_path, monkeypatch):
+    """A real cap drop, but under the 25-file floor. A fixture that dropped
+    nothing would pass even if the threshold check were a bare truth test."""
+    repo = tmp_path / "small_repo"
+    repo.mkdir()
+    for i in range(30):
+        (repo / f"mod_{i:02d}.py").write_text(f"VALUE = {i}\n", encoding="utf-8")
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE", 100_000)  # fits 10 files
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    assert len(result["dropped"]) == 20, result["counts"]
+    assert any("never reach" in note for note in result["notes"])
+    assert not any("--exclude" in note or "also hold" in note for note in result["notes"])
+
+
 def test_architecture_bundle_count_and_bundle_list_agree(tmp_path):
     """The config-file count and the bundle list describe different populations:
     the list carries env files and dependency manifests too. Reporting the list's
@@ -529,6 +600,132 @@ def test_schema_preview_notes_a_truncated_schema(tmp_path):
         _parser_for("schema").parse_args([str(repo), "--codebase-budget", "500"]))
 
     assert any("truncated" in note for note in result["notes"])
+
+
+# coderay-0u7.3: architecture, interfaces and schema find their files by
+# convention and take no pattern flags. Silence past a large drop would leave a
+# reader with nothing to act on; naming --include/--exclude would tell them to
+# run a command that fails. The note names the levers that do exist.
+
+def _convention_drop_repo(tmp_path, rel_template, body, count=30):
+    repo = tmp_path / "wide_repo"
+    for i in range(count):
+        path = repo / rel_template.format(i=i)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    return repo
+
+
+@pytest.mark.parametrize("name,rel_template,body,budget", [
+    ("interfaces", "app{i:02d}/urls.py", "urlpatterns = [path('', index)]\n", 200),
+    ("schema", "app{i:02d}/models.py", "class User(Model):\n    name = CharField()\n", 200),
+    ("architecture", "k8s/dep{i:02d}.yaml",
+     "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n", 300),
+])
+def test_preview_names_the_levers_that_exist_when_no_pattern_flag_does(
+        tmp_path, name, rel_template, body, budget):
+    repo = _convention_drop_repo(tmp_path, rel_template, body)
+    result = ANALYSES[name].preview(
+        _parser_for(name).parse_args([str(repo), "--codebase-budget", str(budget)]))
+
+    assert result["included"], f"{name} read nothing; this tests the budget, not an abort"
+    assert len(result["dropped"]) >= 25, result["counts"]
+    note = next(n for n in result["notes"] if "--codebase-budget" in n)
+    assert "--include" not in note and "--exclude" not in note
+    assert "subdirectory" in note
+
+
+@pytest.mark.parametrize("name", ["interfaces", "schema", "architecture"])
+def test_preview_says_nothing_about_levers_when_the_budget_held(tmp_path, name):
+    repo = _repo(tmp_path)
+    result = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
+    assert not any("point the command at a subdirectory" in n for n in result["notes"])
+
+
+@pytest.mark.parametrize("name,rel_template,body,budget", [
+    ("interfaces", "app{i:02d}/urls.py", "urlpatterns = [path('', index)]\n", 700),
+    ("schema", "app{i:02d}/models.py", "class User(Model):\n    name = CharField()\n", 700),
+    ("architecture", "k8s/dep{i:02d}.yaml",
+     "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n", 1_100),
+])
+def test_preview_stays_silent_on_a_real_but_small_drop(
+        tmp_path, name, rel_template, body, budget):
+    """A real drop under the 25-file floor. The other negative here drops
+    nothing at all, so it would pass even if the threshold check were replaced
+    by a bare truth test."""
+    repo = _convention_drop_repo(tmp_path, rel_template, body, count=12)
+    result = ANALYSES[name].preview(
+        _parser_for(name).parse_args([str(repo), "--codebase-budget", str(budget)]))
+
+    assert 0 < len(result["dropped"]) < 25, result["counts"]
+    assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
+
+
+def test_tour_preview_speaks_when_the_share_only_clears_against_the_whole_choice(
+        tmp_path, monkeypatch):
+    """PR #133 round 3. significant_drop takes the KEPT count and adds the
+    dropped side itself. A caller that passed the total instead would divide by
+    too much, so the share would read low and the note would go silent where it
+    was due. Every other fixture drops far more than a quarter, so both forms
+    agree on them. This one sits in the band between a quarter and a third,
+    where they disagree: 30 dropped of 105 is 28.6% of the whole choice and
+    22.2% if the dropped side is counted twice."""
+    repo = tmp_path / "band"
+    (repo / "src").mkdir(parents=True)
+    for i in range(105):
+        (repo / "src" / f"m{i:03d}.py").write_text(f"M = {i}\n", encoding="utf-8")
+    # 75 previewed, 30 dropped by the manifest cap: the cap is
+    # preview_budget // PREVIEW_CHARS_PER_FILE, so fixing the second at the
+    # budget's 75th share leaves room for exactly 75 entries.
+    monkeypatch.setattr(tour_nodes, "PREVIEW_CHARS_PER_FILE",
+                        tour_nodes.PREVIEW_BUDGET // 75)
+
+    result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(repo)]))
+
+    kept, dropped = len(result["included"]), len(result["dropped"])
+    assert dropped == 30 and kept == 75, result["counts"]
+    assert 0.25 <= dropped / (kept + dropped) < 0.333, "fixture left the band"
+    assert dropped / (kept + 2 * dropped) < 0.25, "the wrong divisor would still fire"
+    assert any("dropped by the budget" in n for n in result["notes"]), result["notes"]
+
+
+def test_interfaces_preview_does_not_name_the_budget_for_empty_surface_files(tmp_path):
+    """PR #133 review. An empty route stub never reaches the bundle and no
+    budget admits it, so the lever note must not be sized from it. The note
+    printed above it already says "empty, or past the budget" -- naming
+    --codebase-budget for the empty half would be a lever that frees nothing.
+    This is the same distinction backend's budget_cut draws."""
+    repo = tmp_path / "scaffold"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "urls.py").write_text("urlpatterns = [path('', index)]\n", encoding="utf-8")
+    (repo / "pages" / "api").mkdir(parents=True)
+    for i in range(40):
+        (repo / "pages" / "api" / f"stub{i:02d}.ts").write_text("", encoding="utf-8")
+
+    result = ANALYSES["interfaces"].preview(
+        _parser_for("interfaces").parse_args([str(repo), "--codebase-budget", "1000000"]))
+
+    assert len(result["dropped"]) >= 25, result["counts"]
+    assert any("did not reach the bundle" in n for n in result["notes"])
+    assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
+
+
+def test_schema_preview_does_not_name_the_budget_for_the_file_cap(tmp_path):
+    """PR #133 review. Only MAX_SCHEMA_FILES candidates are ever considered,
+    so everything past the cap is out at any budget. Here the budget is
+    effectively infinite and the note must stay silent."""
+    from crawl.analyses.schema.schema_find import MAX_SCHEMA_FILES
+    repo = tmp_path / "many_models"
+    for i in range(MAX_SCHEMA_FILES + 30):
+        (repo / f"app{i:03d}").mkdir(parents=True)
+        (repo / f"app{i:03d}" / "models.py").write_text(
+            "class User(Model):\n    name = CharField()\n", encoding="utf-8")
+
+    result = ANALYSES["schema"].preview(
+        _parser_for("schema").parse_args([str(repo), "--codebase-budget", "1000000000"]))
+
+    assert len(result["dropped"]) == 30, result["counts"]
+    assert not any("--codebase-budget" in n for n in result["notes"]), result["notes"]
 
 
 def test_git_history_labels_say_what_counts_as_bulk(tmp_path):

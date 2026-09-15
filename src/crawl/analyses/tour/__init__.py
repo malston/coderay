@@ -13,6 +13,7 @@ from crawl.analyses.tour.flow import create_tour_flow
 from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, NO_SOURCE,
                                        PREVIEW_CHARS_PER_FILE, PipelineState,
                                        SmartCrawl)
+from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, shell_chars
 from crawl.analyses.tour.render import (
@@ -85,7 +86,10 @@ def preview(args, crawled=None) -> Preview:
     --codebase-budget is accepted and does not move these counts: it sizes the
     analyze, relate and chapter prompts, which no file crawl reaches.
     --include/--exclude do move them: they narrow the files list_files returns,
-    which is the pool the manifest is cut from."""
+    which is the pool the manifest is cut from. Past a significant drop that is
+    what the advice names: the cap is a file-count cap, so the ranking is by
+    file count and the note says it is measuring the pool the model may pick
+    from rather than a bundle it never sized (coderay-0u7.3)."""
     shared = crawl(args) if crawled is None else crawled
     if CRAWL_REFUSED in shared:
         return {"counts": {"source files found": 0, "read into the selection pass": 0,
@@ -102,6 +106,14 @@ def preview(args, crawled=None) -> Preview:
             f"{len(dropped):,} of {found:,} source files never reach the file-selection "
             f"prompt: it holds {len(previewed):,} at {PREVIEW_CHARS_PER_FILE:,} chars "
             "each. The model cannot pick a file it never saw.")
+    if significant_drop(len(dropped), len(previewed)):
+        # One slot per file, because that is what the cap spends: every
+        # manifest entry is capped at the same PREVIEW_CHARS_PER_FILE, so
+        # ranking by characters would order the same groups while quoting a
+        # share of something the cap never measured.
+        notes.append(drop_note(dropped, {rel: 1 for rel in previewed},
+                               unit="of the files the model may pick from",
+                               scope="among the files the model may pick from"))
     return {"counts": {"source files found": found,
                        "read into the selection pass": len(previewed),
                        "dropped before the model saw them": len(dropped)},

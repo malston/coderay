@@ -4,20 +4,35 @@ concrete --exclude pattern that actually frees room for the dropped files.
 Excluding an already-dropped file frees nothing -- bundle() never spent budget
 on it. The pattern has to target files that ARE in the bundle and are the
 biggest consumers of the budget the dropped files are competing for."""
-from crawl.core.drop_advice import recommend_excludes, significant_drop
+from crawl.core.drop_advice import (CONVENTION_NOTE, drop_note, drop_pointer, estimate_command,
+                                    recommend_excludes, significant_drop)
 
 
 def test_significant_drop_requires_both_share_and_floor():
     """A tiny repo dropping almost everything is not significant (below the
     floor); a huge repo dropping a small slice is not significant either
     (below the share). Both have to clear at once."""
-    assert significant_drop(dropped=3, readable=4) is False  # 75% share, under the 25-file floor
-    assert significant_drop(dropped=30, readable=2000) is False  # under the 25% share
-    assert significant_drop(dropped=25, readable=100) is True  # exactly 25%, exactly the floor
+    assert significant_drop(dropped=3, kept=1) is False  # 75% share, under the 25-file floor
+    assert significant_drop(dropped=30, kept=1970) is False  # under the 25% share
+    assert significant_drop(dropped=25, kept=75) is True  # exactly 25%, exactly the floor
+
+
+def test_significant_drop_divides_by_the_whole_choice_not_the_kept_side():
+    """The share is of everything the crawl had to choose from. Dividing by the
+    kept side alone reads high and fires the advice on a drop that is not
+    significant, and the caller cannot get it wrong because the total is not
+    the caller's to build (PR #133 review)."""
+    # 30 of 130 is 23%, under the share; 30 of 100 would be 30%, over it.
+    assert significant_drop(dropped=30, kept=100) is False
 
 
 def test_significant_drop_false_when_nothing_was_readable():
-    assert significant_drop(dropped=0, readable=0) is False
+    """The floor answers this on its own now: readable is kept + dropped, so it
+    cannot be zero once dropped has cleared 25. The `readable > 0` guard beside
+    it is dead, and deleting it passes the suite. Kept because the function is
+    public and a future caller may pass a pair this does not hold for (PR #133
+    round 3)."""
+    assert significant_drop(dropped=0, kept=0) is False
 
 
 def test_recommend_excludes_ranks_directories_by_total_chars_consumed():
@@ -125,3 +140,230 @@ def test_recommend_excludes_caps_the_result_at_the_limit():
         for i in range(count):
             file_chars[f"{name}/f{i}.ext{name}"] = per_file
     assert recommend_excludes(file_chars, limit=3) == [("a/**", 2000), ("b/**", 1600), ("c/**", 1200)]
+
+
+# ---- the note itself, shared by every analysis that can recommend a pattern
+# (coderay-0u7.3). The four branches and every correction the coderay-9d0.3
+# reviews produced live here, so they are not re-learned per analysis.
+
+def _dropped(n):
+    """n dropped paths no candidate pattern in these fixtures can match, so a
+    test about the note's shape is not also a test about overlap."""
+    return [f"dropped_elsewhere/d{i}.zzz" for i in range(n)]
+
+
+def test_drop_note_names_a_pattern_and_a_checkable_percentage():
+    """Past both gates the note states the share the group accounts for, and
+    frames the exclusion as conditional -- ranking is by size alone, so the
+    top group can be the repo's real source."""
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    note = drop_note(_dropped(40), weights)
+    assert "40 files were dropped by the budget." in note
+    assert "vendor/** accounts for 90% of what is in the bundle" in note
+    assert "if it is not essential" in note
+    assert "--exclude 'vendor/**'" in note
+
+
+def test_drop_note_says_so_when_the_top_group_is_too_small_a_share():
+    """A group of 2+ files exists but covers under MEANINGFUL_SHARE of the
+    bundle: excluding it would not free room worth naming, and claiming it
+    would was a real review finding."""
+    weights = {"big.bin": 100_000, "a/x.py": 100, "a/y.py": 100}
+    note = drop_note(_dropped(40), weights)
+    assert "large enough to free meaningful room" in note
+    assert "--exclude" not in note
+
+
+def test_drop_note_says_so_when_no_group_covers_more_than_one_file():
+    weights = {"only/big.bin": 50_000, "src/keep.py": 100}
+    note = drop_note(_dropped(40), weights)
+    assert "covers more than a single file" in note
+    assert "--exclude" not in note
+
+
+def test_drop_note_takes_the_caller_s_words_for_what_it_is_measuring():
+    """tour's cap is a file-count cap on a selection manifest, not a bundle,
+    so it ranks by count and says what it is really measuring. A note that
+    kept 'of the bundle' would describe something it never measured."""
+    weights = {f"vendor/f{i}.js": 1 for i in range(9)}
+    weights["src/main.py"] = 1
+    note = drop_note(_dropped(40), weights, unit="of the files the model may pick from",
+                     scope="among the files the model may pick from")
+    assert "accounts for 90% of the files the model may pick from" in note
+    assert "of what is in the bundle" not in note
+    assert "in the bundle" not in drop_note(_dropped(40), {"only/big.bin": 5}, scope="among the files")
+
+
+def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently():
+    """What the user is offered is the printable form, and printable collapses
+    whitespace: a directory name holding a newline prints as a pattern that
+    matches nothing. The string the user would run is what gets checked."""
+    weights = {"we\nird/x.py": 500, "we\nird/y.rb": 500}
+    note = drop_note(_dropped(40), weights)
+    assert "--exclude" not in note
+    # Suppression falls to the no-group wording, the same wording product-intent
+    # uses. That overstates the case -- a group did exist,
+    # its pattern was just not safe to print -- and that inaccuracy is filed
+    # rather than fixed here, because this bead holds product-intent's
+    # behavior fixed.
+    assert "covers more than a single file" in note
+
+
+def test_drop_note_counts_are_thousands_separated():
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    assert "2,039 files were dropped" in drop_note(_dropped(2039), weights)
+
+
+# ---- the pre-flight command a real run points at (coderay-0u7.3)
+
+def test_estimate_command_carries_the_run_s_own_budget_and_patterns():
+    cmd = estimate_command("backend", "/repos/acme", 650_000,
+                           include=["src/**"], exclude=["vendor/**"])
+    assert cmd == ("crawl estimate-token-usage backend /repos/acme "
+                   "--codebase-budget 650000 --include 'src/**' "
+                   "--exclude 'vendor/**' --verbose")
+
+
+def test_estimate_command_shell_quotes_a_path_holding_a_space():
+    cmd = estimate_command("tour", "/repos/my repo", 100)
+    assert "'/repos/my repo'" in cmd
+    assert cmd.endswith(" --verbose")
+
+
+def test_estimate_command_omits_absent_patterns():
+    cmd = estimate_command("product-intent", "/r", 10, include=None, exclude=None)
+    assert "--include" not in cmd and "--exclude" not in cmd
+
+
+# ---- the analyses that find files by convention (coderay-0u7.3)
+
+def test_convention_note_names_the_levers_that_do_exist():
+    """architecture, interfaces and schema take no pattern flags. Silence
+    would leave a user who sees a large drop with nothing to act on, and
+    naming --include/--exclude would tell them to run a command that fails."""
+    assert "--include" not in CONVENTION_NOTE
+    assert "--codebase-budget" in CONVENTION_NOTE
+    assert "subdirectory" in CONVENTION_NOTE
+
+
+def test_drop_pointer_sends_a_spent_run_at_the_pre_flight_command():
+    """A real run's money is already gone; the useful thing left to say is how
+    to check before the next one."""
+    pointer = drop_pointer("tour", "/repos/acme", 650_000, exclude=["vendor/**"])
+    assert pointer.startswith("Run 'crawl estimate-token-usage tour /repos/acme ")
+    assert "--exclude 'vendor/**'" in pointer
+    assert pointer.endswith("--verbose' before a real run to see which files "
+                            "and get --exclude suggestions.")
+
+
+# ---- coderay-46b.13: a pattern that also matches a dropped file frees no room
+# for it. recommend_excludes only ever sees the included weights, so the check
+# has to happen where the note is written, against the dropped set itself.
+
+def test_drop_note_refuses_a_pattern_that_covers_the_dropped_files_too():
+    """The whole claim is "would free that room for the dropped files". On a
+    monolingual repo the top extension group is the repo, so running the
+    exclusion removes the dropped files as well and they never get the room.
+    Verified backwards on a real run: following the advice emptied the bundle."""
+    weights = {f"pkg/f{i}.py": 100 for i in range(10)}
+    dropped = [f"pkg/g{i}.py" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "--exclude" not in note
+    assert "also hold the dropped files" in note
+    assert "40 files were dropped" in note
+
+
+def test_drop_note_refuses_a_pattern_that_covers_only_some_dropped_files():
+    """Partial overlap is the common case and the trade can run backwards: a
+    group worth a few characters of room can take more dropped files out of
+    the pool than the freed room would ever bring back. Nothing here can
+    measure the gain, so nothing here may promise it."""
+    weights = {f"extra/f{i}.py": 1000 for i in range(5)}
+    dropped = ["extra/g0.py"] + [f"src/g{i}.py" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "extra/**" not in note
+    assert "--exclude" not in note
+
+
+def test_drop_note_takes_the_next_candidate_when_the_top_one_overlaps():
+    """Suppression is per candidate, not per note: a lower-ranked group that
+    leaves every dropped file alone is still real advice."""
+    weights = {f"aaa_big/f{i}.js": 1000 for i in range(5)}
+    weights.update({f"bbb/f{i}.rb": 200 for i in range(5)})
+    # Only aaa_big/ and **/*.js overlap; bbb/ and **/*.rb do not.
+    dropped = [f"aaa_big/g{i}.js" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "bbb/** accounts for 17%" in note, note
+    assert "aaa_big" not in note
+
+
+def test_drop_note_still_names_a_pattern_when_nothing_overlaps():
+    """The ordinary case has to keep working: the claim is true when the
+    pattern leaves every dropped file where it is."""
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    dropped = [f"src/g{i}.py" for i in range(40)]
+    note = drop_note(dropped, weights)
+    assert "vendor/** accounts for 90% of what is in the bundle" in note
+    assert "--exclude 'vendor/**'" in note
+
+
+def test_recommend_excludes_rejects_an_avoided_candidate_and_keeps_the_narrower_one():
+    """coderay-46b.13. The redundancy rule drops a narrower candidate whose
+    files a broader chosen one already covers. If the broader one is rejected
+    for covering a dropped file, the narrower one has to survive. That is why
+    the rejection belongs inside recommend_excludes: a caller filtering the
+    returned list cannot recover a candidate the redundancy rule has already
+    discarded. The two checks inside the loop commute, so their order is not
+    what carries this.
+
+    Here **/*.py covers both directories and matches the dropped files;
+    aaa_lib/** covers a subset of it and matches none of them."""
+    weights = {"aaa_lib/a.py": 300, "aaa_lib/b.py": 300, "zzz_app/c.py": 100}
+    dropped = [f"zzz_app/d{i}.py" for i in range(40)]
+    # Without avoid, **/*.py is chosen and aaa_lib/** is discarded as
+    # redundant -- so a caller rejecting **/*.py afterwards is left with
+    # nothing, though a safe pattern existed all along.
+    assert recommend_excludes(weights) == [("**/*.py", 700)]
+    assert recommend_excludes(weights, avoid=dropped) == [("aaa_lib/**", 600)]
+
+
+def test_recommend_excludes_ignores_an_empty_avoid_set():
+    weights = {"a/x.py": 100, "a/y.py": 100}
+    assert recommend_excludes(weights, avoid=[]) == recommend_excludes(weights)
+
+
+def test_drop_note_blames_the_overlap_not_the_size_when_the_big_group_is_unsafe():
+    """PR #133 review. A repository with one source tree and a small stray
+    directory: the tree is nearly the whole bundle and holds the dropped files,
+    the stray is safe but tiny. The reader is looking at a listing where the
+    tree is visibly everything, so telling them nothing is large enough
+    contradicts what is on their screen. The true reason is that the large one
+    would take the dropped files with it."""
+    weights = {f"src/m{i:03d}.py": 150 for i in range(200)}
+    weights.update({f"misc/n{i}.txt": 142 for i in range(2)})
+    dropped = [f"src/m{i:03d}.py" for i in range(200, 240)]
+    note = drop_note(dropped, weights)
+    assert "--exclude" not in note
+    assert "also hold the dropped files" in note, note
+    assert "large enough to free meaningful room" not in note, note
+
+
+def test_drop_note_still_blames_size_when_the_unsafe_group_is_too_small_to_matter():
+    """The overlap wording is only the truth when the group it refuses is big
+    enough to have helped. A single huge file dominates this bundle, and both
+    groups are specks; refusing the larger speck for overlap does not make
+    size the wrong diagnosis, so the note must still say nothing is large
+    enough rather than blaming the overlap."""
+    # The dominant file carries an extension nothing else shares, so it forms no
+    # group of its own: a single file is never a candidate. Every group here is
+    # a speck of the bundle beside it.
+    weights = {"huge.bin": 100_000}
+    weights.update({f"tiny/a{i}.py": 300 for i in range(2)})
+    weights.update({f"safe_small/b{i}.txt": 100 for i in range(2)})
+    dropped = ["tiny/a9.py"] + [f"gone/g{i}.md" for i in range(39)]
+    note = drop_note(dropped, weights)
+    assert "large enough to free meaningful room" in note, note
+    assert "also hold the dropped files" not in note, note

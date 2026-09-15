@@ -67,7 +67,7 @@ def test_crawl_routes_puts_aggregators_before_single_handlers(tmp_path):
         "pages/api/bbb.ts": "export default bbb\n",
         "zzz/urls.py": "urlpatterns = []\n",
     })
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert kept == files          # nothing dropped, so read == found
     assert routes.index("zzz/urls.py") < routes.index("pages/api/aaa.ts")
 
@@ -77,7 +77,7 @@ def test_crawl_routes_caps_the_total_size(tmp_path):
         "zzz/urls.py": "u" * 5_000,
         "pages/api/big.ts": "b" * 5_000,
     })
-    routes, files, kept = rf.crawl_routes(repo, max_chars=5_200)
+    routes, files, kept, _cut = rf.crawl_routes(repo, max_chars=5_200)
     # kept is the list of files that reached the bundle, so the caller can
     # report provenance honestly (coderay-q2r.24).
     assert kept == ["zzz/urls.py"]
@@ -146,7 +146,7 @@ def test_crawl_routes_refuses_a_route_file_symlinked_out_of_the_repo(tmp_path):
     os.makedirs(os.path.join(repo, "app"), exist_ok=True)
     os.symlink(outside, os.path.join(repo, "app", "urls.py"))
 
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert "OUTSIDE-SECRET-CONTENT" not in routes
     assert "app/urls.py" in files          # still discovered, deliberately unread
     assert kept == ["config/routes.rb"]
@@ -162,7 +162,7 @@ def test_crawl_routes_refuses_a_route_file_symlinked_to_an_in_repo_credential_fi
     os.makedirs(os.path.join(repo, "app"), exist_ok=True)
     os.symlink(os.path.join(repo, ".env"), os.path.join(repo, "app", "urls.py"))
 
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert "hunter2" not in routes
     assert "app/urls.py" in files
     assert kept == ["config/routes.rb"]
@@ -312,7 +312,7 @@ def test_a_large_name_matched_manifest_is_still_read(tmp_path):
     from crawl.core import DEFAULT_MAX_FILE_BYTES
     big = "type Query {\n" + "  f: Int\n" * (DEFAULT_MAX_FILE_BYTES // 8) + "}\n"
     repo = _repo(tmp_path / "repo", {"api/schema.graphql": big})
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert kept == ["api/schema.graphql"] and "type Query" in routes
     assert rf.read_files(repo, ["api/schema.graphql"])[1] == ["api/schema.graphql"]
 
@@ -324,7 +324,7 @@ def test_a_typed_client_does_not_outrank_a_real_router(tmp_path):
         "pkg/github/client.go": "".join(f'c.Get("/repos/{i}", &out)\n' for i in range(6)),
         "pkg/server/server.go": "m := http.NewServeMux()\n" + "".join(f'm.HandleFunc("/a/{i}", h)\n' for i in range(4)),
     })
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert files[0] == "pkg/server/server.go"
 
 
@@ -359,7 +359,7 @@ def test_crawl_routes_refuses_a_go_file_symlinked_out_of_the_repo(tmp_path):
     repo = _repo(tmp_path / "repo", {"config/routes.rb": "Rails.routes\n"})
     os.makedirs(os.path.join(repo, "pkg"), exist_ok=True)
     os.symlink(outside, os.path.join(repo, "pkg", "server.go"))
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert "OUTSIDE-SECRET-CONTENT" not in routes
     assert kept == ["config/routes.rb"] and files == kept
 
@@ -375,7 +375,7 @@ def test_name_matched_manifests_come_before_go_manifests_which_come_busiest_firs
         "pages/api/aaa.ts": "export default aaa\n",
         "cmd/bridge/main.go": "m := http.NewServeMux()\n",
     })
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert files == ["zzz/urls.py", "mmm/eight.go", "aaa/five.go", "cmd/bridge/main.go", "pages/api/aaa.ts"]
 
 
@@ -412,6 +412,6 @@ def test_crawl_routes_puts_the_go_file_with_the_most_registrations_first(tmp_pat
         "pkg/hub/server.go": "".join(f'mux.HandleFunc("/api/{i}", h{i})\n' for i in range(6)),
         "pages/api/aaa.ts": "export default aaa\n",
     })
-    routes, files, kept = rf.crawl_routes(repo)
+    routes, files, kept, _cut = rf.crawl_routes(repo)
     assert routes.index("pkg/hub/server.go") < min(routes.index("pages/api/aaa.ts"), routes.index("cmd/bridge/main.go"))
     assert files[0] == "pkg/hub/server.go"

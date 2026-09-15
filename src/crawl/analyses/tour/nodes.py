@@ -29,6 +29,7 @@ from pocketflow import Node, BatchNode
 
 from crawl.core import (DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_llm, fill,
                         list_files, read_prompt, safe_read, yaml_call)
+from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns
 from crawl.core.render import printable
 from crawl.analyses.tour.graph.languages import REGISTRY
@@ -244,6 +245,18 @@ class SmartCrawl(Node):
         if dropped:
             print(f"  Dropped {dropped} files over codebase budget ({budget:,} chars)")
         print(f"  Selected {len(included)} files ({len(shared['codebase']):,} chars)")
+        # The manifest cap, not the codebase budget: files the model never saw.
+        # Reported here rather than in prep because crawl() runs prep, and the
+        # estimate must not answer itself with a pointer to the estimate
+        # (coderay-0u7.3).
+        # Read hard, like tour's own preview does: prep writes both keys
+        # unconditionally before it can return, so a default here would turn
+        # a rename into silence rather than an error (PR #133 review).
+        never_seen = shared["preview_dropped_files"]
+        if significant_drop(len(never_seen), len(shared["previewed_files"])):
+            print(f"  {len(never_seen)} files never reached the file-selection prompt. "
+                  + drop_pointer("tour", root, budget,
+                                 shared.get("include"), shared.get("exclude")))
 
 
 # Step 1.5. Extract a deterministic import graph as ground truth for Relate

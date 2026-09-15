@@ -72,7 +72,7 @@ class FindRoutes(Node):
 
     def exec(self, ctx):
         repo, budget = ctx
-        routes, files, kept = rf.crawl_routes(repo, max_chars=budget)
+        routes, files, kept, _budget_cut = rf.crawl_routes(repo, max_chars=budget)
         return routes, files, kept
 
     def post(self, shared, prep_res, exec_res):

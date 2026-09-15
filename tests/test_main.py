@@ -492,6 +492,9 @@ def test_the_estimate_matches_the_bundle_smart_crawl_actually_builds(tmp_path):
     sizes = [100, 5_000, 300, 40_000, 900, 12, 7_777]
     files, root = _repo(tmp_path, sizes)
     shared = {"repo_path": root, "codebase_budget": 10_000_000}
+    # prep first: post reads the manifest counts prep records, as it does on
+    # any real run.
+    SmartCrawl().prep(shared)
     SmartCrawl().post(shared, None, ([str(p) for p in files], ""))
     real = len(shared["codebase"])
 

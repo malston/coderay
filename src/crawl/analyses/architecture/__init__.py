@@ -11,6 +11,7 @@ from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
 from .arch_crawl import (DEFAULT_MAX_CHARS, _count_note, build_bundle,
                          manifest_problem_notes)
+from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .nodes import (BuildBundle, Inventory, TechStack, TraceRequest,
@@ -176,6 +177,10 @@ def preview(args, crawled=None) -> Preview:
         notes.append("SDK import evidence was capped; more imports may exist than are counted.")
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["sdk_unavailable"])))
+    elif significant_drop(len(stats["dropped_files"]), len(stats["files"])):
+        # Sized from every dropped section, all of which the budget itself
+        # cut: an empty or unreadable config never became a section at all.
+        notes.append(CONVENTION_NOTE)
     # This crawler does both: it cuts its assembled text mid-line, which the
     # truncation note above carries, and it leaves out whole sections, whose
     # paths are named here. The two are separate facts about the same budget.

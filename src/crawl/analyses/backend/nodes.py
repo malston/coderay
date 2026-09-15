@@ -13,6 +13,7 @@ from importlib import resources
 
 from pocketflow import Node
 
+from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns
 from crawl.core import call_llm, read_prompt, fill, extract_mermaid
 from . import backend_crawl as bc
@@ -56,8 +57,8 @@ class BuildBundle(Node):
     def post(self, shared, prep_res, exec_res):
         bundle, stats = exec_res
         c = stats["counts"]
+        repo, budget, include, exclude = prep_res
         if not bundle.strip():
-            _repo, _budget, include, exclude = prep_res
             why = empty_bundle_reason(c, include, exclude)
             # SystemExit, not assert: python -O strips asserts, and three paid
             # passes would run over nothing (coderay-q2r.50).
@@ -67,6 +68,13 @@ class BuildBundle(Node):
         shared["bundle_files"] = stats["files"]
         print(f"  Bundle: {stats['included']} files ({len(bundle):,} chars). Layers — "
               + ", ".join(f"{k}:{c.get(k, 0)}" for k in bc.LAYERS))
+        cut = stats["budget_cut"]
+        if significant_drop(len(cut), stats["included"]):
+            # backend's crawl() calls build_bundle directly, so the estimate
+            # never reaches this node: the pointer has to live here or a real
+            # run says nothing (coderay-0u7.3).
+            print(f"  Dropped {len(cut)} files over the codebase budget. "
+                  + drop_pointer("backend", repo, budget, include, exclude))
 
 
 class Pipeline(Node):

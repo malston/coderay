@@ -8,6 +8,7 @@ from crawl.core import OverviewNode
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
+from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, PER_LAYER_SAMPLE, build_bundle
@@ -92,15 +93,63 @@ def preview(args, crawled=None) -> Preview:
     count, never instead of it.
 
     `dropped` is those four outcomes as one set, not bucketed by reason: a user
-    steering the budget acts on which files missed it, not on why."""
+    steering the budget acts on which files missed it, not on why.
+
+    The --exclude advice counts only the budget's own cuts, which is a smaller
+    set: a file held out by its layer's sample cap, or one with no text, stays
+    out at any budget (coderay-0u7.3). That set is smaller again than every
+    file the budget kept out, because `build_bundle` trims it to the room each
+    layer's sample still has -- past that, the cap is what holds a file out
+    however much budget arrives.
+
+    Whether a candidate would help is measured rather than reasoned about: the
+    crawl runs again with the pattern applied, and the candidate is offered
+    only if a cut file actually returns and the bundle is no smaller. Each
+    layer takes an equal share of what is left when its turn comes, so
+    removing a layer changes the arithmetic for every layer after it, and no
+    rule over the bundle can predict the result (coderay-46b.17)."""
     bundle, stats = crawl(args) if crawled is None else crawled
-    counts = {"files in the bundle": len(stats["files"])}
+    counts = {"files in the bundle": len(stats["files"]),
+              # The note is sized from this set, so it needs a count and a list
+              # of its own: a reader given only the larger matched-but-not-
+              # bundled group cannot tell which files the note means, and the
+              # preview contract says a count and its list cannot disagree
+              # (PR #133 review).
+              "files dropped by the budget": len(stats["budget_cut"])}
     counts.update({f"matched as {layer}": stats["counts"].get(layer, 0) for layer in LAYERS})
     notes = []
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
+    elif significant_drop(len(stats["budget_cut"]), len(stats["files"])):
+        include, exclude = pattern_flags(args)
+
+        def helps(pattern):
+            """Whether excluding this leaves the model with more than it has.
+
+            Measured rather than reasoned about: each layer takes an equal
+            share of what is left when its turn comes, so removing a layer
+            changes the arithmetic for every layer after it, and the freed
+            characters can buy fewer, larger files. One more crawl, no LLM
+            call and no network, on the estimate path only -- a real run
+            prints a pointer to this command rather than repeating the search
+            (PR #133 round 3)."""
+            _, after = build_bundle(args.repo_path, max_chars=args.codebase_budget,
+                                    include=include, exclude=[*exclude, pattern])
+            # Two conditions, because either alone can be satisfied by a trade
+            # that helps nobody. A cut file has to actually come back, since
+            # budget_cut also falls when the excluded files simply leave the
+            # pool; and the bundle may not end up smaller, since the freed
+            # characters can buy fewer, larger files. Equal is enough: swapping
+            # excluded files for cut ones at the same count is what the note
+            # offers.
+            rescued = set(stats["budget_cut"]) & set(after["files"])
+            return bool(rescued) and len(after["files"]) >= len(stats["files"])
+
+        notes.append(drop_note(stats["budget_cut"], stats["file_chars"], helps=helps))
     return {"counts": counts,
-            "files": {"bundle": stats["files"], "matched but not bundled": stats["dropped_files"]},
+            "files": {"bundle": stats["files"],
+                      "matched but not bundled": stats["dropped_files"],
+                      "dropped by the budget": stats["budget_cut"]},
             "included": stats["files"], "dropped": stats["dropped_files"],
             "notes": notes}
 

@@ -12,7 +12,8 @@ We collect the surface files across the common conventions:
   Go               any .go file whose text registers handlers (test names and
                    fixture directories are skipped)
 
-`crawl_routes` concatenates them (capped) into the `{routes}` the prompts read.
+`crawl_routes` concatenates them (capped) into the `{routes}` the prompts read,
+and reports what it found, what reached the bundle, and what the budget cut.
 `read_files` resolves an LLM-picked list of source paths for the sequence view.
 Nothing here calls an LLM.
 """
@@ -176,19 +177,23 @@ def crawl_routes(repo, max_chars=DEFAULT_MAX_CHARS):
 
     surface.sort(key=order)
     files = [rel for rel, _text, _manifest in surface]
-    parts, total, kept = [], 0, []
+    parts, total, kept, budget_cut = [], 0, [], []
     for rel, text, _manifest in surface:
         if not text.strip():
             continue
         block = f"{'=' * 60}\nFile: {rel}\n{'=' * 60}\n{text}\n"
         if total + len(block) > max_chars:
+            budget_cut.append(rel)
             continue
         parts.append(block)
         total += len(block)
         kept.append(rel)
     # `kept` is the list, not a count, so the caller can report what actually
     # reached the bundle rather than what was merely found (coderay-q2r.24).
-    return "\n".join(parts), files, kept
+    # `budget_cut` is a smaller set than found-minus-kept: an empty surface
+    # file is out because it has no text, and no budget admits it, so advice
+    # naming --codebase-budget must not be sized from it (PR #133 review).
+    return "\n".join(parts), files, kept, budget_cut
 
 
 def _within(repo, full):

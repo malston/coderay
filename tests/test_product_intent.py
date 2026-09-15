@@ -213,9 +213,14 @@ def test_preview_note_stays_conditional_when_the_top_group_is_the_source_itself(
     assert result["dropped"] and all(f.startswith("web/") for f in result["dropped"])
     assert not any(f.startswith("web/") for f in result["included"])
     note = next(n for n in result["notes"] if "--exclude" in n)
-    assert "**/*.py accounts for" in note, note
+    # app/**, not **/*.py: every dropped file here is a .py too, so the
+    # extension pattern would have taken them out of the pool along with the
+    # source it was meant to free room from (coderay-46b.13).
+    assert "app/** accounts for" in note, note
     assert re.search(r"accounts for \d+% of what is in the bundle", note), note
-    assert "; if it is not essential, --exclude '**/*.py' would free that room" in note, note
+    assert "; if it is not essential, --exclude 'app/**' would free that room" in note, note
+    from crawl.core.files import matching
+    assert not matching(["app/**"], result["dropped"]), "the named pattern covers a dropped file"
 
 
 def test_preview_recommendation_sanitizes_a_hostile_directory_name(tmp_path, monkeypatch):

@@ -10,6 +10,7 @@ from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
 from .schema_find import (SCHEMA_BUDGET, TRUNCATION_MARKER, find_migrations,
                           find_schema)
+from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
 from .nodes import (FindSchema, SchemaTour, TraceFlows, TableDeepDive,
@@ -124,6 +125,13 @@ def preview(args, crawled=None) -> Preview:
                      "the model reads less than the whole file.")
     if read:
         notes.append(f"Schema read from {schema['path']} ({schema['kind']}).")
+        # The budget's own cuts, not everything left out: a candidate past
+        # MAX_SCHEMA_FILES is never considered at any budget, so naming
+        # --codebase-budget for it would be a lever that admits none of them
+        # (PR #133 review).
+        cut = schema["budget_cut"]
+        if significant_drop(len(cut), len(read)):
+            notes.append(CONVENTION_NOTE)
     else:
         notes.append(aborts(NO_SCHEMA))
     if mig_names and len(mig_names) < MIGRATION_FLOOR:

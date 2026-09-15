@@ -288,7 +288,10 @@ def test_build_bundle_samples_from_readable_files_not_from_the_first_n_paths(tmp
     assert stats == {"counts": {"handler": 19}, "included": 1, "files": ["app/views/zeta.py"],
                      "dropped_files": [f"app/views/a{i:02d}.py" for i in range(18)],
                      "file_chars": {"app/views/zeta.py": len(
-                         bc._block("handler", "app/views/zeta.py", "def z(): pass\n"))}}
+                         bc._block("handler", "app/views/zeta.py", "def z(): pass\n"))},
+                     # Eighteen empty files are out because they have no text, not
+                     # because the budget could not hold them (coderay-0u7.3).
+                     "budget_cut": []}
     assert "app/views/zeta.py" in bundle
 
 
@@ -462,3 +465,144 @@ def test_file_chars_counts_a_file_the_round_robin_added_after_the_shares(tmp_pat
     assert set(stats["file_chars"]) == set(stats["files"])
     header = bundle.index("\n===== LAYER ROUTE")
     assert sum(stats["file_chars"].values()) == len(bundle) - header
+    # The budget set it aside and then afforded it, so it is not a budget cut
+    # (coderay-0u7.3).
+    assert not set(stats["budget_cut"]) & set(stats["files"]), stats["budget_cut"]
+
+
+# ---- which drops an --exclude pattern could actually undo (coderay-0u7.3)
+
+def test_budget_cut_names_only_the_files_the_budget_kept_out(tmp_path):
+    """A file can miss the bundle four ways, and only one of them is a budget
+    cut. Excluding a bundled group frees characters, so it can only bring back
+    a file the budget cut: a sample-cap or empty file would stay out at any
+    budget. The note is sized from this set, not from dropped_files."""
+    files = {f"app/routes/r{i}.py": "x = 1\n" * 400 for i in range(4)}
+    files["app/urls.py"] = "urlpatterns = []\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, max_chars=4_000)
+    assert stats["budget_cut"], "the budget kept everything; this tests nothing"
+    assert set(stats["budget_cut"]) <= set(stats["dropped_files"])
+    assert not set(stats["budget_cut"]) & set(stats["files"])
+
+
+def test_budget_cut_excludes_a_file_the_sample_cap_kept_out(tmp_path):
+    """The per-layer sample is not a budget. Raising --codebase-budget or
+    excluding another directory would not bring these files in, so naming a
+    pattern off them would promise room that frees nothing."""
+    files = {f"app/views/v{i:02d}.py": f"def v{i}(): pass\n" for i in range(5)}
+    files["app/urls.py"] = "urlpatterns = []\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, per_layer_sample=2)
+    assert len(stats["dropped_files"]) == 3, "the sample kept everything; this tests nothing"
+    assert stats["budget_cut"] == []
+
+
+def test_budget_cut_excludes_a_file_set_aside_whose_layer_then_filled_its_sample(tmp_path):
+    """Set aside by the budget in the first pass, then passed over because the
+    round-robin filled the layer's sample: what keeps it out at the end is the
+    cap, not the budget."""
+    files = {f"app/views/v{i}.py": "x = 1\n" * 350 for i in range(4)}
+    files["app/services/s.py"] = "def s(): pass\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, max_chars=5_000, per_layer_sample=2)
+    handlers = [r for r in stats["files"] if r.startswith("app/views/")]
+    assert len(handlers) == 2, f"the round-robin did not fill the sample: {stats['files']}"
+    assert len(stats["dropped_files"]) == 2, stats["dropped_files"]
+    assert stats["budget_cut"] == []
+
+
+def test_budget_cut_is_reported_on_the_empty_bundle_return_too(tmp_path):
+    """The empty-bundle return is a separate path. A whitespace-only file
+    yields [] there for a trivial reason, so the fixture is four real files
+    the budget could not fit: the key has to carry its value on that path,
+    not merely exist (PR #133 review)."""
+    files = {f"app/routes/r{i}.py": "x = 1\n" * 500 for i in range(4)}
+    repo = _repo(tmp_path, files)
+    bundle, stats = bc.build_bundle(repo, max_chars=300)
+    assert bundle == ""
+    assert stats["budget_cut"] == sorted(files), stats["budget_cut"]
+
+
+def test_budget_cut_is_empty_when_the_only_file_has_no_text(tmp_path):
+    repo = _repo(tmp_path, {"app/urls.py": "\n"})
+    bundle, stats = bc.build_bundle(repo)
+    assert bundle == ""
+    assert stats["budget_cut"] == []
+
+
+def test_budget_cut_is_capped_by_the_room_a_layer_s_sample_still_has(tmp_path):
+    """PR #133 review. On a tight budget a sampled layer never fills, so the
+    first pass walks its whole queue and sets aside every file it cannot
+    afford. Only as many of those as the sample still has room for could ever
+    come back; past that the cap holds them out at any budget. Counting them
+    all made the note and the pointer fire on a repo where no --exclude would
+    free a single file.
+
+    The existing sample-cap tests both fill the layer during the round-robin,
+    which is the branch the layer-fills cleanup covers. This is the branch
+    where it never runs.
+    """
+    files = {f"app/views/v{i:02d}.py": "y = 2\n" * 100 for i in range(40)}
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, max_chars=3_000)
+    included = len(stats["files"])
+    assert 0 < included < bc.PER_LAYER_SAMPLE, "the layer filled its sample; this tests nothing"
+    assert len(stats["budget_cut"]) == bc.PER_LAYER_SAMPLE - included
+
+
+def test_budget_cut_is_not_capped_on_a_layer_with_no_sample(tmp_path):
+    """route, middleware and response have no per-layer cap, so every file
+    the budget set aside there really could come back."""
+    files = {f"app/routes/r{i:02d}.py": "y = 2\n" * 100 for i in range(40)}
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, max_chars=3_000)
+    assert len(stats["budget_cut"]) == 40 - len(stats["files"])
+    assert len(stats["budget_cut"]) > bc.PER_LAYER_SAMPLE
+
+
+def test_budget_cut_keeps_the_files_the_round_robin_would_have_reached_first(tmp_path):
+    """PR #133 review. The trim has to follow the queue's own priority order,
+    which is not alphabetical: a CORE_HINTS basename sorts ahead of everything
+    else whatever its name. Trimming by name would name files the round-robin
+    would never have reached and leave out the ones it would.
+
+    Twenty hint files sort last by name and first by priority, so the two
+    orders pick disjoint sets."""
+    files = {f"app/views/zz_order_{i:02d}.py": "y = 2\n" * 100 for i in range(20)}
+    files.update({f"app/views/aa_{i:02d}.py": "y = 2\n" * 100 for i in range(20)})
+    repo = _repo(tmp_path, files)
+    _bundle, stats = bc.build_bundle(repo, max_chars=3_000)
+    included = len(stats["files"])
+    assert 0 < included < bc.PER_LAYER_SAMPLE, "the layer filled its sample; this tests nothing"
+    assert all(rel.startswith("app/views/zz_order_") for rel in stats["files"]), stats["files"]
+    assert stats["budget_cut"] == sorted(
+        f"app/views/zz_order_{i:02d}.py"
+        for i in range(included, bc.PER_LAYER_SAMPLE)), stats["budget_cut"]
+
+
+def test_budget_cut_drops_a_file_that_lost_its_text_between_the_two_reads(tmp_path, monkeypatch):
+    """The round-robin reads a set-aside file again before admitting it. If it
+    comes back empty, the budget is not what is keeping it out, so it must not
+    be advised on -- and the room its layer still has must not be spent
+    naming it."""
+    files = {f"app/views/v{i}.py": "x = 1\n" * 350 for i in range(4)}
+    files["app/services/s.py"] = "def s(): pass\n"
+    repo = _repo(tmp_path, files)
+    real_read, seen = bc.safe_read, set()
+
+    def read_once(path, **kw):
+        """Empty on any second read of a path. Only the files the round-robin
+        re-reads get one, so those are the ones that lose their text."""
+        if path in seen:
+            return ""
+        seen.add(path)
+        return real_read(path, **kw)
+
+    monkeypatch.setattr(bc, "safe_read", read_once)
+    _bundle, stats = bc.build_bundle(repo, max_chars=5_000, per_layer_sample=3)
+    assert stats["dropped_files"] == [f"app/views/v{i}.py" for i in (1, 2, 3)]
+    # Each of the three fit the budget on the re-read and came back empty, so
+    # none of them is out because of the budget. Without that distinction the
+    # layer's two remaining slots would have named the first two.
+    assert stats["budget_cut"] == [], stats["budget_cut"]
