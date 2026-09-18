@@ -4,6 +4,16 @@ import json
 import pytest
 
 from crawl.analyses.architecture import arch_crawl as ac
+from crawl.core.redact import Counts, REDACTED, redact_config, redact_secrets
+
+
+def _redact(text):
+    """Structural then shape, the same order build_bundle applies at its
+    call site: a secret under a credential-named key is caught by
+    redact_config and never re-counted by redact_secrets."""
+    cleaned, _ = redact_config(text)
+    cleaned, _ = redact_secrets(cleaned)
+    return cleaned
 
 
 @pytest.mark.parametrize("rel,kind", [
@@ -154,9 +164,12 @@ def _repo(tmp_path, files):
     ("  DATABASE_URL: postgres://app:hunter2@db:5432/app", "hunter2"),
 ])
 def test_redact_removes_a_secret_value(line, secret):
-    out = ac._redact(line)
+    out = _redact(line)
     assert secret not in out
-    assert ac.REDACTED in out
+    # A structural (key-name) match marks with the plain REDACTED constant; a
+    # URL credential is caught by the shape pass and tagged with its kind
+    # ("[REDACTED:url-cred]"), so both are checked via the shared prefix.
+    assert REDACTED in out or "[REDACTED:" in out
 
 
 @pytest.mark.parametrize("label,text,secret", [
@@ -184,7 +197,7 @@ def test_redact_reaches_a_secret_the_key_name_alone_would_miss(label, text, secr
     Kubernetes Secret, so these are failures of the mechanism _redact claims to
     have rather than the documented ceiling. Found reviewing coderay-q2r.14.
     """
-    assert secret not in ac._redact(text), label
+    assert secret not in _redact(text), label
 
 
 def test_redact_stops_at_the_end_of_a_secret_data_block():
@@ -193,7 +206,7 @@ def test_redact_stops_at_the_end_of_a_secret_data_block():
     Redacting to end of document would take the name and namespace with it, so
     the model could no longer say which secret it is or where it lives.
     """
-    out = ac._redact("kind: Secret\ndata:\n  blorp: aGVsbG9SECRET\n"
+    out = _redact("kind: Secret\ndata:\n  blorp: aGVsbG9SECRET\n"
                      "metadata:\n  name: my-app\n  namespace: prod\n")
     assert "aGVsbG9SECRET" not in out
     assert "name: my-app" in out
@@ -210,7 +223,7 @@ def test_redact_stops_at_the_end_of_a_secret_data_block():
 ])
 def test_redact_keeps_the_topology_the_analysis_is_for(line):
     """Redaction that ate image names or ports would break the analysis."""
-    assert ac._redact(line) == line
+    assert _redact(line) == line
 
 
 def test_redact_covers_every_value_under_a_kubernetes_secret():
@@ -226,7 +239,7 @@ def test_redact_covers_every_value_under_a_kubernetes_secret():
                 "data:\n"
                 "  pw: aHVudGVyMg==\n"
                 "  tls.crt: TUlJRXZR\n")
-    out = ac._redact(manifest)
+    out = _redact(manifest)
     assert "aHVudGVyMg==" not in out
     assert "TUlJRXZR" not in out
     # The shape of the manifest survives, so the LLM still sees a Secret exists.
@@ -244,7 +257,7 @@ def test_redact_stops_at_the_end_of_the_secret_block():
                 "kind: ConfigMap\n"
                 "data:\n"
                 "  LOG_LEVEL: debug\n")
-    out = ac._redact(manifest)
+    out = _redact(manifest)
     assert "aHVudGVyMg==" not in out
     assert "LOG_LEVEL: debug" in out
 
@@ -252,9 +265,9 @@ def test_redact_stops_at_the_end_of_the_secret_block():
 def test_redact_leaves_a_line_it_rewrote_still_parseable():
     """The head pattern eats the opening quote, so [REDACTED] must carry the
     closing one or the line comes out unbalanced."""
-    assert ac._redact('  - "DB_PASSWORD=hunter2"\n') == '  - "DB_PASSWORD=[REDACTED]"\n'
+    assert _redact('  - "DB_PASSWORD=hunter2"\n') == '  - "DB_PASSWORD=[REDACTED]"\n'
     # A value that already carries both of its own quotes needs no help.
-    assert ac._redact('AWS_SECRET_ACCESS_KEY: "abc123"\n') == 'AWS_SECRET_ACCESS_KEY: [REDACTED]\n'
+    assert _redact('AWS_SECRET_ACCESS_KEY: "abc123"\n') == 'AWS_SECRET_ACCESS_KEY: [REDACTED]\n'
 
 
 def test_redact_keeps_a_named_block_under_a_secret_sounding_key():
@@ -268,12 +281,12 @@ def test_redact_keeps_a_named_block_under_a_secret_sounding_key():
     compose = ("secrets:\n"
                "  db_password:\n"
                "    file: ./secrets/db.txt\n")
-    assert ac._redact(compose) == compose
+    assert _redact(compose) == compose
 
 
 def test_redact_still_reaches_a_secret_nested_under_a_kept_block():
     """Keeping the block does not mean trusting its leaves."""
-    out = ac._redact("auth:\n  api_token: hunter2SECRET\n  host: db.internal\n")
+    out = _redact("auth:\n  api_token: hunter2SECRET\n  host: db.internal\n")
     assert "hunter2SECRET" not in out
     assert "host: db.internal" in out
 
@@ -291,7 +304,7 @@ def test_redact_is_linear_on_a_long_line_with_no_separator():
     import time
     line = "s" * 200_000
     start = time.perf_counter()
-    ac._redact(line)
+    _redact(line)
     assert time.perf_counter() - start < 1.0
 
 
@@ -494,6 +507,8 @@ def test_build_bundle_overlays_the_four_sources_and_counts_them(tmp_path):
     bundle, stats = ac.build_bundle(repo)
 
     zero_problems = {"unreadable": 0, "malformed": 0, "truncated": 0, "truncated_unparsable": 0}
+    redactions = stats.pop("redactions")
+    assert redactions.total() == 0
     assert stats == {"config_files": 4, "config_files_found": 4,
                      "manifest_problems": {"package": dict(zero_problems), "go_mod": dict(zero_problems),
                                           "pyproject": dict(zero_problems), "requirements": dict(zero_problems)},
@@ -873,7 +888,7 @@ def test_redact_carries_a_kubernetes_env_name_across_to_its_value():
                 "      value: sk-live-LEAKED\n"
                 "    - name: LOG_LEVEL\n"
                 "      value: debug\n")
-    out = ac._redact(manifest)
+    out = _redact(manifest)
     assert "sk-live-LEAKED" not in out
     assert "value: debug" in out          # an ordinary env var keeps its value
     assert "name: api" in out             # the container name is topology
@@ -883,7 +898,7 @@ def test_redact_carries_a_kubernetes_env_name_across_to_its_value():
 def test_redact_does_not_treat_a_plain_name_key_as_an_env_pair():
     """`name:` appears all over a manifest; only an env entry pairs it with
     `value:`. A stray value after an unrelated name must not be swallowed."""
-    out = ac._redact("metadata:\n  name: my-app\nspec:\n  replicas: 3\n")
+    out = _redact("metadata:\n  name: my-app\nspec:\n  replicas: 3\n")
     assert out == "metadata:\n  name: my-app\nspec:\n  replicas: 3\n"
 
 
@@ -1398,3 +1413,27 @@ def test_build_bundle_does_not_count_a_pyproject_truncated_by_its_own_read_limit
     # parsed -- distinct from a truncated manifest whose cut text still parsed.
     assert stats["manifest_problems"]["pyproject"]["truncated"] == 0
     assert stats["manifest_problems"]["pyproject"]["truncated_unparsable"] == 1
+
+
+def test_build_bundle_redacts_shape_secret_in_config(tmp_path):
+    """An AKIA key under an ordinary key: structural (redact_config) misses
+    it, since 'command' names nothing credential-shaped; the shape pass
+    (redact_secrets) must still catch it."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services:\n  api:\n    image: nginx\n    command: run AKIAIOSFODNN7EXAMPLE\n",
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert "AKIAIOSFODNN7EXAMPLE" not in bundle
+    assert stats["redactions"].total() == 1
+
+
+def test_build_bundle_counts_credential_key_once(tmp_path):
+    """A secret under a credential-named key: structural claims it first
+    (config), and the blanked line has no shape left for redact_secrets to
+    re-count -- one secret, counted once."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services:\n  api:\n    environment:\n      DB_PASSWORD: AKIAIOSFODNN7EXAMPLE\n",
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert "AKIAIOSFODNN7EXAMPLE" not in bundle
+    assert stats["redactions"].total() == 1

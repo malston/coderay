@@ -5,7 +5,7 @@ import sys
 
 from pocketflow import Flow
 
-from crawl.core import OverviewNode
+from crawl.core import Counts, OverviewNode
 from crawl.core.render import (
     Section, Theme, card, esc, extract_mermaid, md, strip_mermaid)
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
@@ -173,7 +173,8 @@ def sent(shared):
 
 
 def init_shared(args):
-    return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget}
+    return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget,
+            "redactions": Counts()}
 
 def build_flow():
     find, menu = FindRoutes(), ApiMenu()

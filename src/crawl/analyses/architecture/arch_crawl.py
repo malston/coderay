@@ -23,6 +23,7 @@ import tomllib
 
 from crawl.core import DEFAULT_SKIP_DIR, readable
 from crawl.core.gosrc import module_path
+from crawl.core.redact import Counts, redact_config, redact_secrets
 
 # The shared noise set, keeping docs/ and examples/ because a compose file
 # there is exactly the kind of process declaration this crawler is after.
@@ -148,197 +149,6 @@ def _env_names(text):
     return names
 
 
-REDACTED = '[REDACTED]'
-
-# Key names whose value is a credential often enough that guessing wrong costs
-# nothing: the analysis needs to know STRIPE_KEY exists, never what it equals.
-SECRET_KEY_RE = re.compile(
-    r'(pass|pwd|secret|token|key|cred|auth|private|salt|signature|dsn|'
-    r'session|cookie|licen[cs]e|webhook)', re.I)
-
-# key: value / key = value / key=value, keeping the indent and the separator so
-# the redacted line still reads as the format it came from. The key length is
-# bounded to keep the pattern's cost linear on a long line.
-_ASSIGN_RE = re.compile(r'^(?P<head>\s*-?\s*"?(?P<key>[A-Za-z_][\w.\-]{0,127})"?\s*[:=]\s*)'
-                        r'(?P<value>\S.*)$')
-
-# `key:` with nothing after it, which introduces a nested block or sequence.
-_BARE_KEY_RE = re.compile(r'^(?P<head>\s*-?\s*"?(?P<key>[A-Za-z_][\w.\-]{0,127})"?\s*:)\s*$')
-
-
-def _placeholder(head, value):
-    """REDACTED, carrying the closing quote when head swallowed the opening one.
-
-    The head pattern's `"?` eats the quote in `- "DB_PASSWORD=x"`, so the
-    value holds the unmatched partner. An odd quote count in head means the
-    value's trailing quote is closing it, and dropping it would leave a line
-    that no longer parses."""
-    for q in ('"', "'"):
-        if head.count(q) % 2 and value.endswith(q):
-            return REDACTED + q
-    return REDACTED
-
-
-def _nested_is_mapping(lines, i, indent):
-    """True if the block under lines[i] is a mapping rather than the key's value.
-
-    `tokens:` followed by `- ghp_...` holds the secret in its items, but a
-    compose `secrets:` block holds named entries whose own values are read
-    line by line. Only the first deeper line decides which."""
-    for line in lines[i + 1:]:
-        stripped = line.rstrip('\n\r')
-        if not stripped.strip():
-            continue
-        if _indent(stripped) <= indent:
-            return False
-        return bool(_ASSIGN_RE.match(stripped) or _BARE_KEY_RE.match(stripped))
-    return False
-
-# A YAML block or folded scalar: the value is on the following, deeper lines.
-_BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*\s*(#.*)?$')
-
-# A credential embedded in a connection string, which no key name reveals. The
-# user segment allows zero characters: redis://:password@host is the standard
-# passwordless-username form. Every run is length-bounded -- unbounded, this sub
-# scans from each of a long line's positions looking for '://', which is
-# quadratic and took a minute on a 200k-char file.
-_URL_CRED_RE = re.compile(r'(?P<scheme>[a-zA-Z][\w+.\-]{0,31}://[^\s:/@]{0,255}:)'
-                          r'(?P<pw>[^\s@/]{1,255})(?=@)')
-
-# A Secret's keys are arbitrary, so nothing about the key name marks the value.
-# The document is scanned for `kind: Secret` before any line is redacted,
-# because YAML does not order mapping keys and a serializer that sorts them
-# emits data: before kind:.
-_SECRET_KIND_RE = re.compile(r'^\s*kind:\s*["\']?Secret\b', re.I)
-_SECRET_DATA_RE = re.compile(r'^\s*(data|stringData):\s*$')
-
-# Kubernetes writes a container env var as two sibling lines:
-#     - name: API_TOKEN
-#       value: sk-live-...
-# The sensitive word is on the `name` line, so matching key names line by line
-# never sees it and `value` matches nothing (coderay-q2r.30).
-_ENV_NAME_RE = re.compile(r'^\s*-?\s*name:\s*["\']?(?P<name>[A-Za-z_][\w.\-]*)["\']?\s*$')
-_ENV_VALUE_RE = re.compile(r'^(?P<head>\s*-?\s*value:\s*)(?P<value>\S.*)$')
-_DOC_BREAK_RE = re.compile(r'^(---|\.\.\.)\s*$')
-
-
-def _indent(line):
-    return len(line) - len(line.lstrip())
-
-
-def _documents(lines):
-    """Split on YAML document breaks, yielding each break as its own chunk."""
-    current = []
-    for line in lines:
-        if _DOC_BREAK_RE.match(line.rstrip('\n\r')):
-            if current:
-                yield current
-            yield [line]
-            current = []
-        else:
-            current.append(line)
-    if current:
-        yield current
-
-
-def _redact_document(lines):
-    # Whole-document scan first: `kind: Secret` may appear after `data:`.
-    in_secret_doc = any(_SECRET_KIND_RE.match(l.rstrip('\n\r')) for l in lines)
-    out = []
-    data_indent = None      # indent of a Secret's `data:` key while inside it
-    swallow_indent = None   # indent of a redacted key whose value runs on below
-    env_secret = None       # a k8s `name: SECRET_ISH` awaiting its `value:`
-
-    for i, line in enumerate(lines):
-        stripped = line.rstrip('\n\r')
-        eol = line[len(stripped):]
-        if not stripped.strip():
-            out.append(line)
-            continue
-        indent = _indent(stripped)
-
-        # Lines deeper than a key we already redacted ARE that key's value.
-        if swallow_indent is not None:
-            if indent > swallow_indent:
-                continue
-            swallow_indent = None
-
-        # Leaving the Secret's data: block, so stop redacting everything.
-        if data_indent is not None and indent <= data_indent:
-            data_indent = None
-
-        if in_secret_doc and data_indent is None and _SECRET_DATA_RE.match(stripped):
-            data_indent = indent
-            out.append(line)
-            continue
-
-        under_secret_data = data_indent is not None
-
-        # A k8s env entry names the variable on one line and gives its value on
-        # the next, so the decision has to carry across the pair.
-        env_name = _ENV_NAME_RE.match(stripped)
-        if env_name:
-            env_secret = indent if SECRET_KEY_RE.search(env_name.group('name')) else None
-            out.append(line)
-            continue
-        env_value = _ENV_VALUE_RE.match(stripped)
-        if env_value and env_secret is not None and indent >= env_secret:
-            env_secret = None
-            out.append(env_value.group('head')
-                       + _placeholder(env_value.group('head'), env_value.group('value')) + eol)
-            continue
-        if env_value or (env_secret is not None and indent <= env_secret):
-            env_secret = None
-
-        m = _ASSIGN_RE.match(stripped)
-        if m and (under_secret_data or SECRET_KEY_RE.search(m.group('key'))):
-            if _BLOCK_SCALAR_RE.match(m.group('value')):
-                swallow_indent = indent   # `key: |` -- the secret is below
-            out.append(m.group('head') + _placeholder(m.group('head'), m.group('value')) + eol)
-            continue
-
-        bare = _BARE_KEY_RE.match(stripped)
-        if bare and (under_secret_data or SECRET_KEY_RE.search(bare.group('key'))):
-            if not under_secret_data and _nested_is_mapping(lines, i, indent):
-                out.append(line)          # compose `secrets:` -- the names are topology
-            else:
-                swallow_indent = indent   # `tokens:` with the secrets nested below
-                out.append(bare.group('head') + ' ' + REDACTED + eol)
-            continue
-
-        out.append(_URL_CRED_RE.sub(lambda x: x.group('scheme') + REDACTED, line))
-    return out
-
-
-def _redact(text):
-    """Strip credential values out of a config file, keeping its shape.
-
-    The bundle is sent to a third-party LLM API, so a password in a compose
-    `environment:` block or a committed `.tfvars` would leave the machine. What
-    the analysis needs from these files is the topology -- services, images,
-    ports, resources, and the NAMES of the things they are wired to -- never a
-    value. Names, structure and indentation survive; values under a key that
-    reads like a credential, and every value in a Kubernetes Secret, do not.
-
-    The redaction seam is coderay's, not the port source's (coderay-q2r.14):
-    everything from REDACTED down to _redact, plus the _redact call in
-    build_bundle. It is purely additive -- no upstream line is edited except
-    that one call -- so a re-port stays mechanical: copy the module, re-add the
-    seam, re-point build_bundle.
-
-    ponytail: key-name patterns plus Secret-block tracking, not a secret
-    scanner. A credential under an unguessable key name in a file that is not a
-    Secret still gets through; reach for detect-secrets or gitleaks if that
-    matters. A redacted line keeps its quoting but not its structure: the value
-    match runs to end of line, so an inline map or a trailing comment goes with
-    it.
-    """
-    out = []
-    for doc in _documents(text.splitlines(keepends=True)):
-        out.extend(_redact_document(doc))
-    return "".join(out)
-
-
 def _classify(rel):
     # The manifest directories below are matched with their surrounding
     # slashes, so the path carries a leading one: `k8s/` and `deploy/` sit at
@@ -441,7 +251,7 @@ def _sdk_grep(repo, max_lines=SDK_GREP_MAX_LINES):
     # Emit path:line plus the SDK that matched, never the source line itself.
     # The regex deliberately matches constructors like `new Stripe(...)`, so a
     # hardcoded token in one would otherwise be shipped to the LLM verbatim,
-    # and _redact cannot see it -- there is no key=value to key off
+    # and crawl.core.redact.redact_config cannot see it -- there is no key=value to key off
     # (coderay-q2r.31). The evidence this section exists to give is "this file
     # talks to this service", which the path and the name carry on their own.
     out, seen = [], set()
@@ -794,6 +604,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                          for kind in MANIFEST_KINDS}
     config_files_unreadable = 0   # compose / k8s / gateway / iac buckets
     config_files_truncated = 0
+    redactions = Counts()
     for dirpath, _dn, filenames in _walk(repo):
         for f in filenames:
             rel = os.path.relpath(os.path.join(dirpath, f), repo)
@@ -842,17 +653,26 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                     deps.update(found)
                     manifest_files.append(rel)
             else:
-                # Same off-by-one guard as the .env and manifest reads:
-                # probe one char past CONFIG_READ_LIMIT so a file landing
-                # exactly on the limit is not a false positive.
-                text, ok = _read(full, CONFIG_READ_LIMIT + 1, repo)
+                # Read the whole file, unbounded by CONFIG_READ_LIMIT, so
+                # redact_config/redact_secrets see every secret whole rather
+                # than a fragment cut at the limit (coderay-l1f.1).
+                # ponytail: unbounded read of a single config file; revisit
+                # with a read cap ABOVE CONFIG_READ_LIMIT if a pathological
+                # huge file becomes a real problem.
+                text, ok = _read(full, None, repo)
                 if not ok:
                     config_files_unreadable += 1
                     continue
-                if len(text) > CONFIG_READ_LIMIT:
-                    text = text[:CONFIG_READ_LIMIT]
+                truncated = len(text) > CONFIG_READ_LIMIT
+                if truncated:
                     config_files_truncated += 1
-                buckets[kind].append((rel, _redact(text)))
+                cleaned, c1 = redact_config(text)
+                cleaned, c2 = redact_secrets(cleaned)
+                if truncated:
+                    cleaned = cleaned[:CONFIG_READ_LIMIT]
+                redactions.merge(c1)
+                redactions.merge(c2)
+                buckets[kind].append((rel, cleaned))
 
     parts = []          # (files this section discloses, text)
     included = 0        # files whose text actually reached the bundle
@@ -966,5 +786,6 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
         "dropped_files": sorted(dropped),
         "sdk_import_files": sdk_files,
         "integration_dirs": isubs,
+        "redactions": redactions,
     }
     return bundle, stats

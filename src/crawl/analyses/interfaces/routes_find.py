@@ -20,7 +20,8 @@ Nothing here calls an LLM.
 import os
 import re
 
-from crawl.core import DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable
+from crawl.core import (
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_secrets)
 from crawl.core.gosrc import without_comments
 
 SKIP_DIRS = DEFAULT_SKIP_DIR | {'.storybook'}
@@ -103,7 +104,7 @@ def is_route_file(rel):
     return False
 
 
-def _surface(repo):
+def _surface(repo, tally=None):
     """Every surface file as (rel, text, manifest), text read once with the
     containment check. A name-matched file is a manifest when its name says so;
     a Go file is on the surface only when its text registers handlers, and is
@@ -120,7 +121,7 @@ def _surface(repo):
             rel = os.path.relpath(os.path.join(dirpath, f), repo)
             full = os.path.join(repo, rel)
             if is_route_file(rel):
-                out.append((rel, _read(full, repo), 0 if _is_manifest_name(f) else None))
+                out.append((rel, _read(full, repo, tally=tally), 0 if _is_manifest_name(f) else None))
             elif _go_candidate(rel):
                 if "/cmd/" in "/" + rel.replace(os.sep, "/") and f == "main.go":
                     go_mains.append(rel)
@@ -129,7 +130,7 @@ def _surface(repo):
                         continue
                 except OSError:
                     continue
-                text = _read(full, repo)
+                text = _read(full, repo, tally=tally)
                 weight = go_route_registrations(text)
                 if weight:
                     go_hits += 1
@@ -141,7 +142,7 @@ def _surface(repo):
     return out
 
 
-def _read(path, repo=None):
+def _read(path, repo=None, tally=None):
     # A route file discovered by the walk may be a symlink out of the repo, and
     # its contents go into a prompt sent to a third-party LLM. read_files
     # already refuses LLM-named paths; this is the same rule at discovery time
@@ -150,22 +151,26 @@ def _read(path, repo=None):
     if repo is not None and not readable(repo, path):
         return ""
     try:
-        return open(path, encoding='utf-8', errors='replace').read()
+        text = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return ""
+    redacted, counts = redact_secrets(text)
+    if tally is not None:
+        tally.merge(counts)
+    return redacted
 
 
 DEFAULT_MAX_CHARS = 900_000
 
 
-def crawl_routes(repo, max_chars=DEFAULT_MAX_CHARS):
+def crawl_routes(repo, max_chars=DEFAULT_MAX_CHARS, tally=None):
     """Concatenate the surface files with path headers, capped at max_chars.
     tRPC aggregators and Rails/Django manifests come first (they list many
     endpoints per file), so a cap trims single Next.js handlers, not the map.
     A Go file that builds a server and registers _GO_MANIFEST_MIN or more
     routes is a manifest too, read after the name-matched ones (a name is
     certain, a count is a heuristic), busiest first."""
-    surface = _surface(repo)
+    surface = _surface(repo, tally=tally)
 
     def order(entry):
         rel, _text, manifest = entry
@@ -214,7 +219,7 @@ def _ends_at_segment(path, key):
     return path == key or path.endswith("/" + key)
 
 
-def read_files(repo, paths, max_chars=120_000, max_files=8):
+def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
     """Read an LLM-picked list of source paths for the sequence-diagram view.
 
     Resolves each path exactly if it exists, else by a suffix match against the
@@ -258,7 +263,7 @@ def read_files(repo, paths, max_chars=120_000, max_files=8):
                 skipped.append(rel)
                 continue
             full, rel = os.path.join(repo, match), match
-        text = _read(full)
+        text = _read(full, tally=tally)
         if not text.strip():
             skipped.append(rel)
             continue

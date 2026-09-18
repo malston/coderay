@@ -19,7 +19,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import call_llm, fill, list_files, read_prompt, safe_read, yaml_call
+from crawl.core import Counts, call_llm, fill, list_files, read_prompt, safe_read, yaml_call
 from crawl.core.render import printable
 from crawl.core.text import describe_patterns
 from crawl.core.drop_advice import drop_pointer, significant_drop
@@ -44,8 +44,9 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     """
     parts, total, files, dropped, unreadable = [], 0, [], [], 0
     file_chars = {}
+    redactions = Counts()
     for path in list_files(repo, include=include or None, exclude=exclude or None):
-        text = safe_read(path)
+        text = safe_read(path, tally=redactions)
         if text is None:
             unreadable += 1
             continue
@@ -64,7 +65,8 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
         # anything (coderay-9d0.3).
         file_chars[rel] = len(block)
     return "\n".join(parts), {"included": len(files), "dropped": len(dropped), "unreadable": unreadable,
-                              "files": files, "dropped_files": dropped, "file_chars": file_chars}
+                              "files": files, "dropped_files": dropped, "file_chars": file_chars,
+                              "redactions": redactions}
 
 
 def no_source_reason(repo_path, include, exclude):
@@ -102,6 +104,7 @@ class FetchRepo(Node):
                 prep_res["repo_path"], prep_res["include"], prep_res["exclude"]))
         shared["codebase"] = codebase
         shared["bundle_files"] = stats["files"]
+        shared.setdefault("redactions", Counts()).merge(stats["redactions"])
         print(f"  Crawled {stats['included']} files ({len(codebase):,} chars) from {prep_res['repo_path']}")
         if stats["unreadable"]:
             print(f"  {stats['unreadable']} files could not be read (binary or unreadable) and were skipped")

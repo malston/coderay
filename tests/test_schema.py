@@ -57,9 +57,11 @@ def test_add_arguments_adds_the_schema_override_and_budget_flags(monkeypatch):
 def test_init_shared_carries_the_repo_path_and_the_override():
     args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, schema="db/schema.rb",
                               codebase_budget=600_000)
-    assert schema.init_shared(args) == {"repo_path": "/tmp/toy_repo",
-                                        "schema_override": "db/schema.rb",
-                                        "codebase_budget": 600_000}
+    shared = schema.init_shared(args)
+    assert shared["repo_path"] == "/tmp/toy_repo"
+    assert shared["schema_override"] == "db/schema.rb"
+    assert shared["codebase_budget"] == 600_000
+    assert not shared["redactions"]
 
 
 def test_init_shared_tolerates_an_args_without_the_flag():
@@ -92,23 +94,30 @@ def test_codebase_budget_rejects_a_bad_env_value_at_parse_time(monkeypatch, caps
 def test_find_schema_prep_reads_the_budget_from_shared():
     from crawl.analyses.schema.nodes import FindSchema
     node = FindSchema()
-    assert node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242}) == ("/tmp/x", None, 4242)
-    assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", None, schema.SCHEMA_BUDGET)
+    repo, override, budget, redactions = node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242})
+    assert (repo, override, budget) == ("/tmp/x", None, 4242)
+    assert not redactions
+    repo, override, budget, redactions = node.prep({"repo_path": "/tmp/x"})
+    assert (repo, override, budget) == ("/tmp/x", None, schema.SCHEMA_BUDGET)
+    assert not redactions
 
 
 def test_find_schema_exec_hands_the_budget_to_find_schema(monkeypatch):
     import crawl.analyses.schema.nodes as schema_nodes
     from crawl.analyses.schema.nodes import FindSchema
+    from crawl.core import Counts
     seen = {}
 
-    def fake_find_schema(repo, override, budget):
-        seen["repo"], seen["override"], seen["budget"] = repo, override, budget
+    def fake_find_schema(repo, override, budget, tally=None):
+        seen["repo"], seen["override"], seen["budget"], seen["tally"] = repo, override, budget, tally
         return {"kind": None, "path": None, "files": [], "text": "x"}
 
     monkeypatch.setattr(schema_nodes.sf, "find_schema", fake_find_schema)
     monkeypatch.setattr(schema_nodes.sf, "find_migrations", lambda repo: (None, []))
-    FindSchema().exec(("/tmp/x", None, 4242))
-    assert seen == {"repo": "/tmp/x", "override": None, "budget": 4242}
+    redactions = Counts()
+    FindSchema().exec(("/tmp/x", None, 4242, redactions))
+    assert (seen["repo"], seen["override"], seen["budget"]) == ("/tmp/x", None, 4242)
+    assert seen["tally"] is redactions
 
 
 def test_build_flow_starts_at_find_schema():

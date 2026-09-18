@@ -6,8 +6,9 @@ import textwrap
 
 import pytest
 
+from crawl.core.redact import Counts
 from crawl.core.render import Section, Theme, render_html, render_markdown
-from crawl.core.runner import keeping_results, run_analysis, run_flow
+from crawl.core.runner import keeping_results, report_redactions, run_analysis, run_flow
 
 
 def test_run_flow_dumps_state_and_reraises_on_failure():
@@ -67,6 +68,27 @@ def _fake_analysis(env_defaults_dict=None, record=None):
     if env_defaults_dict:
         Analysis.ENV_DEFAULTS = env_defaults_dict
     return Analysis
+
+
+def test_report_redactions_prints_breakdown(capsys):
+    c = Counts()
+    c.bump("aws-key")
+    c.bump("aws-key")
+    c.bump("github-token")
+    report_redactions({"redactions": c})
+    out = capsys.readouterr().out
+    assert "Redacted 3 secrets" in out
+    assert "2 aws-key, 1 github-token" in out
+
+
+def test_report_redactions_silent_when_none(capsys):
+    report_redactions({"redactions": Counts()})
+    assert capsys.readouterr().out == ""
+
+
+def test_report_redactions_missing_key_is_safe(capsys):
+    report_redactions({})
+    assert capsys.readouterr().out == ""
 
 
 def test_run_analysis_writes_both_index_files(tmp_path):

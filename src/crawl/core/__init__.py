@@ -35,6 +35,7 @@ from .files import (  # noqa: F401
     credential_named,
     readable,
 )
+from .redact import redact_secrets, redact_config, Counts  # noqa: F401
 from .env import env_defaults, load_dotenv  # noqa: F401
 from .nodes import OverviewNode  # noqa: F401
 from .overview import write_overview  # noqa: F401

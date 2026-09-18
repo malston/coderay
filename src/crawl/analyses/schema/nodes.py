@@ -16,7 +16,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import call_llm, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
 from crawl.core.runner import repo_name_of
 from . import schema_find as sf
 
@@ -108,11 +108,12 @@ class FindSchema(Node):
     `migration_dir` and `migration_names`."""
     def prep(self, shared):
         return (shared["repo_path"], shared.get("schema_override"),
-                shared.get("codebase_budget", sf.SCHEMA_BUDGET))
+                shared.get("codebase_budget", sf.SCHEMA_BUDGET),
+                shared.setdefault("redactions", Counts()))
 
     def exec(self, inputs):
-        repo, override, budget = inputs
-        schema = sf.find_schema(repo, override, budget)
+        repo, override, budget, redactions = inputs
+        schema = sf.find_schema(repo, override, budget, tally=redactions)
         mig_dir, mig_names = sf.find_migrations(repo)
         return schema, mig_dir, mig_names
 

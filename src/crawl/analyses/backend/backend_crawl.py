@@ -14,7 +14,7 @@ Nothing calls an LLM.
 import os
 from collections import Counter
 
-from crawl.core import DEFAULT_SKIP_DIR, is_test_file, list_files, safe_read
+from crawl.core import Counts, DEFAULT_SKIP_DIR, is_test_file, list_files, safe_read
 
 # The crawler's shared noise set plus the directories a backend keeps that
 # hold no request-path code (coderay-q2r.59: the port's own list missed `env`,
@@ -160,6 +160,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # how many of a layer's set-aside files could ever return depends on the
     # room its own sample has left.
     set_aside_by_budget = {layer: [] for layer in LAYERS}   # rel, in rank order
+    redactions = Counts()
     total = len(header)
     for n, layer in enumerate(populated):
         # What remains, divided by the layers still to come, so a layer that
@@ -170,7 +171,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
         for rank, rel in enumerate(queues[layer]):
             if len(chosen[layer]) >= limit.get(layer, float('inf')):
                 break
-            text = safe_read(os.path.join(repo, rel))
+            text = safe_read(os.path.join(repo, rel), tally=redactions)
             if not text or not text.strip():
                 continue
             block = _block(layer, rel, text)
@@ -190,7 +191,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
             rank, rel, size = set_aside[layer].pop(0)
             if total + size > max_chars:
                 continue
-            text = safe_read(os.path.join(repo, rel))
+            text = safe_read(os.path.join(repo, rel), tally=redactions)
             if not text or not text.strip():
                 # Had text when the first pass sized it and none now. Whatever
                 # changed, the budget is not why it is out, and the room its
@@ -233,9 +234,9 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
         # The counts header alone tells the model nothing it can read a backend
         # from, and a truthy bundle hides "found nothing" from the caller.
         return "", {"counts": dict(counts), "included": 0, "files": [], "dropped_files": dropped,
-                    "file_chars": {},
+                    "file_chars": {}, "redactions": redactions,
                     "budget_cut": sorted(budget_cut)}
 
     return "".join(parts), {"counts": dict(counts), "included": len(files), "files": files,
-                            "dropped_files": dropped, "file_chars": file_chars,
+                            "dropped_files": dropped, "file_chars": file_chars, "redactions": redactions,
                             "budget_cut": sorted(budget_cut)}

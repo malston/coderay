@@ -27,7 +27,7 @@ from typing import TypedDict
 
 from pocketflow import Node, BatchNode
 
-from crawl.core import (DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_llm, fill,
+from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_llm, fill,
                         list_files, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns
@@ -192,8 +192,9 @@ class SmartCrawl(Node):
         # the manifest less, and only a previewed file cost it anything
         # (coderay-0u7.2).
         file_chars = {}
+        tally = shared.setdefault("redactions", Counts())
         for i, path in enumerate(files):
-            preview = safe_read(path, max_chars=chars_per_file) or ""
+            preview = safe_read(path, max_chars=chars_per_file, tally=tally) or ""
             rel = os.path.relpath(path, root)
             entry = f"  [{i}] {rel}\n{preview}\n"
             manifest_parts.append(entry)
@@ -228,10 +229,11 @@ class SmartCrawl(Node):
         parts = []
         included = []
         total_chars = 0
+        tally = shared.setdefault("redactions", Counts())
         for p in selected:
             if total_chars >= budget:
                 break
-            text = safe_read(p)
+            text = safe_read(p, tally=tally)
             if text is None:
                 continue
             block = block_for(os.path.relpath(p, root), text)
@@ -271,10 +273,10 @@ class ExtractGraph(Node):
         super().__init__(max_retries=1)
 
     def prep(self, shared: PipelineState):
-        return shared["repo_path"], shared["selected_files"]
+        return shared["repo_path"], shared["selected_files"], shared.setdefault("redactions", Counts())
 
     def exec(self, inputs):
-        root, selected = inputs
+        root, selected, tally = inputs
         selected_set = set(selected)
         edges = []
         covered = 0
@@ -282,7 +284,7 @@ class ExtractGraph(Node):
             extractor = REGISTRY.get(os.path.splitext(rel_path)[1].lower())
             if extractor is None:
                 continue
-            text = safe_read(os.path.join(root, rel_path))
+            text = safe_read(os.path.join(root, rel_path), tally=tally)
             if text is None:
                 continue
             try:

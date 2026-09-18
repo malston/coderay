@@ -889,8 +889,9 @@ def test_preview_lists_only_paths_inside_the_repo(tmp_path, name):
 
 
 # architecture is excluded: it reads .env files on purpose, for the variable
-# NAMES, and omits every value (arch_crawl._redact). Naming the file it read is
-# the point. The other six refuse a credential-named target outright.
+# NAMES, and omits every value (crawl.core.redact.redact_config). Naming the
+# file it read is the point. The other six refuse a credential-named target
+# outright.
 @pytest.mark.parametrize("name", [n for n in ANALYSIS_NAMES if n != "architecture"])
 def test_preview_never_names_a_credential_file(tmp_path, name):
     """The crawlers refuse credential-named targets and symlinks resolving to one

@@ -15,7 +15,7 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns
-from crawl.core import call_llm, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
 from . import backend_crawl as bc
 
 PROMPTS_DIR = resources.files("crawl.analyses.backend") / "prompts"
@@ -66,6 +66,7 @@ class BuildBundle(Node):
         shared["codebase"] = bundle
         shared["layer_counts"] = c
         shared["bundle_files"] = stats["files"]
+        shared.setdefault("redactions", Counts()).merge(stats["redactions"])
         print(f"  Bundle: {stats['included']} files ({len(bundle):,} chars). Layers — "
               + ", ".join(f"{k}:{c.get(k, 0)}" for k in bc.LAYERS))
         cut = stats["budget_cut"]
