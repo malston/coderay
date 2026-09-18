@@ -23,7 +23,7 @@ import tomllib
 
 from crawl.core import DEFAULT_SKIP_DIR, readable
 from crawl.core.gosrc import module_path
-from crawl.core.redact import redact_config, redact_secrets
+from crawl.core.redact import Counts, redact_config, redact_secrets
 
 # The shared noise set, keeping docs/ and examples/ because a compose file
 # there is exactly the kind of process declaration this crawler is after.
@@ -604,6 +604,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                          for kind in MANIFEST_KINDS}
     config_files_unreadable = 0   # compose / k8s / gateway / iac buckets
     config_files_truncated = 0
+    redactions = Counts()
     for dirpath, _dn, filenames in _walk(repo):
         for f in filenames:
             rel = os.path.relpath(os.path.join(dirpath, f), repo)
@@ -662,7 +663,11 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 if len(text) > CONFIG_READ_LIMIT:
                     text = text[:CONFIG_READ_LIMIT]
                     config_files_truncated += 1
-                buckets[kind].append((rel, _redact(text)))
+                cleaned, c1 = redact_config(text)
+                cleaned, c2 = redact_secrets(cleaned)
+                redactions.merge(c1)
+                redactions.merge(c2)
+                buckets[kind].append((rel, cleaned))
 
     parts = []          # (files this section discloses, text)
     included = 0        # files whose text actually reached the bundle
@@ -776,5 +781,6 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
         "dropped_files": sorted(dropped),
         "sdk_import_files": sdk_files,
         "integration_dirs": isubs,
+        "redactions": redactions,
     }
     return bundle, stats

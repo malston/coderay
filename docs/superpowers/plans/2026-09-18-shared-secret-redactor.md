@@ -554,15 +554,21 @@ git commit -F .git/COMMIT_MSG   # "Redact secrets in interfaces and schema read 
 
 ### Task 5: Wire architecture's bundle seam
 
+> NOTE (ruling 2026-09-18): the `build_bundle` call-site edit below (structural
+> then shape into a local `Counts` returned in stats) was FOLDED INTO Task 2, so
+> architecture's shipped code would not sit NameError-broken between tasks. If
+> Task 2 already did it, this task's remaining work is only the `init_shared`
+> seeding and the node `post` merge; verify the call site rather than redoing it.
+
 **Files:**
 
-- Modify: `src/crawl/analyses/architecture/arch_crawl.py:855` and `build_bundle`
+- Modify: `src/crawl/analyses/architecture/arch_crawl.py` (`build_bundle` call site — verify; done in Task 2), architecture `__init__.py`/nodes (`init_shared` seed + `post` merge)
 - Test: `tests/test_arch_crawl.py`
 
 **Interfaces:**
 
 - Consumes: `redact_secrets`, `redact_config` from core.
-- Produces: `build_bundle` applies structural redaction then the shape pass to each config bucket file, and records a `Counts` in stats so Task 6 can report it. Structural runs first so one secret under a credential-named key is counted once, not twice.
+- Produces: `build_bundle` applies structural redaction then the shape pass to each config bucket file, and records a `Counts` in stats so Task 6 can report it. Structural runs first so one secret under a credential-named key is counted once, not twice. The node `post` merges `stats["redactions"]` onto the seeded `shared["redactions"]`.
 
 - [ ] **Step 1: Write the failing test**
 
