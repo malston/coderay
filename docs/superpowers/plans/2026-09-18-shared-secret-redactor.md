@@ -444,6 +444,12 @@ In `bundle()`: create `redactions = Counts()` near the top, change
 `build_bundle` for both `safe_read` calls. In each node's `post`, after the crawl
 returns, `shared["redactions"].merge(stats["redactions"])`.
 
+Seed `shared["redactions"] = Counts()` in the `init_shared` of backend and
+product-intent, and in tour's shared setup, in THIS task. The seed must exist
+before any node's `post` merges onto it, and before `run_state_writer` captures
+keys (runner.py:156), so it is never dumped to `run_state.json` (`Counts` is not
+JSON-serializable). Import `Counts` from `crawl.core`.
+
 For tour's `SmartCrawl.post`, `shared` is in hand: pass `shared["redactions"]`
 as `tally=` to the `safe_read` calls at nodes.py:234 and 285 (the whole-file
 body reads). The manifest preview at 196 also passes it, so a secret at the top
@@ -527,6 +533,11 @@ def _read(path, repo=None, tally=None):
 two call sites in `interfaces/nodes.py:224,245` and the schema node's `_read`
 call pass `shared["redactions"]` as `tally=`.
 
+Seed `shared["redactions"] = Counts()` in the `init_shared` of interfaces and
+schema, in THIS task, for the same reason as Task 3b (the seed must precede the
+merges and be present when `run_state_writer` captures keys). Import `Counts`
+from `crawl.core`.
+
 - [ ] **Step 4: Run to verify they pass**
 
 Run: `uv run pytest tests/test_routes_find.py tests/test_schema_find.py -v`
@@ -600,6 +611,9 @@ buckets[kind].append((rel, cleaned))
 
 where `redactions` is a `Counts()` created near the top of `build_bundle` and returned in `stats` (add `stats["redactions"] = redactions`). The node's `post` merges `stats["redactions"]` onto `shared["redactions"]`. Structural first, shape second: a secret under a credential-named key is claimed once by structural and the blanked line has no shape left for the second pass to re-count.
 
+Seed `shared["redactions"] = Counts()` in architecture's `init_shared`, in THIS
+task, for the same reason as Task 3b. Import `Counts` from `crawl.core`.
+
 - [ ] **Step 4: Run to verify it passes**
 
 Run: `uv run pytest tests/test_arch_crawl.py::test_build_bundle_redacts_shape_secret_in_config -v`
@@ -620,8 +634,10 @@ git commit -F .git/COMMIT_MSG   # "Apply shape+structural redaction at architect
 
 - Modify: `src/crawl/core/runner.py` (add `report_redactions`, call in `run_analysis`)
 - Modify: `src/crawl/analyses/tour/__init__.py` (call `report_redactions` in `run()`)
-- Modify: each card analysis's `init_shared` to seed `shared["redactions"] = Counts()`
 - Test: `tests/test_runner.py`
+
+Note: `shared["redactions"]` is already seeded in each analysis's `init_shared`
+by Tasks 3b, 4, and 5. This task only adds the reporting helper and its calls.
 
 **Interfaces:**
 
@@ -672,7 +688,7 @@ def report_redactions(shared):
 
 Call `report_redactions(shared)` in `run_analysis` after the flow returns (covers backend, product-intent, interfaces, schema). Call it in tour's `run()` after the crawl/pipeline finishes (tour does not use `run_analysis`).
 
-Seed `shared["redactions"] = Counts()` in each analysis's `init_shared` (and tour's shared setup), so every seam merges into one object. Seeding it in `init_shared` matters for a second reason: `run_state_writer` (runner.py:82-93) records the keys present right after `init_shared` and skips them when it dumps `shared` to `run_state.json`. `Counts` is not JSON-serializable, so if `redactions` were added later, a real run would crash writing state at the end. Seeded in `init_shared`, the key is in that skip set and never dumped. Nodes MUTATE the seeded object (`.merge(...)`); they do not reassign it.
+The `shared["redactions"]` seeding lives in each analysis's `init_shared` (Tasks 3b, 4, 5), so by this task every seam already merges into one seeded object. Nodes MUTATE the seeded object (`.merge(...)`); they do not reassign it.
 
 - [ ] **Step 4: Run to verify it passes**
 
