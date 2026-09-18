@@ -24,8 +24,10 @@ _URL_CRED_RE = re.compile(
 _BLOB_RE = re.compile(r"(?P<q>[\"'])(?P<blob>[A-Za-z0-9+/=_\-]{32,})(?P=q)")
 _KEYWORD_RE = re.compile(
     r"(?i)(api[_-]?key|apikey|secret|token|password|passwd|pwd)\s*[:=]")
-# SCREAMING_SNAKE_CASE (an env-var NAME, not a secret value) has no lowercase.
-_IDENTIFIER_RE = re.compile(r"[A-Z0-9_]+$")
+# SCREAMING_SNAKE_CASE (an env-var NAME, not a secret value): at least two
+# underscore-separated uppercase segments. A bare uppercase hex/base32 run
+# with no underscore is a plausible secret shape and is not exempted.
+_IDENTIFIER_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 
 _KIND_ORDER = ["aws-key", "private-key", "github-token", "slack-token",
                "google-api-key", "anthropic-key", "openai-key", "jwt",

@@ -91,3 +91,18 @@ def test_vendor_token_on_keyword_line_not_double_marked():
     assert counts.total() == 1
     assert counts.describe() == "1 github-token"
     assert "[REDACTED:secret]" not in out
+
+def test_uppercase_hex_blob_on_keyword_line_is_redacted():
+    # No underscore separator -> not identifier-shaped -> a plausible secret,
+    # must be redacted even though it has no lowercase letters.
+    text = 'secret = "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4"'
+    out, counts = redact_secrets(text)
+    assert "[REDACTED:secret]" in out
+    assert counts.total() == 1
+
+def test_screaming_snake_case_identifier_still_survives():
+    text = 'token = os.environ.get("SERVICE_AUTH_TOKEN_VARIABLE_NAME")'
+    out, counts = redact_secrets(text)
+    assert "[REDACTED:secret]" not in out
+    assert out == text
+    assert counts.total() == 0
