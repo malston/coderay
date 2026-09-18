@@ -1,0 +1,93 @@
+from crawl.core.redact import redact_secrets, Counts
+
+def test_aws_key_redacted_keeps_prefix():
+    text = 'aws_key = "AKIAIOSFODNN7EXAMPLE"'
+    out, counts = redact_secrets(text)
+    assert "AKIAIOSFODNN7EXAMPLE" not in out
+    assert "AKIA[REDACTED:aws-key]" in out
+    assert counts.total() == 1
+
+def test_github_token_redacted():
+    out, counts = redact_secrets("token=ghp_" + "a" * 30)
+    assert "ghp_" + "a" * 30 not in out
+    assert "[REDACTED:github-token]" in out
+
+def test_jwt_redacted():
+    jwt = "eyJhbGciOi.eyJzdWIiOi.SflKxwRJSM"
+    out, counts = redact_secrets(f"Authorization: Bearer {jwt}")
+    assert jwt not in out
+    assert "[REDACTED:jwt]" in out
+
+def test_url_credential_redacted_keeps_scheme_and_user():
+    out, counts = redact_secrets('DB = "postgres://user:s3cr3tpw@host/db"')
+    assert "s3cr3tpw" not in out
+    assert "postgres://user:" in out
+    assert "[REDACTED:url-cred]" in out
+
+def test_generic_blob_redacted_only_with_keyword():
+    line = 'api_key = "' + "A1b2C3d4" * 5 + '"'   # 40-char quoted value, keyword present
+    out, counts = redact_secrets(line)
+    assert "[REDACTED:secret]" in out
+
+def test_git_sha_in_prose_survives():
+    # 40-hex, no credential keyword on the line -> must NOT be touched
+    text = "See commit " + "a1b2c3d4" * 5 + " for the fix."
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_identifier_not_redacted():
+    text = "password = get_password()"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_long_unquoted_identifier_on_keyword_line_survives():
+    text = 'token = os.environ.get("SERVICE_AUTH_TOKEN_VARIABLE_NAME")'
+    out, counts = redact_secrets(text)
+    assert "[REDACTED:secret]" not in out
+    # the quoted env var NAME is not a secret value; only a quoted blob >=32 is
+
+def test_long_function_call_on_keyword_line_survives():
+    text = "secret = compute_the_secret_from_derived_key_material()"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_quoted_blob_on_keyword_line_redacted():
+    text = 'secret = "' + "A1b2C3d4" * 5 + '"'
+    out, counts = redact_secrets(text)
+    assert "[REDACTED:secret]" in out
+
+def test_short_sk_decoy_survives():
+    text = "sk-foo = 1"
+    out, counts = redact_secrets(text)
+    assert out == text
+
+def test_deterministic():
+    text = 'k = "AKIAIOSFODNN7EXAMPLE"'
+    assert redact_secrets(text)[0] == redact_secrets(text)[0]
+
+def test_pem_header_marked_body_is_accepted_miss():
+    # Decision (Mark, 2026-09-18): mark the header, leave the body. .pem files
+    # are already skipped by name; a key pasted into source is a known miss.
+    text = "-----BEGIN PRIVATE KEY-----\nMIIabc123deadbeef\n-----END PRIVATE KEY-----"
+    out, counts = redact_secrets(text)
+    assert "[REDACTED:private-key]" in out
+    assert "MIIabc123deadbeef" in out
+
+def test_counts_describe_and_merge():
+    a = Counts(); a.bump("aws-key"); a.bump("aws-key")
+    b = Counts(); b.bump("github-token")
+    a.merge(b)
+    assert a.total() == 3
+    assert a.describe() == "2 aws-key, 1 github-token"
+
+def test_vendor_token_on_keyword_line_not_double_marked():
+    # A vendor shape on a keyword line must count once, as its own kind,
+    # not again as the generic "secret" blob.
+    text = 'api_key = "' + "ghp_" + "a" * 30 + '"'
+    out, counts = redact_secrets(text)
+    assert counts.total() == 1
+    assert counts.describe() == "1 github-token"
+    assert "[REDACTED:secret]" not in out
