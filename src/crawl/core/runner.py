@@ -140,6 +140,16 @@ def write_manifest(analysis_name, repo_name, described, out_dir, usage):
     return _write_json(os.path.join(out_dir, "manifest.json"), manifest)
 
 
+def report_redactions(shared):
+    """Print one line naming how many secrets were stripped before any prompt
+    left the machine, or nothing when the tally is empty or absent."""
+    counts = shared.get("redactions")
+    if not counts:
+        return
+    print(f"  Redacted {counts.total()} secrets ({counts.describe()}) "
+          "before sending to the LLM.")
+
+
 def run_analysis(analysis, args):
     """Run one analysis and write its index.md, index.html and manifest.json.
     Returns out_dir.
@@ -164,6 +174,7 @@ def run_analysis(analysis, args):
 
     keeping_results(run_and_report, shared, out_dir, dump)
 
+    report_redactions(shared)
     print(f"\nWrote {analysis.NAME} to {out_dir}/")
     print(f"  Open {out_dir}/index.html in a browser")
     return out_dir
