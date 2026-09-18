@@ -12,6 +12,39 @@ def test_github_token_redacted():
     assert "ghp_" + "a" * 30 not in out
     assert "[REDACTED:github-token]" in out
 
+def test_slack_token_redacted():
+    out, counts = redact_secrets("xoxb-" + "1234567890-abcdefghij")
+    assert "xoxb-1234567890-abcdefghij" not in out
+    assert "[REDACTED:slack-token]" in out
+    assert counts.total() == 1
+
+def test_google_api_key_redacted():
+    out, counts = redact_secrets("AIza" + "a" * 35)
+    assert "AIza" + "a" * 35 not in out
+    assert "[REDACTED:google-api-key]" in out
+    assert counts.total() == 1
+
+def test_stripe_secret_key_redacted():
+    secret = "sk_live_" + "a" * 24
+    out, counts = redact_secrets(secret)
+    assert secret not in out
+    assert "sk_[REDACTED:stripe-key]" in out
+    assert counts.total() == 1
+
+def test_stripe_restricted_key_redacted():
+    secret = "rk_live_" + "a" * 24
+    out, counts = redact_secrets(secret)
+    assert secret not in out
+    assert "[REDACTED:stripe-key]" in out
+    assert counts.total() == 1
+
+def test_stripe_publishable_key_survives():
+    # pk_ is publishable, not secret -- must NOT be redacted.
+    text = "pk_live_" + "a" * 24
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
 def test_jwt_redacted():
     jwt = "eyJhbGciOi.eyJzdWIiOi.SflKxwRJSM"
     out, counts = redact_secrets(f"Authorization: Bearer {jwt}")
@@ -69,8 +102,8 @@ def test_deterministic():
     assert redact_secrets(text)[0] == redact_secrets(text)[0]
 
 def test_pem_header_marked_body_is_accepted_miss():
-    # Decision (Mark, 2026-09-18): mark the header, leave the body. .pem files
-    # are already skipped by name; a key pasted into source is a known miss.
+    # Marks the header, leaves the body. .pem files are already skipped by
+    # name; a key pasted into source is a known miss.
     text = "-----BEGIN PRIVATE KEY-----\nMIIabc123deadbeef\n-----END PRIVATE KEY-----"
     out, counts = redact_secrets(text)
     assert "[REDACTED:private-key]" in out
@@ -82,6 +115,16 @@ def test_counts_describe_and_merge():
     a.merge(b)
     assert a.total() == 3
     assert a.describe() == "2 aws-key, 1 github-token"
+
+def test_counts_describe_includes_kinds_missing_from_kind_order():
+    c = Counts()
+    c.bump("made-up-kind")
+    c.bump("aws-key")
+    described = c.describe()
+    assert "made-up-kind" in described
+    assert "aws-key" in described
+    total_in_description = sum(int(part.split()[0]) for part in described.split(", "))
+    assert total_in_description == c.total()
 
 def test_vendor_token_on_keyword_line_not_double_marked():
     # A vendor shape on a keyword line must count once, as its own kind,

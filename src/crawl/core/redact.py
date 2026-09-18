@@ -1,11 +1,11 @@
 import re
 
-# Match priority: specific vendor shapes before the generic blob, sk-ant- before sk-.
+# Match priority: specific vendor shapes before the generic blob. Order among
+# vendor rules otherwise doesn't matter -- their prefixes don't overlap.
 # A left boundary lookbehind on every prefix-anchored rule: a real secret is
 # preceded by a quote, `=`, `:`, whitespace or start-of-string, all of which
 # pass the lookbehind, while an identifier char right before the prefix
-# blocks it -- otherwise "task-queue-consumer" matches the sk- rule on its
-# "sk-" substring (coderay-l1f.1 final review).
+# blocks it -- otherwise "xAKIA..." or "fooghp_..." would match mid-identifier.
 _LEFT_BOUNDARY = r"(?<![A-Za-z0-9_-])"
 
 _RULES = [
@@ -17,6 +17,8 @@ _RULES = [
     ("google-api-key", re.compile(_LEFT_BOUNDARY + r"AIza[0-9A-Za-z_\-]{35}"), 4),
     ("anthropic-key", re.compile(_LEFT_BOUNDARY
         + r"sk-ant-(?:api|admin|oat)\d{2}-[A-Za-z0-9_\-]{40,}"), 7),
+    ("stripe-key", re.compile(_LEFT_BOUNDARY
+        + r"(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}"), 3),
     ("openai-key", re.compile(_LEFT_BOUNDARY + r"sk-(?:"
         r"[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}"
         r"|(?:proj|svcacct|admin)-(?:[A-Za-z0-9_\-]{74}|[A-Za-z0-9_\-]{58})"
@@ -45,7 +47,7 @@ _KEYWORD_RE = re.compile(
 _IDENTIFIER_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 
 _KIND_ORDER = ["aws-key", "private-key", "github-token", "slack-token",
-               "google-api-key", "anthropic-key", "openai-key", "jwt",
+               "google-api-key", "anthropic-key", "stripe-key", "openai-key", "jwt",
                "url-cred", "secret", "config"]
 
 class Counts:
@@ -63,8 +65,9 @@ class Counts:
         return sum(self._by_kind.values())
 
     def describe(self):
-        return ", ".join(f"{self._by_kind[k]} {k}"
-                         for k in _KIND_ORDER if k in self._by_kind)
+        ordered = [k for k in _KIND_ORDER if k in self._by_kind]
+        rest = sorted(k for k in self._by_kind if k not in _KIND_ORDER)
+        return ", ".join(f"{self._by_kind[k]} {k}" for k in ordered + rest)
 
     def __bool__(self):
         return self.total() > 0
@@ -270,17 +273,21 @@ def redact_config(text):
     `redact_secrets` handles those.
 
     The redaction seam is coderay's, not the port source's (coderay-q2r.14):
-    everything from REDACTED down to redact_config, plus the redact_config
-    call in build_bundle. It is purely additive -- no upstream line is edited
-    except that one call -- so a re-port stays mechanical: copy the module,
-    re-add the seam, re-point build_bundle.
+    a Counts to tally what was stripped, an unbounded read of the config file,
+    a redact_config call followed by a redact_secrets call (config values that
+    aren't behind a credential-looking key still need the vendor-shape and
+    URL-credential checks), merging both calls' Counts, truncating to the
+    manifest's char budget only after redaction, and a "redactions" stats key
+    reporting the total.
 
     ponytail: key-name patterns plus Secret-block tracking, not a secret
-    scanner. A credential under an unguessable key name in a file that is not a
-    Secret still gets through; reach for detect-secrets or gitleaks if that
-    matters. A redacted line keeps its quoting but not its structure: the value
-    match runs to end of line, so an inline map or a trailing comment goes with
-    it.
+    scanner. redact_secrets runs right after this on the same text, so a
+    vendor-shaped credential (AKIA, ghp_, a URL password, a Stripe key) under
+    any key name still gets caught; a credential with none of those shapes,
+    under a key name this module's patterns don't recognize, still gets
+    through. Reach for detect-secrets or gitleaks if that matters. A redacted
+    line keeps its quoting but not its structure: the value match runs to end
+    of line, so an inline map or a trailing comment goes with it.
     """
     counts = Counts()
     out = []

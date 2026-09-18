@@ -653,15 +653,12 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                     deps.update(found)
                     manifest_files.append(rel)
             else:
-                # Same off-by-one guard as the .env and manifest reads:
-                # probe one char past CONFIG_READ_LIMIT so a file landing
-                # exactly on the limit is not a false positive.
                 # Read the whole file, unbounded by CONFIG_READ_LIMIT, so
                 # redact_config/redact_secrets see every secret whole rather
-                # than a fragment cut at the limit (coderay-l1f.1 final
-                # review). ponytail: unbounded read of a single config file;
-                # revisit with a read cap ABOVE CONFIG_READ_LIMIT if a
-                # pathological huge file becomes a real problem.
+                # than a fragment cut at the limit (coderay-l1f.1).
+                # ponytail: unbounded read of a single config file; revisit
+                # with a read cap ABOVE CONFIG_READ_LIMIT if a pathological
+                # huge file becomes a real problem.
                 text, ok = _read(full, None, repo)
                 if not ok:
                     config_files_unreadable += 1
