@@ -37,8 +37,11 @@ def test_add_arguments_adds_the_budget_and_the_pattern_flags():
 def test_init_shared_carries_the_repo_path_budget_and_patterns():
     args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000,
                               include=["app/**"], exclude=["app/legacy/**"])
-    assert backend.init_shared(args) == {"repo_path": "/tmp/toy_repo", "codebase_budget": 650_000,
-                                         "include": ["app/**"], "exclude": ["app/legacy/**"]}
+    shared = backend.init_shared(args)
+    redactions = shared.pop("redactions")
+    assert shared == {"repo_path": "/tmp/toy_repo", "codebase_budget": 650_000,
+                      "include": ["app/**"], "exclude": ["app/legacy/**"]}
+    assert redactions.total() == 0
     # A Namespace built without the pattern flags still gets empty lists.
     bare = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000)
     assert backend.init_shared(bare)["include"] == backend.init_shared(bare)["exclude"] == []

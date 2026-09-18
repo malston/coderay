@@ -44,9 +44,12 @@ def test_add_arguments_adds_repeatable_include_and_exclude():
 def test_init_shared_carries_the_repo_path_and_the_filters():
     args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None,
                               include=["src/**"], exclude=["**/gen/**"], codebase_budget=650_000)
-    assert product_intent.init_shared(args) == {
+    shared = product_intent.init_shared(args)
+    redactions = shared.pop("redactions")
+    assert shared == {
         "repo_path": "/tmp/toy_repo", "include": ["src/**"], "exclude": ["**/gen/**"],
         "codebase_budget": 650_000}
+    assert redactions.total() == 0
 
 
 def test_init_shared_tolerates_an_args_without_the_filters():
@@ -84,6 +87,14 @@ def test_fetch_repo_prep_reads_the_budget_from_shared():
     assert ctx["codebase_budget"] == 4242
     ctx = node.prep({"repo_path": "/tmp/x"})
     assert ctx["codebase_budget"] == DEFAULT_MAX_CHARS
+
+
+def test_bundle_redacts_and_counts(tmp_path):
+    from crawl.analyses.product_intent.nodes import bundle
+    (tmp_path / "settings.py").write_text('KEY = "AKIAIOSFODNN7EXAMPLE"\n')
+    text, stats = bundle(str(tmp_path))
+    assert "AKIAIOSFODNN7EXAMPLE" not in text
+    assert stats["redactions"].total() == 1
 
 
 def test_fetch_repo_exec_hands_the_budget_to_bundle(monkeypatch):

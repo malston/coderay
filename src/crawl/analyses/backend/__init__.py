@@ -4,7 +4,7 @@ import sys
 
 from pocketflow import Flow
 
-from crawl.core import OverviewNode
+from crawl.core import Counts, OverviewNode
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
@@ -158,7 +158,7 @@ def preview(args, crawled=None) -> Preview:
 def init_shared(args):
     include, exclude = pattern_flags(args)
     return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget,
-            "include": include, "exclude": exclude}
+            "include": include, "exclude": exclude, "redactions": Counts()}
 
 def build_flow():
     bundle, pipeline = BuildBundle(), Pipeline()

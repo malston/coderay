@@ -4,7 +4,7 @@ import os
 import time
 from datetime import date
 
-from crawl.core import ensure_priced, get_usage, reset_usage, resolve_provider_and_model
+from crawl.core import Counts, ensure_priced, get_usage, reset_usage, resolve_provider_and_model
 from crawl.core.env import env_defaults
 from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
 from crawl.core.runner import (keeping_results, require_directory, run_flow,
@@ -125,7 +125,8 @@ def preview(args, crawled=None) -> Preview:
 def init_shared(args) -> PipelineState:
     include, exclude = pattern_flags(args)
     return {"repo_path": args.repo_path, "instructions": args.instructions,
-            "codebase_budget": args.codebase_budget, "include": include, "exclude": exclude}
+            "codebase_budget": args.codebase_budget, "include": include, "exclude": exclude,
+            "redactions": Counts()}
 
 
 def prompt_plan(args, crawled):

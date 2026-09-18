@@ -125,6 +125,13 @@ def test_build_bundle_counts_every_layer_and_includes_the_spine(tmp_path):
     assert stats["included"] == 4
 
 
+def test_build_bundle_redacts_and_counts(tmp_path):
+    repo = _repo(tmp_path, {"app/urls.py": 'KEY = "AKIAIOSFODNN7EXAMPLE"\n'})
+    bundle, stats = bc.build_bundle(repo)
+    assert "AKIAIOSFODNN7EXAMPLE" not in bundle
+    assert stats["redactions"].total() == 1
+
+
 def test_build_bundle_skips_ignored_directories(tmp_path):
     repo = _repo(tmp_path, {
         "app/urls.py": "ok\n",
@@ -285,6 +292,7 @@ def test_build_bundle_samples_from_readable_files_not_from_the_first_n_paths(tmp
     files["app/views/zeta.py"] = "def z(): pass\n"
     repo = _repo(tmp_path, files)
     bundle, stats = bc.build_bundle(repo)
+    stats.pop("redactions")
     assert stats == {"counts": {"handler": 19}, "included": 1, "files": ["app/views/zeta.py"],
                      "dropped_files": [f"app/views/a{i:02d}.py" for i in range(18)],
                      "file_chars": {"app/views/zeta.py": len(

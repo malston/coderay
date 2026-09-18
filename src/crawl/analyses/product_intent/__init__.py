@@ -3,6 +3,7 @@ import sys
 
 from pocketflow import Flow
 
+from crawl.core import Counts
 from crawl.core.runner import require_directory, run_analysis
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags)
@@ -82,6 +83,7 @@ def init_shared(args):
         "include": include,
         "exclude": exclude,
         "codebase_budget": args.codebase_budget,
+        "redactions": Counts(),
     }
 
 def build_flow():
