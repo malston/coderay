@@ -159,20 +159,73 @@ def test_disk_ant_identifier_survives():
     assert out == text
     assert counts.total() == 0
 
-# NOTE: className="sk-primary-button-container-wrapper" is NOT covered here.
-# The char before "sk-" is the opening quote, which the lookbehind must pass
-# (a real `api_key = "sk-..."` is quoted too), so a quoted CSS-class-style
-# identifier starting with a vendor prefix still matches. The lookbehind can
-# only fix an identifier-preceded match, not a quote-preceded one; narrowing
-# the body class to fix this would require guessing at real key formats,
-# which the task rules out. Flagged for Mark rather than silently patched.
+def test_real_openai_key_legacy_shape_redacted():
+    key = "sk-" + "a" * 20 + "T3BlbkFJ" + "b" * 20
+    text = f'api_key = "{key}"'
+    out, counts = redact_secrets(text)
+    assert key not in out
+    assert "sk-[REDACTED:openai-key]" in out
+    assert counts.total() == 1
 
-def test_real_openai_key_still_redacted():
+def test_real_openai_key_project_shape_redacted():
+    key = "sk-proj-" + "a" * 58 + "T3BlbkFJ" + "b" * 58
+    text = f'api_key = "{key}"'
+    out, counts = redact_secrets(text)
+    assert key not in out
+    assert "sk-[REDACTED:openai-key]" in out
+    assert counts.total() == 1
+
+def test_real_anthropic_key_api01_shape_redacted():
+    key = "sk-ant-api01-" + "a" * 40
+    text = f'api_key = "{key}"'
+    out, counts = redact_secrets(text)
+    assert key not in out
+    assert "sk-ant-[REDACTED:anthropic-key]" in out
+    assert counts.total() == 1
+
+def test_real_anthropic_key_api03_shape_redacted():
+    key = "sk-ant-api03-" + "a" * 93 + "AA"
+    text = f'api_key = "{key}"'
+    out, counts = redact_secrets(text)
+    assert key not in out
+    assert "sk-ant-[REDACTED:anthropic-key]" in out
+    assert counts.total() == 1
+
+def test_real_anthropic_key_admin01_shape_redacted():
+    key = "sk-ant-admin01-" + "a" * 50
+    text = f'api_key = "{key}"'
+    out, counts = redact_secrets(text)
+    assert key not in out
+    assert "sk-ant-[REDACTED:anthropic-key]" in out
+    assert counts.total() == 1
+
+def test_real_anthropic_key_oat01_shape_redacted():
+    key = "sk-ant-oat01-" + "a" * 60
+    text = f'api_key = "{key}"'
+    out, counts = redact_secrets(text)
+    assert key not in out
+    assert "sk-ant-[REDACTED:anthropic-key]" in out
+    assert counts.total() == 1
+
+def test_css_class_starting_sk_survives():
+    text = 'className="sk-primary-button-container-wrapper"'
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_anthropic_looking_identifier_survives():
+    text = "sk-ant-cache-invalidation-strategy-helper"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_loose_sk_prefix_without_marker_survives():
+    # Old loose rule redacted any quoted 20+ char sk- string. That shape
+    # is not a real OpenAI key (no T3BlbkFJ marker), so it must survive.
     text = 'api_key = "sk-' + "a" * 25 + '"'
     out, counts = redact_secrets(text)
-    assert "sk-" + "a" * 25 not in out
-    assert "[REDACTED:openai-key]" in out
-    assert counts.total() == 1
+    assert out == text
+    assert counts.total() == 0
 
 def test_real_aws_key_after_quote_still_redacted():
     text = 'key: "AKIAIOSFODNN7EXAMPLE"'

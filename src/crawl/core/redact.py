@@ -15,8 +15,12 @@ _RULES = [
     ("github-token", re.compile(_LEFT_BOUNDARY + r"github_pat_[A-Za-z0-9_]{20,}"), 11),
     ("slack-token", re.compile(_LEFT_BOUNDARY + r"xox[baprs]-[A-Za-z0-9-]{10,}"), 5),
     ("google-api-key", re.compile(_LEFT_BOUNDARY + r"AIza[0-9A-Za-z_\-]{35}"), 4),
-    ("anthropic-key", re.compile(_LEFT_BOUNDARY + r"sk-ant-[A-Za-z0-9_\-]{20,}"), 7),
-    ("openai-key", re.compile(_LEFT_BOUNDARY + r"sk-[A-Za-z0-9_\-]{20,}"), 3),
+    ("anthropic-key", re.compile(_LEFT_BOUNDARY
+        + r"sk-ant-(?:api|admin|oat)\d{2}-[A-Za-z0-9_\-]{40,}"), 7),
+    ("openai-key", re.compile(_LEFT_BOUNDARY + r"sk-(?:"
+        r"[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}"
+        r"|(?:proj|svcacct|admin)-(?:[A-Za-z0-9_\-]{74}|[A-Za-z0-9_\-]{58})"
+        r"T3BlbkFJ(?:[A-Za-z0-9_\-]{74}|[A-Za-z0-9_\-]{58}))"), 3),
     ("jwt", re.compile(_LEFT_BOUNDARY + r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), 3),
 ]
 
