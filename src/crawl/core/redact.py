@@ -1,16 +1,23 @@
 import re
 
 # Match priority: specific vendor shapes before the generic blob, sk-ant- before sk-.
+# A left boundary lookbehind on every prefix-anchored rule: a real secret is
+# preceded by a quote, `=`, `:`, whitespace or start-of-string, all of which
+# pass the lookbehind, while an identifier char right before the prefix
+# blocks it -- otherwise "task-queue-consumer" matches the sk- rule on its
+# "sk-" substring (coderay-l1f.1 final review).
+_LEFT_BOUNDARY = r"(?<![A-Za-z0-9_-])"
+
 _RULES = [
-    ("aws-key", re.compile(r"AKIA[0-9A-Z]{16}"), 4),
+    ("aws-key", re.compile(_LEFT_BOUNDARY + r"AKIA[0-9A-Z]{16}"), 4),
     ("private-key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"), 11),
-    ("github-token", re.compile(r"gh[posur]_[A-Za-z0-9_]{20,}"), 4),
-    ("github-token", re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), 11),
-    ("slack-token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), 5),
-    ("google-api-key", re.compile(r"AIza[0-9A-Za-z_\-]{35}"), 4),
-    ("anthropic-key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}"), 7),
-    ("openai-key", re.compile(r"sk-[A-Za-z0-9_\-]{20,}"), 3),
-    ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), 3),
+    ("github-token", re.compile(_LEFT_BOUNDARY + r"gh[posur]_[A-Za-z0-9_]{20,}"), 4),
+    ("github-token", re.compile(_LEFT_BOUNDARY + r"github_pat_[A-Za-z0-9_]{20,}"), 11),
+    ("slack-token", re.compile(_LEFT_BOUNDARY + r"xox[baprs]-[A-Za-z0-9-]{10,}"), 5),
+    ("google-api-key", re.compile(_LEFT_BOUNDARY + r"AIza[0-9A-Za-z_\-]{35}"), 4),
+    ("anthropic-key", re.compile(_LEFT_BOUNDARY + r"sk-ant-[A-Za-z0-9_\-]{20,}"), 7),
+    ("openai-key", re.compile(_LEFT_BOUNDARY + r"sk-[A-Za-z0-9_\-]{20,}"), 3),
+    ("jwt", re.compile(_LEFT_BOUNDARY + r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), 3),
 ]
 
 # scheme://user:PASSWORD@host -- password replaced, scheme and user kept.

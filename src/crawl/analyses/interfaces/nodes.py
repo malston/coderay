@@ -68,11 +68,12 @@ class FindRoutes(Node):
     before any paid call when nothing was found. Writes `routes`,
     `route_files` and the subset that fit as `route_files_read`."""
     def prep(self, shared):
-        return shared["repo_path"], shared.get("codebase_budget", rf.DEFAULT_MAX_CHARS)
+        return (shared["repo_path"], shared.get("codebase_budget", rf.DEFAULT_MAX_CHARS),
+                shared.setdefault("redactions", Counts()))
 
     def exec(self, ctx):
-        repo, budget = ctx
-        routes, files, kept, _budget_cut = rf.crawl_routes(repo, max_chars=budget)
+        repo, budget, tally = ctx
+        routes, files, kept, _budget_cut = rf.crawl_routes(repo, max_chars=budget, tally=tally)
         return routes, files, kept
 
     def post(self, shared, prep_res, exec_res):
@@ -209,10 +210,14 @@ class EndpointSequence(Node):
             "menu": shared["menu_md"],
             "flow": first_card(shared.get("flows_md", "")),
             "route_files": shared["route_files"],
-            "redactions": shared.setdefault("redactions", Counts()),
         }
 
     def exec(self, ctx):
+        # A fresh Counts() per attempt: exec can retry up to max_retries times
+        # on the same prep_res, and merging straight into shared["redactions"]
+        # here would tally every retry's re-read, not just the one post()
+        # keeps. post() merges this once.
+        redactions = Counts()
         # Step 1 — pick the endpoint and the files that show its flow.
         try:
             endpoint, paths = _pick_endpoint(ctx["menu"], ctx["routes"])
@@ -223,7 +228,7 @@ class EndpointSequence(Node):
             print(f"  Sequence: endpoint pick unusable, falling back ({e})")
             endpoint, paths = "", []
         handler_source, resolved, dropped = rf.read_files(
-            ctx["repo"], paths, tally=ctx["redactions"])
+            ctx["repo"], paths, tally=redactions)
         fallback = None
         if not handler_source.strip():
             # Fallback: the largest Next.js handler on disk.
@@ -245,7 +250,7 @@ class EndpointSequence(Node):
                        else "the model named no source files")
                 print(f"  Sequence: {why}, falling back to {big}")
                 handler_source, resolved, _ = rf.read_files(
-                    ctx["repo"], [big], tally=ctx["redactions"])
+                    ctx["repo"], [big], tally=redactions)
                 endpoint = endpoint or big
                 fallback = big if resolved else None
 
@@ -260,9 +265,10 @@ class EndpointSequence(Node):
         # (coderay-5wu.1).
         return {"md": md, "endpoint": endpoint, "files": resolved,
                 "grounded": bool(handler_source.strip()),
-                "fallback": fallback, "dropped": dropped}
+                "fallback": fallback, "dropped": dropped, "redactions": redactions}
 
     def post(self, shared, prep_res, exec_res):
+        shared.setdefault("redactions", Counts()).merge(exec_res["redactions"])
         shared["sequence_md"] = exec_res["md"]
         shared["sequence_endpoint"] = exec_res["endpoint"]
         shared["sequence_files"] = exec_res["files"]

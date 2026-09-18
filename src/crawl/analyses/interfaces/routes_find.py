@@ -104,7 +104,7 @@ def is_route_file(rel):
     return False
 
 
-def _surface(repo):
+def _surface(repo, tally=None):
     """Every surface file as (rel, text, manifest), text read once with the
     containment check. A name-matched file is a manifest when its name says so;
     a Go file is on the surface only when its text registers handlers, and is
@@ -121,7 +121,7 @@ def _surface(repo):
             rel = os.path.relpath(os.path.join(dirpath, f), repo)
             full = os.path.join(repo, rel)
             if is_route_file(rel):
-                out.append((rel, _read(full, repo), 0 if _is_manifest_name(f) else None))
+                out.append((rel, _read(full, repo, tally=tally), 0 if _is_manifest_name(f) else None))
             elif _go_candidate(rel):
                 if "/cmd/" in "/" + rel.replace(os.sep, "/") and f == "main.go":
                     go_mains.append(rel)
@@ -130,7 +130,7 @@ def _surface(repo):
                         continue
                 except OSError:
                     continue
-                text = _read(full, repo)
+                text = _read(full, repo, tally=tally)
                 weight = go_route_registrations(text)
                 if weight:
                     go_hits += 1
@@ -163,14 +163,14 @@ def _read(path, repo=None, tally=None):
 DEFAULT_MAX_CHARS = 900_000
 
 
-def crawl_routes(repo, max_chars=DEFAULT_MAX_CHARS):
+def crawl_routes(repo, max_chars=DEFAULT_MAX_CHARS, tally=None):
     """Concatenate the surface files with path headers, capped at max_chars.
     tRPC aggregators and Rails/Django manifests come first (they list many
     endpoints per file), so a cap trims single Next.js handlers, not the map.
     A Go file that builds a server and registers _GO_MANIFEST_MIN or more
     routes is a manifest too, read after the name-matched ones (a name is
     certain, a count is a heuristic), busiest first."""
-    surface = _surface(repo)
+    surface = _surface(repo, tally=tally)
 
     def order(entry):
         rel, _text, manifest = entry

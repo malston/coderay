@@ -129,3 +129,65 @@ def test_redact_config_leaves_url_creds_to_shape_pass():
     text = 'DB: postgres://user:pw@host\n'
     out, _ = redact_config(text)
     assert out == text
+
+# Left-boundary lookbehind regression (coderay-l1f.1 final review): the
+# vendor-prefix rules (sk-, sk-ant-, AKIA, gh*_, xox*, AIza, eyJ...) are
+# unanchored substring matches, so an ordinary kebab-case identifier that
+# happens to contain one of those short prefixes must NOT be touched.
+
+def test_flask_identifier_survives():
+    text = "flask-application-server-config"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_task_queue_identifier_survives():
+    text = "task-queue-consumer-worker-pool"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_disk_space_identifier_survives():
+    text = "disk-space-checker-utility-daemon"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+def test_disk_ant_identifier_survives():
+    text = "disk-ant-cache-invalidation-strategy"
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+# NOTE: className="sk-primary-button-container-wrapper" is NOT covered here.
+# The char before "sk-" is the opening quote, which the lookbehind must pass
+# (a real `api_key = "sk-..."` is quoted too), so a quoted CSS-class-style
+# identifier starting with a vendor prefix still matches. The lookbehind can
+# only fix an identifier-preceded match, not a quote-preceded one; narrowing
+# the body class to fix this would require guessing at real key formats,
+# which the task rules out. Flagged for Mark rather than silently patched.
+
+def test_real_openai_key_still_redacted():
+    text = 'api_key = "sk-' + "a" * 25 + '"'
+    out, counts = redact_secrets(text)
+    assert "sk-" + "a" * 25 not in out
+    assert "[REDACTED:openai-key]" in out
+    assert counts.total() == 1
+
+def test_real_aws_key_after_quote_still_redacted():
+    text = 'key: "AKIAIOSFODNN7EXAMPLE"'
+    out, counts = redact_secrets(text)
+    assert "AKIAIOSFODNN7EXAMPLE" not in out
+    assert "[REDACTED:aws-key]" in out
+
+def test_real_github_token_after_space_still_redacted():
+    text = "token " + "ghp_" + "a" * 30
+    out, counts = redact_secrets(text)
+    assert "ghp_" + "a" * 30 not in out
+    assert "[REDACTED:github-token]" in out
+
+def test_real_jwt_after_quote_still_redacted():
+    jwt = "eyJhbGciOi.eyJzdWIiOi.SflKxwRJSM"
+    out, counts = redact_secrets(f'"{jwt}"')
+    assert jwt not in out
+    assert "[REDACTED:jwt]" in out

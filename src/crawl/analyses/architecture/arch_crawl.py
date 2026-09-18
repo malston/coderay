@@ -251,7 +251,7 @@ def _sdk_grep(repo, max_lines=SDK_GREP_MAX_LINES):
     # Emit path:line plus the SDK that matched, never the source line itself.
     # The regex deliberately matches constructors like `new Stripe(...)`, so a
     # hardcoded token in one would otherwise be shipped to the LLM verbatim,
-    # and _redact cannot see it -- there is no key=value to key off
+    # and crawl.core.redact.redact_config cannot see it -- there is no key=value to key off
     # (coderay-q2r.31). The evidence this section exists to give is "this file
     # talks to this service", which the path and the name carry on their own.
     out, seen = [], set()
@@ -656,15 +656,23 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 # Same off-by-one guard as the .env and manifest reads:
                 # probe one char past CONFIG_READ_LIMIT so a file landing
                 # exactly on the limit is not a false positive.
-                text, ok = _read(full, CONFIG_READ_LIMIT + 1, repo)
+                # Read the whole file, unbounded by CONFIG_READ_LIMIT, so
+                # redact_config/redact_secrets see every secret whole rather
+                # than a fragment cut at the limit (coderay-l1f.1 final
+                # review). ponytail: unbounded read of a single config file;
+                # revisit with a read cap ABOVE CONFIG_READ_LIMIT if a
+                # pathological huge file becomes a real problem.
+                text, ok = _read(full, None, repo)
                 if not ok:
                     config_files_unreadable += 1
                     continue
-                if len(text) > CONFIG_READ_LIMIT:
-                    text = text[:CONFIG_READ_LIMIT]
+                truncated = len(text) > CONFIG_READ_LIMIT
+                if truncated:
                     config_files_truncated += 1
                 cleaned, c1 = redact_config(text)
                 cleaned, c2 = redact_secrets(cleaned)
+                if truncated:
+                    cleaned = cleaned[:CONFIG_READ_LIMIT]
                 redactions.merge(c1)
                 redactions.merge(c2)
                 buckets[kind].append((rel, cleaned))

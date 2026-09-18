@@ -106,28 +106,84 @@ def test_codebase_budget_rejects_a_bad_env_value_at_parse_time(monkeypatch, caps
 def test_find_routes_prep_reads_the_budget_from_shared():
     from crawl.analyses.interfaces.routes_find import DEFAULT_MAX_CHARS
     from crawl.analyses.interfaces.nodes import FindRoutes
+    from crawl.core import Counts
     node = FindRoutes()
-    assert node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242}) == ("/tmp/x", 4242)
-    assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", DEFAULT_MAX_CHARS)
+    repo, budget, tally = node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242})
+    assert (repo, budget) == ("/tmp/x", 4242)
+    assert isinstance(tally, Counts)
+    repo, budget, tally = node.prep({"repo_path": "/tmp/x"})
+    assert (repo, budget) == ("/tmp/x", DEFAULT_MAX_CHARS)
 
 
 def test_find_routes_exec_hands_the_budget_to_crawl_routes(monkeypatch):
     import crawl.analyses.interfaces.nodes as interfaces_nodes
     from crawl.analyses.interfaces.nodes import FindRoutes
+    from crawl.core import Counts
     seen = {}
 
-    def fake_crawl_routes(repo, max_chars):
-        seen["repo"], seen["max_chars"] = repo, max_chars
+    def fake_crawl_routes(repo, max_chars, tally=None):
+        seen["repo"], seen["max_chars"], seen["tally"] = repo, max_chars, tally
         return "routes", [], [], []
 
     monkeypatch.setattr(interfaces_nodes.rf, "crawl_routes", fake_crawl_routes)
-    FindRoutes().exec(("/tmp/x", 4242))
-    assert seen == {"repo": "/tmp/x", "max_chars": 4242}
+    tally = Counts()
+    FindRoutes().exec(("/tmp/x", 4242, tally))
+    assert (seen["repo"], seen["max_chars"], seen["tally"]) == ("/tmp/x", 4242, tally)
 
 
 def test_build_flow_starts_at_find_routes():
     from crawl.analyses.interfaces.nodes import FindRoutes
     assert isinstance(interfaces.build_flow().start_node, FindRoutes)
+
+
+def test_endpoint_sequence_exec_retry_does_not_double_count(monkeypatch):
+    """FIX 5 (coderay-l1f.1): exec can run more than once on the same prep_res
+    when a retry fires (max_retries=3). Merging straight into
+    shared["redactions"] during exec tallied every retry's re-read; exec now
+    tallies into a fresh local Counts() per attempt and post() merges once."""
+    import crawl.analyses.interfaces.nodes as interfaces_nodes
+    from crawl.analyses.interfaces.nodes import EndpointSequence
+    from crawl.core import Counts
+
+    def fake_pick_endpoint(menu, routes):
+        return "GET /api/x", ["handler.ts"]
+
+    def fake_read_files(repo, paths, tally=None, **kw):
+        if tally is not None:
+            tally.bump("aws-key")
+        return "const x = 1", ["handler.ts"], []
+
+    def fake_call_llm(prompt):
+        return "```mermaid\nsequenceDiagram\n  a->>b: x\n```"
+
+    monkeypatch.setattr(interfaces_nodes, "_pick_endpoint", fake_pick_endpoint)
+    monkeypatch.setattr(interfaces_nodes.rf, "read_files", fake_read_files)
+    monkeypatch.setattr(interfaces_nodes, "call_llm", fake_call_llm)
+
+    node = EndpointSequence()
+    ctx = node.prep({"repo_path": "/tmp/x", "routes": "r", "menu_md": "m",
+                     "flows_md": "", "route_files": []})
+    first = node.exec(ctx)
+    second = node.exec(ctx)   # simulates pocketflow retrying the same ctx
+
+    shared = {}
+    node.post(shared, ctx, second)
+    assert shared["redactions"].total() == 1
+
+
+def test_find_routes_counts_a_secret_in_a_surfaced_route_file(tmp_path):
+    # FIX 2 (coderay-l1f.1): the {routes} bundle is redacted but was never
+    # tallied on shared["redactions"] -- crawl_routes/_surface/_read now take
+    # an optional tally that FindRoutes threads through.
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    pages_api = tmp_path / "pages" / "api"
+    pages_api.mkdir(parents=True)
+    (pages_api / "users.ts").write_text(
+        'const key = "AKIAIOSFODNN7EXAMPLE";\nexport default function handler() {}\n')
+    shared = {"repo_path": str(tmp_path)}
+    FindRoutes().run(shared)
+    assert shared["redactions"].total() == 1
+    assert "AKIAIOSFODNN7EXAMPLE" not in shared["routes"]
 
 
 def test_run_rejects_a_path_that_is_not_a_directory(tmp_path):
