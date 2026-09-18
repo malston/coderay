@@ -1,4 +1,4 @@
-from crawl.core.redact import redact_secrets, Counts
+from crawl.core.redact import redact_secrets, redact_config, Counts
 
 def test_aws_key_redacted_keeps_prefix():
     text = 'aws_key = "AKIAIOSFODNN7EXAMPLE"'
@@ -106,3 +106,26 @@ def test_screaming_snake_case_identifier_still_survives():
     assert "[REDACTED:secret]" not in out
     assert out == text
     assert counts.total() == 0
+
+def test_redact_config_matches_old_key_name_behavior():
+    text = 'DB_PASSWORD: hunter2\nimage: nginx:1.25\n'
+    out, counts = redact_config(text)
+    assert "hunter2" not in out
+    assert "[REDACTED]" in out
+    assert "image: nginx:1.25" in out   # non-credential key untouched
+    assert counts.total() == 1
+
+def test_redact_config_k8s_secret_block():
+    text = (
+        "kind: Secret\n"
+        "data:\n"
+        "  token: c2VjcmV0dmFsdWU=\n"
+    )
+    out, counts = redact_config(text)
+    assert "c2VjcmV0dmFsdWU=" not in out
+
+def test_redact_config_leaves_url_creds_to_shape_pass():
+    # redact_config no longer touches URL creds; redact_secrets does.
+    text = 'DB: postgres://user:pw@host\n'
+    out, _ = redact_config(text)
+    assert out == text
