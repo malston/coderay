@@ -148,6 +148,21 @@ def test_smart_crawl_post_says_nothing_when_the_cap_dropped_little(tmp_path, cap
     assert "estimate-token-usage" not in capsys.readouterr().out
 
 
+def test_smart_crawl_post_redacts_a_secret_before_it_reaches_the_codebase(tmp_path):
+    """A secret in a file the model picks must not survive into shared["codebase"];
+    safe_read redacts at the read seam SmartCrawl.post reads through."""
+    secret = "AKIAABCDEFGHIJKLMNOP"
+    (tmp_path / "file_0.py").write_text(f"AWS_KEY = '{secret}'\n")
+    selected = [tmp_path / "file_0.py"]
+    shared = {"repo_path": str(tmp_path)}
+    SmartCrawl().prep(shared)
+    SmartCrawl().post(shared, None, (selected, "because"))
+    assert secret not in shared["codebase"]
+    assert "[REDACTED:aws-key]" in shared["codebase"]
+    # 2: prep's manifest preview and post's full read each redact their own copy.
+    assert shared["redactions"].total() == 2
+
+
 def test_analyze_rejects_duplicate_abstraction_names(monkeypatch):
     yaml_text = (
         "```yaml\n"
