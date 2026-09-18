@@ -3,6 +3,7 @@ import os
 import sys
 
 import crawl.core  # noqa: F401  (populates sys.modules["crawl.core.files"])
+from crawl.core import Counts
 from crawl.core.files import list_files, safe_read
 
 files = sys.modules["crawl.core.files"]
@@ -226,6 +227,21 @@ def test_write_text_atomic_surfaces_the_original_error_when_the_cleanup_fails(tm
     with pytest.raises(KeyboardInterrupt):
         files.write_text_atomic(str(tmp_path / "x.json"), "x")
     assert not (tmp_path / "x.json").exists()
+
+
+def test_safe_read_redacts_and_counts(tmp_path):
+    p = tmp_path / "settings.py"
+    p.write_text('KEY = "AKIAIOSFODNN7EXAMPLE"\n')
+    tally = Counts()
+    text = safe_read(str(p), tally=tally)
+    assert "AKIAIOSFODNN7EXAMPLE" not in text
+    assert tally.total() == 1
+
+
+def test_safe_read_clean_file_unchanged(tmp_path):
+    p = tmp_path / "app.py"
+    p.write_text("def f():\n    return 1\n")
+    assert safe_read(str(p)) == "def f():\n    return 1\n"
 
 
 def test_write_text_atomic_names_its_temporary_after_the_target(tmp_path, monkeypatch):

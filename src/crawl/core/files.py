@@ -30,6 +30,8 @@ import tempfile
 
 import pathspec
 
+from crawl.core.redact import redact_secrets
+
 
 # Source extensions across the common stacks.
 DEFAULT_KEEP_EXT = frozenset({
@@ -271,7 +273,7 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     return out
 
 
-def safe_read(path, max_chars=None):
+def safe_read(path, max_chars=None, *, tally=None):
     """Read a file, skip per-file decode and OS errors (permission denied,
     broken symlink, vanished file).
 
@@ -279,12 +281,19 @@ def safe_read(path, max_chars=None):
 
     max_chars, if given, reads only that many characters instead of the whole
     file -- use this when the caller only needs a preview.
+
+    The text is shape-redacted (crawl.core.redact.redact_secrets) before it is
+    returned. Pass a Counts as `tally` to collect what was redacted.
     """
     try:
         with open(path, encoding='utf-8') as f:
-            return f.read(max_chars) if max_chars is not None else f.read()
+            text = f.read(max_chars) if max_chars is not None else f.read()
     except (UnicodeDecodeError, OSError):
         return None
+    redacted, counts = redact_secrets(text)
+    if tally is not None:
+        tally.merge(counts)
+    return redacted
 
 
 def _umask_mode():
