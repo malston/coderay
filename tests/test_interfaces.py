@@ -75,7 +75,10 @@ def test_add_arguments_adds_only_codebase_budget():
 
 def test_init_shared_carries_the_repo_path_and_budget():
     args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=900_000)
-    assert interfaces.init_shared(args) == {"repo_path": "/tmp/toy_repo", "codebase_budget": 900_000}
+    shared = interfaces.init_shared(args)
+    assert shared["repo_path"] == "/tmp/toy_repo"
+    assert shared["codebase_budget"] == 900_000
+    assert not shared["redactions"]
 
 
 # coderay-mlb: the codebase budget is settable from the command line and the

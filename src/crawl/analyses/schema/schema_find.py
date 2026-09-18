@@ -19,7 +19,8 @@ Everything here is plain filesystem walking; nothing calls an LLM.
 import os
 import re
 
-from crawl.core import DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable
+from crawl.core import (
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_secrets)
 from crawl.core.gosrc import string_literals
 
 # Directories that never hold a schema: the shared skip set, which does not
@@ -92,7 +93,7 @@ def _walk(root):
         yield dirpath, dirnames, filenames
 
 
-def _read(path, repo=None, limit=None):
+def _read(path, repo=None, limit=None, tally=None):
     # The schema file may be a symlink out of the target repo, and it is
     # embedded in the tour prompt, the flows prompt and every deep-dive batch
     # (coderay-q2r.28), and a symlink to an in-repo credential file is refused
@@ -103,6 +104,9 @@ def _read(path, repo=None, limit=None):
         text = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return ""
+    text, counts = redact_secrets(text)
+    if tally is not None:
+        tally.merge(counts)
     if limit is not None and len(text) > limit:
         return text[:limit] + f"\n\n{TRUNCATION_MARKER} at {limit:,} chars =====\n"
     return text
@@ -116,18 +120,19 @@ def _one_file(kind, repo, path, text):
             "text": text}
 
 
-def find_schema(repo, override=None, budget=SCHEMA_BUDGET):
+def find_schema(repo, override=None, budget=SCHEMA_BUDGET, tally=None):
     """Return {kind, path, files, dropped, text}: `path` names the schema for a
     reader (a sentence for the models and embedded-SQL cases), `files` lists what
     was read for the manifest and `dropped` the candidates the budget left out of
     a multi-file schema. `override` forces a specific file. `budget` caps the
-    text in characters."""
+    text in characters. `tally`, if given, collects the redaction counts from
+    every file read (crawl.core.Counts)."""
     if override:
         # No containment check: --schema is the user pointing at their own file,
         # and an absolute path is an advertised feature of the flag. Unlike a
         # path the crawl or the model produced, this one is not untrusted input.
         p = override if os.path.isabs(override) else os.path.join(repo, override)
-        return _one_file("override", repo, p, _read(p, limit=budget))
+        return _one_file("override", repo, p, _read(p, limit=budget, tally=tally))
 
     prisma, rails, sql, models, go_files = [], [], [], [], []
     for dirpath, _dirnames, filenames in _walk(repo):
@@ -147,19 +152,19 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET):
     if prisma:
         # Prefer the largest schema.prisma (the app's, not a package fixture).
         path = max(prisma, key=lambda p: os.path.getsize(p))
-        return _one_file("prisma", repo, path, _read(path, repo, budget))
+        return _one_file("prisma", repo, path, _read(path, repo, budget, tally))
     if rails:
         path = rails[0]
-        return _one_file("rails", repo, path, _read(path, repo, budget))
+        return _one_file("rails", repo, path, _read(path, repo, budget, tally))
     if sql:
         path = max(sql, key=lambda p: os.path.getsize(p))
-        return _one_file("sql", repo, path, _read(path, repo, budget))
+        return _one_file("sql", repo, path, _read(path, repo, budget, tally))
     if models:
         # No single-file schema: concatenate the model files (Django/SQLAlchemy).
         models = sorted(models, key=lambda p: os.path.getsize(p), reverse=True)
         rels = [os.path.relpath(m, repo) for m in models]
         text, kept, budget_cut = _join_within_budget(
-            [(rel, _read(m, repo, budget)) for rel, m in zip(rels, models)], "#", budget)
+            [(rel, _read(m, repo, budget, tally)) for rel, m in zip(rels, models)], "#", budget)
         note = "" if len(kept) == len(models) else f" of {len(models)} found"
         return {"kind": "models", "path": f"{len(kept)} models.py files{note}",
                 "files": kept, "dropped": _left_out(rels, kept),
@@ -176,7 +181,7 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET):
                 continue
         except OSError:
             continue
-        text = _read(full, repo)
+        text = _read(full, repo, tally=tally)
         if not any(hint in text.upper() for hint in _DDL_HINT):
             continue
         ddl = embedded_sql(text)

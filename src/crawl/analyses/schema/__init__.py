@@ -4,7 +4,7 @@ import sys
 
 from pocketflow import Flow
 
-from crawl.core import OverviewNode
+from crawl.core import Counts, OverviewNode
 from crawl.core.render import Section, Theme, esc, md
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
@@ -153,7 +153,8 @@ def sent(shared):
 def init_shared(args):
     return {"repo_path": args.repo_path,
             "schema_override": getattr(args, "schema", None),
-            "codebase_budget": args.codebase_budget}
+            "codebase_budget": args.codebase_budget,
+            "redactions": Counts()}
 
 def build_flow():
     find, tour = FindSchema(), SchemaTour()

@@ -16,7 +16,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import call_llm, read_prompt, fill, yaml_call
+from crawl.core import Counts, call_llm, read_prompt, fill, yaml_call
 from crawl.core.render import printable
 from . import routes_find as rf
 
@@ -209,6 +209,7 @@ class EndpointSequence(Node):
             "menu": shared["menu_md"],
             "flow": first_card(shared.get("flows_md", "")),
             "route_files": shared["route_files"],
+            "redactions": shared.setdefault("redactions", Counts()),
         }
 
     def exec(self, ctx):
@@ -221,7 +222,8 @@ class EndpointSequence(Node):
             # happened rather than letting the section look like a clean run.
             print(f"  Sequence: endpoint pick unusable, falling back ({e})")
             endpoint, paths = "", []
-        handler_source, resolved, dropped = rf.read_files(ctx["repo"], paths)
+        handler_source, resolved, dropped = rf.read_files(
+            ctx["repo"], paths, tally=ctx["redactions"])
         fallback = None
         if not handler_source.strip():
             # Fallback: the largest Next.js handler on disk.
@@ -242,7 +244,8 @@ class EndpointSequence(Node):
                 why = (f"none of the model-named files could be read ({', '.join(dropped)})" if dropped
                        else "the model named no source files")
                 print(f"  Sequence: {why}, falling back to {big}")
-                handler_source, resolved, _ = rf.read_files(ctx["repo"], [big])
+                handler_source, resolved, _ = rf.read_files(
+                    ctx["repo"], [big], tally=ctx["redactions"])
                 endpoint = endpoint or big
                 fallback = big if resolved else None
 

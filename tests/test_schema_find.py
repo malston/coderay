@@ -431,3 +431,30 @@ def test_find_schema_names_the_budget_s_cuts_on_the_embedded_sql_path_too(tmp_pa
     assert found["kind"] == "embedded-sql", found
     assert 0 < len(found["files"]) < 10, found["path"]
     assert found["budget_cut"] == found["dropped"], "every drop here is the budget's"
+
+
+def test_read_redacts(tmp_path):
+    p = tmp_path / "models.py"
+    p.write_text('SECRET = "ghp_' + "a" * 30 + '"\n')
+    text = sf._read(str(p), repo=str(tmp_path))
+    assert "ghp_" + "a" * 30 not in text
+
+
+def test_read_merges_redaction_counts_into_a_tally(tmp_path):
+    from crawl.core import Counts
+
+    p = tmp_path / "models.py"
+    p.write_text('SECRET = "ghp_' + "a" * 30 + '"\n')
+    tally = Counts()
+    sf._read(str(p), repo=str(tmp_path), tally=tally)
+    assert tally.total() == 1
+
+
+def test_find_schema_tallies_redactions_from_the_files_it_reads(tmp_path):
+    from crawl.core import Counts
+
+    repo = _repo(tmp_path, {"db/schema.rb": 'create_table :users\n# ghp_' + "a" * 30 + "\n"})
+    tally = Counts()
+    found = sf.find_schema(repo, tally=tally)
+    assert "ghp_" + "a" * 30 not in found["text"]
+    assert tally.total() == 1

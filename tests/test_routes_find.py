@@ -415,3 +415,31 @@ def test_crawl_routes_puts_the_go_file_with_the_most_registrations_first(tmp_pat
     routes, files, kept, _cut = rf.crawl_routes(repo)
     assert routes.index("pkg/hub/server.go") < min(routes.index("pages/api/aaa.ts"), routes.index("cmd/bridge/main.go"))
     assert files[0] == "pkg/hub/server.go"
+
+
+def test_read_redacts(tmp_path):
+    p = tmp_path / "urls.py"
+    p.write_text('KEY = "AKIAIOSFODNN7EXAMPLE"\n')
+    text = rf._read(str(p), repo=str(tmp_path))
+    assert "AKIAIOSFODNN7EXAMPLE" not in text
+
+
+def test_read_merges_redaction_counts_into_a_tally(tmp_path):
+    from crawl.core import Counts
+
+    p = tmp_path / "urls.py"
+    p.write_text('KEY = "AKIAIOSFODNN7EXAMPLE"\n')
+    tally = Counts()
+    rf._read(str(p), repo=str(tmp_path), tally=tally)
+    assert tally.total() == 1
+
+
+def test_read_files_redacts_and_tallies(tmp_path):
+    from crawl.core import Counts
+
+    repo = _repo(tmp_path / "repo", {"src/handlers/login.ts": 'KEY = "AKIAIOSFODNN7EXAMPLE"\n'})
+    tally = Counts()
+    text, resolved, _skipped = rf.read_files(repo, ["src/handlers/login.ts"], tally=tally)
+    assert "AKIAIOSFODNN7EXAMPLE" not in text
+    assert resolved == ["src/handlers/login.ts"]
+    assert tally.total() == 1
