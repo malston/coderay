@@ -560,10 +560,16 @@ git commit -F .git/COMMIT_MSG   # "Redact secrets in interfaces and schema read 
 > Task 2 already did it, this task's remaining work is only the `init_shared`
 > seeding and the node `post` merge; verify the call site rather than redoing it.
 
+> NOTE (ruling 2026-09-18, second): Task 7's `test_arch_crawl.py` repair is
+> FOLDED INTO this task — the 29 import retargets (`_redact`/`SECRET_KEY_RE` now
+> live in `crawl.core.redact`) and the one stats-shape test that must now expect
+> the `"redactions"` key. Task 5 owns architecture and needs that file importable
+> to add its own build_bundle redaction tests. After Task 5 the full suite is green.
+
 **Files:**
 
 - Modify: `src/crawl/analyses/architecture/arch_crawl.py` (`build_bundle` call site — verify; done in Task 2), architecture `__init__.py`/nodes (`init_shared` seed + `post` merge)
-- Test: `tests/test_arch_crawl.py`
+- Test: `tests/test_arch_crawl.py` (retarget moved-symbol imports to `crawl.core.redact`; fix the stats-shape test; add the two build_bundle redaction tests below)
 
 **Interfaces:**
 
@@ -710,22 +716,26 @@ git commit -F .git/COMMIT_MSG   # "Report redaction count once per run (coderay-
 
 ---
 
-### Task 7: Retarget tests, docs, and golden fixtures
+### Task 7: Docs, golden fixtures, tour test, final gates
+
+> NOTE (ruling 2026-09-18): `tests/test_arch_crawl.py` retarget was FOLDED INTO
+> Task 5 (architecture owns that file). This task no longer touches it beyond
+> confirming it is green.
 
 **Files:**
 
-- Modify: `tests/test_arch_crawl.py` (retarget `_redact`/`SECRET_KEY_RE`/`REDACTED` imports)
 - Modify: `CLAUDE.md` (Architecture paragraph naming `_redact` in `arch_crawl`)
 - Modify: golden fixtures under `tests/fixtures/golden/` and `tests/fixtures/golden_tour/`
+- Add: one tour end-to-end redaction test (deferred minor from Task 3b review) — a secret in a picked file does not reach `shared["codebase"]`.
 
 **Interfaces:**
 
 - Consumes: the final public names in `crawl.core.redact`.
 - Produces: green `make test` and `make spelling`.
 
-- [ ] **Step 1: Retarget test_arch_crawl imports**
+- [ ] **Step 1: Confirm test_arch_crawl is green (retarget done in Task 5)**
 
-Change imports of `_redact`, `SECRET_KEY_RE`, `_redact_document`, `REDACTED` from `crawl.analyses.architecture.arch_crawl` to `crawl.core.redact`. Where a test called `_redact(text)` (returns str), update to `redact_config(text)[0]`. Keep the tests (they cover live logic at its new home); do not delete.
+Run `uv run pytest tests/test_arch_crawl.py -v`. It should already pass (Task 5 retargeted the imports and fixed the stats-shape test). If anything there still fails, fix it here.
 
 - [ ] **Step 2: Run the arch tests**
 
