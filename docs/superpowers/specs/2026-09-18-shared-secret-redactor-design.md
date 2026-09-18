@@ -43,7 +43,7 @@ survives.
 1. **Scope**: the five named seams only. The tour preview MANIFEST and
    git-history diff hunks are filed as SIBLING beads, not done here — with one
    exception below (the manifest rides for free).
-2. **Marker**: prefix + labelled marker, e.g. `AKIA…[REDACTED:aws-key]`. For
+2. **Marker**: prefix + labeled marker, e.g. `AKIA…[REDACTED:aws-key]`. For
    vendor shapes the kept prefix is the fixed literal anchor (`AKIA`, `ghp_`,
    `sk-ant-`), which is public, not entropy. For the generic keyword-gated rule
    the kept prefix is 0, so no real value bytes leak.
