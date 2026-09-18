@@ -13,7 +13,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import call_llm, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
 from . import arch_crawl as ac
 
 PROMPTS_DIR = resources.files("crawl.analyses.architecture") / "prompts"
@@ -54,6 +54,7 @@ class BuildBundle(Node):
             raise SystemExit(empty_bundle_reason(reason))
         shared["codebase"] = bundle
         shared["arch_stats"] = stats
+        shared.setdefault("redactions", Counts()).merge(stats["redactions"])
         shared["bundle_files"] = stats["files"]
         shared["sdk_import_files"] = stats["sdk_import_files"]
         shared["integration_dirs"] = stats["integration_dirs"]

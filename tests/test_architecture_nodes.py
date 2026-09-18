@@ -253,6 +253,19 @@ def test_the_no_sources_guard_speaks_to_the_reader_not_to_a_book(tmp_path):
     assert "§" not in str(e.value) and "single-binary tool" in str(e.value)
 
 
+def test_build_bundle_merges_redactions_onto_shared(tmp_path):
+    """The node's post routes stats["redactions"] onto shared["redactions"],
+    the same seeded-Counts merge pattern every other analysis's BuildBundle
+    node uses."""
+    from crawl.core import Counts
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services:\n  api:\n    image: nginx\n    command: run AKIAIOSFODNN7EXAMPLE\n",
+    })
+    shared = {"repo_path": repo, "redactions": Counts()}
+    n.BuildBundle().run(shared)
+    assert shared["redactions"].total() == 1
+
+
 def test_sent_names_the_files_the_bundle_carried(tmp_path):
     """coderay-3eu: the manifest reads what BuildBundle stored."""
     from crawl.analyses import architecture
