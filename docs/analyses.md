@@ -33,6 +33,7 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 - [`src/crawl/analyses/tour/prompts/`](../src/crawl/analyses/tour/prompts/) -- the prompt template each stage sends to the LLM, one file per stage.
 - [`src/crawl/analyses/tour/instructions/`](../src/crawl/analyses/tour/instructions/) -- four swappable output styles (see [Swap the output style](../README.md#swap-the-output-style) in the README). Same pipeline, different framing for the same chapters.
 - [`skill/CODEBASE-TOUR.md`](../skill/CODEBASE-TOUR.md) -- the analysis packaged as an agent skill.
+- `--include` and `--exclude` take `.gitignore`-style patterns. They narrow the files the walk keeps, which is the pool the preview manifest is cut from, so they change what the model may pick. They do not reach the `--codebase-budget` cut in `SmartCrawl.post`: that acts on files the model has already picked.
 
 ### How the tour runs
 
@@ -67,6 +68,7 @@ A five-stage pipeline ([BuildBundle](../src/crawl/analyses/backend/nodes.py), [P
 
 - Builds a bundle describing the repository structure at each layer.
 - Renders three views: the pipeline with a file count per layer, code snippets showing how each layer connects to the others, and a trace of a single request through all six layers.
+- `--include` and `--exclude` take `.gitignore`-style patterns. They narrow the walk itself, so a file left out leaves the per-layer counts too: the pipeline view then reports the layers of the filtered repository, not of the whole one.
 - Expects a server-side backend (Django, Express, Rails, FastAPI, Go `net/http` services, and similar frameworks). Works best on backends with clear separation of concerns. Pointed at a repository with none, the run stops before it spends an LLM call.
 - Known limitation, worth reading before you spend a run:
   - Layers are found by file and directory names, not by reading code, so a backend that keeps handlers and data access in files named for neither reports zero for those layers. Go services are read by the names a `net/http` service usually gives its files (`server.go`, `*_api.go`, `db.go`).
