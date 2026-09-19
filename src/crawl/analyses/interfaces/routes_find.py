@@ -263,7 +263,7 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
                 skipped.append(rel)
                 continue
             full, rel = os.path.join(repo, match), match
-        text = _read(full, tally=tally)
+        text = _read(full, repo, tally=tally)
         if not text.strip():
             skipped.append(rel)
             continue

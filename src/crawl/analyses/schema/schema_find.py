@@ -132,7 +132,7 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET, tally=None):
         # and an absolute path is an advertised feature of the flag. Unlike a
         # path the crawl or the model produced, this one is not untrusted input.
         p = override if os.path.isabs(override) else os.path.join(repo, override)
-        return _one_file("override", repo, p, _read(p, limit=budget, tally=tally))
+        return _one_file("override", repo, p, _read(p, repo, budget, tally))
 
     prisma, rails, sql, models, go_files = [], [], [], [], []
     for dirpath, _dirnames, filenames in _walk(repo):

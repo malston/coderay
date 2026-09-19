@@ -132,6 +132,17 @@ def test_read_files_still_reads_an_ordinary_file_inside_the_repository(tmp_path)
     assert "export default login" in text
 
 
+def test_read_files_structurally_redacts_a_k8s_manifest(tmp_path):
+    # coderay-68e: a k8s manifest picked for the sequence view is recognized by
+    # its in-repo path (repo threaded to _read), so a credential-named value is
+    # structurally redacted before it reaches the diagram prompt.
+    repo = _repo(tmp_path / "repo",
+                 {"k8s/app.yaml": "env:\n  DB_PASSWORD: hunter2\n"})
+    text, resolved, _ = rf.read_files(repo, ["k8s/app.yaml"])
+    assert resolved == ["k8s/app.yaml"]
+    assert "hunter2" not in text
+
+
 def test_crawl_routes_refuses_a_route_file_symlinked_out_of_the_repo(tmp_path):
     """coderay-q2r.28. read_files already refuses paths the MODEL names; the
     same rule was missing where the path comes from the repo itself.

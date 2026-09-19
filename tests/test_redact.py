@@ -373,3 +373,6 @@ def test_redact_config_and_secrets_runs_both_passes():
     out, counts = redact_config_and_secrets(text)
     assert "hunter2" not in out
     assert "AKIAIOSFODNN7EXAMPLE" not in out
+    # structural claims DB_PASSWORD once (config), shape claims AKIA once
+    # (aws-key); the blanked structural line has no shape left to re-count.
+    assert counts.total() == 2

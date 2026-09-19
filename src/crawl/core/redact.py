@@ -297,16 +297,16 @@ def redact_config(text):
     return "".join(out), counts
 
 
-# Config files whose credential-named values structural redaction should strip.
-# This is the WIDENING scope (coderay-68e): the seam readers apply the
-# structural pass to these before the shape pass, so a plain
-# `POSTGRES_PASSWORD: hunter2` in a compose or k8s file read by any analysis is
-# caught, not only by architecture. Gated on FILENAME/PATH, never extension:
-# `redact_config`'s SECRET_KEY_RE matches `key` inside `keywords = [...]` in a
-# pyproject.toml, so dependency manifests must NOT be treated as config here.
-# architecture keeps its own broader `_classify` for its bundle buckets; this
-# predicate is the seams' narrower, precision-first view and is not that
-# classifier.
+# Config files whose credential-named values the structural pass should strip.
+# The seam readers apply the structural pass to these before the shape pass, so
+# a plain `POSTGRES_PASSWORD: hunter2` in a compose or k8s file is caught in any
+# analysis. Gated on FILENAME/PATH, never extension: `redact_config`'s
+# SECRET_KEY_RE matches `key` inside `keywords = [...]` in a pyproject.toml, so
+# dependency manifests must NOT be treated as config here. A next.config.* file
+# is gateway config here (architecture's bucket set), so a JS gateway file does
+# get the YAML-key structural pass; its credential-named string values are the
+# target. architecture uses its own broader `_classify` for its bundle buckets;
+# this predicate is the seams' narrower, precision-first view.
 _GATEWAY_NAMES = frozenset({
     'kong.yml', 'kong.yaml', 'nginx.conf', 'vercel.json', 'netlify.toml',
     'next.config.js', 'next.config.mjs', 'next.config.ts', 'fly.toml',
