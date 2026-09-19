@@ -1,3 +1,4 @@
+import os
 import re
 
 # Match priority: specific vendor shapes before the generic blob. Order among
@@ -151,6 +152,15 @@ def _nested_is_mapping(lines, i, indent):
 # A YAML block or folded scalar: the value is on the following, deeper lines.
 _BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*\s*(#.*)?$')
 
+# An interpolation/reference value, not a literal secret: `${VAR}`, `$VAR`,
+# `$(VAR)` or `{{ ... }}`, optionally quoted, optionally trailed by a comment.
+# `password: ${DB_PASSWORD}` names where the value comes from; blanking it loses
+# the wiring and hides no secret (a real secret is never written as `${...}`).
+# A bare word (`key: password`, a k8s secretKeyRef key NAME) is NOT matched
+# here: it is ambiguous with a literal value, so it stays redacted.
+_REFERENCE_VALUE_RE = re.compile(
+    r'^\s*["\']?(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]\w*|\{\{.*?\}\})["\']?\s*(?:#.*)?$')
+
 # A Secret's keys are arbitrary, so nothing about the key name marks the value.
 # The document is scanned for `kind: Secret` before any line is redacted,
 # because YAML does not order mapping keys and a serializer that sorts them
@@ -230,6 +240,9 @@ def _redact_document(lines, counts):
         env_value = _ENV_VALUE_RE.match(stripped)
         if env_value and env_secret is not None and indent >= env_secret:
             env_secret = None
+            if not under_secret_data and _REFERENCE_VALUE_RE.match(env_value.group('value')):
+                out.append(line)          # `value: ${FOO}` -- a reference, not a secret
+                continue
             counts.bump("config")
             out.append(env_value.group('head')
                        + _placeholder(env_value.group('head'), env_value.group('value')) + eol)
@@ -239,6 +252,12 @@ def _redact_document(lines, counts):
 
         m = _ASSIGN_RE.match(stripped)
         if m and (under_secret_data or SECRET_KEY_RE.search(m.group('key'))):
+            # A reference value under an ordinary credential key is wiring, not a
+            # secret. Inside a Secret's data: block every value is the secret, so
+            # the exemption does not apply there.
+            if not under_secret_data and _REFERENCE_VALUE_RE.match(m.group('value')):
+                out.append(line)
+                continue
             if _BLOCK_SCALAR_RE.match(m.group('value')):
                 swallow_indent = indent   # `key: |` -- the secret is below
             counts.bump("config")
@@ -294,3 +313,81 @@ def redact_config(text):
     for doc in _documents(text.splitlines(keepends=True)):
         out.extend(_redact_document(doc, counts))
     return "".join(out), counts
+
+
+# Config files whose credential-named values the structural pass should strip.
+# The seam readers apply the structural pass to these before the shape pass, so
+# a plain `POSTGRES_PASSWORD: hunter2` in a compose or k8s file is caught in any
+# analysis. Gated on FILENAME/PATH, never extension: `redact_config`'s
+# SECRET_KEY_RE matches `key` inside `keywords = [...]` in a pyproject.toml, so
+# dependency manifests must NOT be treated as config here. A next.config.* file
+# is gateway config here (architecture's bucket set), so a JS gateway file does
+# get the YAML-key structural pass; its credential-named string values are the
+# target. architecture uses its own broader `_classify` for its bundle buckets;
+# this predicate is the seams' narrower, precision-first view.
+_GATEWAY_NAMES = frozenset({
+    'kong.yml', 'kong.yaml', 'nginx.conf', 'vercel.json', 'netlify.toml',
+    'next.config.js', 'next.config.mjs', 'next.config.ts', 'fly.toml',
+    'render.yaml', 'railway.json', 'Procfile',
+})
+_K8S_DIRS = ('/k8s/', '/kubernetes/', '/manifests/', '/deploy/', '/charts/', '/helm/')
+
+
+def is_structural_config(path):
+    """True if `path` names a config file whose credential-named values the
+    structural pass should strip.
+
+    `path` must be repo-relative for the k8s check to be safe: `redact_for_path`
+    makes it so. Compose, k8s / helm manifests, Terraform, and gateway/platform
+    config. A helm `/templates/` file is excluded: it holds `{{ .Values.x }}`
+    references, not literal secrets, and structural redaction would blank the
+    reference. A chart's own `values.yaml` is included -- it can hold real values.
+    """
+    raw = str(path)
+    p = '/' + raw.replace(os.sep, '/').lstrip('/')
+    base = os.path.basename(p)
+    low = base.lower()
+    if low.startswith('docker-compose') or low in ('compose.yaml', 'compose.yml'):
+        return True
+    # .tfvars is credential-skipped by name before any read, so only .tf reaches
+    # here. HCL nests the credential name in the block header, not the
+    # assignment, so structural redaction catches little in a .tf -- kept for
+    # parity with architecture's own IaC bucket, not as a strong guard.
+    if low.endswith('.tf'):
+        return True
+    if base in _GATEWAY_NAMES:
+        return True
+    # The k8s check reads path SEGMENTS, so it must run on a repo-relative path.
+    # An absolute path can carry the checkout prefix (~/deploy/repo/...), which
+    # would turn every .yaml in the repo into a false k8s match -- including
+    # .github/workflows/*.yml. Skip it unless the path is relative.
+    if (not os.path.isabs(raw) and low.endswith(('.yaml', '.yml'))
+            and '/templates/' not in p and any(seg in p for seg in _K8S_DIRS)):
+        return True
+    return False
+
+
+def redact_config_and_secrets(text):
+    """Run the structural pass then the shape pass over `text`, merging both
+    counts. The one pipeline for a config file's body: structural first so a
+    value under a credential-named key is claimed once, and the shape pass then
+    catches a vendor-shaped literal sitting under an ordinary key."""
+    cleaned, counts = redact_config(text)
+    cleaned, shape_counts = redact_secrets(cleaned)
+    counts.merge(shape_counts)
+    return cleaned, counts
+
+
+def redact_for_path(path, text, repo=None):
+    """Redact `text` for a file read from `path`. A config file gets the
+    structural pass then the shape pass; any other file gets the shape pass
+    alone. The seam readers call this so redaction is bound to the read.
+
+    `repo`, when given, resolves `path` to a repo-relative path first, so the
+    k8s path check sees the file's place in the repo rather than the absolute
+    checkout prefix. Without it a config file under a k8s-named directory is
+    still caught only when `path` is already relative."""
+    rel = os.path.relpath(path, repo) if repo is not None else path
+    if is_structural_config(rel):
+        return redact_config_and_secrets(text)
+    return redact_secrets(text)

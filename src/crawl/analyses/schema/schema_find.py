@@ -20,7 +20,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_secrets)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path)
 from crawl.core.gosrc import string_literals
 
 # Directories that never hold a schema: the shared skip set, which does not
@@ -104,7 +104,7 @@ def _read(path, repo=None, limit=None, tally=None):
         text = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return ""
-    text, counts = redact_secrets(text)
+    text, counts = redact_for_path(path, text, repo=repo)
     if tally is not None:
         tally.merge(counts)
     if limit is not None and len(text) > limit:
@@ -132,7 +132,7 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET, tally=None):
         # and an absolute path is an advertised feature of the flag. Unlike a
         # path the crawl or the model produced, this one is not untrusted input.
         p = override if os.path.isabs(override) else os.path.join(repo, override)
-        return _one_file("override", repo, p, _read(p, limit=budget, tally=tally))
+        return _one_file("override", repo, p, _read(p, repo, budget, tally))
 
     prisma, rails, sql, models, go_files = [], [], [], [], []
     for dirpath, _dirnames, filenames in _walk(repo):

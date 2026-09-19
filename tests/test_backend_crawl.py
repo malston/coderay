@@ -259,7 +259,7 @@ def test_classify_treats_a_rails_spec_as_a_test():
 
 
 def test_build_bundle_fills_every_sampled_layer_and_drops_a_spine_file_too_big_for_its_share(tmp_path):
-    """coderay-q2r.58. Spine files went first and in full, so one 499k routes
+    """coderay-q2r.58. Request-path files went first and in full, so one 499k routes
     file spent most of the 650k budget and the sampled layers were dropped
     while the header still counted them. Each populated layer gets an equal
     share first (coderay-q2r.64), so the route file that fits no share is

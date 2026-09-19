@@ -228,7 +228,7 @@ class SmartCrawl(Node):
         file_chars = {}
         tally = shared.setdefault("redactions", Counts())
         for i, path in enumerate(files):
-            preview = safe_read(path, max_chars=chars_per_file, tally=tally) or ""
+            preview = safe_read(path, max_chars=chars_per_file, tally=tally, repo=root) or ""
             rel = os.path.relpath(path, root)
             entry = f"  [{i}] {rel}\n{preview}\n"
             manifest_parts.append(entry)
@@ -267,7 +267,7 @@ class SmartCrawl(Node):
         for p in selected:
             if total_chars >= budget:
                 break
-            text = safe_read(p, tally=tally)
+            text = safe_read(p, tally=tally, repo=root)
             if text is None:
                 continue
             block = block_for(os.path.relpath(p, root), text)
@@ -318,7 +318,7 @@ class ExtractGraph(Node):
             extractor = REGISTRY.get(os.path.splitext(rel_path)[1].lower())
             if extractor is None:
                 continue
-            text = safe_read(os.path.join(root, rel_path), tally=tally)
+            text = safe_read(os.path.join(root, rel_path), tally=tally, repo=root)
             if text is None:
                 continue
             try:

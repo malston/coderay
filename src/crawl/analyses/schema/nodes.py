@@ -2,7 +2,7 @@
 
 One node per prompt:
   1. FindSchema     locate + read the schema file and migration history
-  2. SchemaTour     narrate it as a story + a Mermaid ERD (the spine)
+  2. SchemaTour     narrate it as a story + a Mermaid ERD
   3. TraceFlows     trace 3-6 user actions across the tables
   4. TableDeepDive  read the columns + indexes of the ~20 core tables
   5. MigrationActs  cluster the migration folder into product eras

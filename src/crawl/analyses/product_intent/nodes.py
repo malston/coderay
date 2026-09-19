@@ -48,7 +48,7 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     unmatched = []
     for path in list_files(repo, include=include or None, exclude=exclude or None,
                            unmatched=unmatched):
-        text = safe_read(path, tally=redactions)
+        text = safe_read(path, tally=redactions, repo=repo)
         if text is None:
             unreadable += 1
             continue

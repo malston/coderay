@@ -354,7 +354,7 @@ HTML_TEMPLATE = """<!doctype html>
 
     <section class="sec">
       <div class="sec-label">Missing on Purpose<span class="scroll-hint">scroll →</span></div>
-      <p class="sec-intro">Features every competitor ships that this codebase deliberately doesn't. Strategy is choosing what not to do.</p>
+      <p class="sec-intro">Features every competitor ships that this codebase deliberately doesn't.</p>
       <ul class="card-rail absences">
 {absent_items}
       </ul>
