@@ -240,7 +240,7 @@ def _redact_document(lines, counts):
         env_value = _ENV_VALUE_RE.match(stripped)
         if env_value and env_secret is not None and indent >= env_secret:
             env_secret = None
-            if _REFERENCE_VALUE_RE.match(env_value.group('value')):
+            if not under_secret_data and _REFERENCE_VALUE_RE.match(env_value.group('value')):
                 out.append(line)          # `value: ${FOO}` -- a reference, not a secret
                 continue
             counts.bump("config")
