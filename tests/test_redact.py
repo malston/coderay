@@ -409,3 +409,19 @@ def test_redact_config_still_redacts_a_literal_value():
     out, counts = redact_config(text)
     assert "hunter2" not in out
     assert counts.total() == 1
+
+
+def test_redact_config_still_redacts_a_dollar_prefixed_hash():
+    # A bcrypt/argon2 hash starts with `$` but is a literal secret, not an
+    # interpolation reference -- the exemption must not spare it.
+    text = "config:\n  password_hash: $2b$12$KIXxyzABCdefGHIjklMNOpqrstuvwx\n"
+    out, counts = redact_config(text)
+    assert "$2b$12$KIXxyzABCdefGHIjklMNOpqrstuvwx" not in out
+    assert counts.total() == 1
+
+
+def test_redact_config_preserves_helm_reference_with_trim_and_pipe():
+    text = "config:\n  password: {{- .Values.db.password | quote }}\n"
+    out, counts = redact_config(text)
+    assert "{{- .Values.db.password | quote }}" in out
+    assert counts.total() == 0
