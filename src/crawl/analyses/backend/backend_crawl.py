@@ -5,8 +5,8 @@ Every backend is the same six layers with different names:
 
 We classify each source file into a layer by its path, report a file count per
 layer (so the prompts can lead with a concrete number, not an adjective), and
-build a bundle that leads with the 'spine' files — routing, middleware, and the
-response/decorator helpers, where teams write their custom idioms — plus a
+build a bundle that leads with the request-path files -- routing, middleware,
+and the response/decorator helpers, where teams write their custom idioms -- plus a
 sample of the handler/service/model files. Each layer gets an equal share of
 the budget, then the leftover goes round-robin. Nothing is cut part way.
 Nothing calls an LLM.
@@ -24,9 +24,9 @@ SKIP_DIRS = DEFAULT_SKIP_DIR | {
 }
 SRC_EXT = ('.py', '.ts', '.tsx', '.js', '.rb', '.go', '.java', '.php')
 LAYERS = ('route', 'middleware', 'handler', 'service', 'database', 'response')
-# Spine layers lead the bundle; the sampled layers follow.
+# Request-path layers lead the bundle; the sampled layers follow.
 BUNDLE_ORDER = ('route', 'middleware', 'response', 'handler', 'service', 'database')
-# Core-action keywords: sample these files first so the trace has the spine endpoint.
+# Core-action keywords: sample these files first so the trace has its core endpoint.
 CORE_HINTS = ('message', 'send', 'booking', 'book', 'order', 'checkout', 'create',
               'post', 'auth', 'user', 'session', 'event')
 
@@ -123,7 +123,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
             counts[layer] += 1
             files_by_layer[layer].append(rel)
 
-    # Candidates per layer: every spine file; handlers/services/models ranked,
+    # Candidates per layer: every request-path file; handlers/services/models ranked,
     # and sampled from the files that actually have text, so an empty or
     # undecodable file does not use up a sample slot.
     queues, limit = {}, {}
@@ -146,9 +146,9 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # size, not text, so memory stays near max_chars however large the repo. When everything fits, the selection is
     # the same as one straight pass. Emission is grouped by layer and in
     # priority order inside it, so the prompts see one layout regardless.
-    # ponytail: shares are equal, so one legitimate spine file larger than a
-    # share (max_chars/4 with four populated layers) is dropped; weight the
-    # spine layers if that ever bites.
+    # ponytail: shares are equal, so one legitimate request-path file larger
+    # than a share (max_chars/4 with four populated layers) is dropped; weight
+    # the request-path layers if that ever bites.
     populated = [layer for layer in BUNDLE_ORDER if queues[layer]]
     chosen = {layer: [] for layer in LAYERS}       # (rank, rel, block)
     set_aside = {layer: [] for layer in LAYERS}    # (rank, rel, size): read again only if chosen
@@ -218,8 +218,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # so past that its set-aside files are held out by the cap whatever the
     # budget does: counting them would promise room an --exclude cannot free
     # (PR #133 review). Trimmed in rank order, which is the order the
-    # round-robin would have reached them in. The spine layers carry no limit,
-    # so nothing there is trimmed.
+    # round-robin would have reached them in. The request-path layers carry no
+    # limit, so nothing there is trimmed.
     budget_cut = []
     for layer in BUNDLE_ORDER:
         held = [rel for rel in set_aside_by_budget[layer] if rel not in bundled]
