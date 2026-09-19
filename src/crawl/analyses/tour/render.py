@@ -217,9 +217,39 @@ def build_related_links(chapter_name, relationships, filenames):
     return links
 
 
+# What WriteChapters.prep names a chapter: "NN_" and a slug, which slug() lowers
+# to [a-z0-9_] and may empty entirely. Narrow on purpose -- index.md,
+# index.html, run_state.json, manifest.json and anything a reader put beside
+# them do not match, so the sweep below reaches only this module's own output.
+_CHAPTER_FILE = re.compile(r"\d+_[a-z0-9_]*\.(?:md|html)")
+
+
+def clear_chapter_files(out):
+    """Delete every chapter file in `out` before this run writes its own.
+
+    The default output directory is the same run to run, which is why
+    crawl.core.runner already clears run_state.json and manifest.json: either
+    would describe the wrong run beside this one's output. Chapters are the
+    same problem one step bigger. A shorter tour, or one narrowed by
+    --include/--exclude, leaves the earlier run's chapters in place: the new
+    index does not link them, and a reader opening the directory cannot tell
+    them from this run's (coderay-46b.9).
+
+    All of them, not only the ones this run will not write: the caller writes
+    its whole set immediately after, so sparing a name it is about to
+    overwrite is a distinction with no outcome behind it.
+    """
+    for name in os.listdir(out):
+        path = os.path.join(out, name)
+        if _CHAPTER_FILE.fullmatch(name) and os.path.isfile(path):
+            os.remove(path)
+
+
 def write_chapter_files(chapters, repo_name, out, relationships, generated_at):
     """Write each chapter's .md and .html, with prev/next links and a Related section."""
     filenames = {ch["name"]: ch["filename"] for ch in chapters}
+    os.makedirs(out, exist_ok=True)
+    clear_chapter_files(out)
     for i, ch in enumerate(chapters):
         write_text(os.path.join(out, ch["filename"]), ch["content"])
 

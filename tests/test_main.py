@@ -563,3 +563,43 @@ def test_prep_records_the_target_it_settled_on(tmp_path):
     overridden = {"repo_path": str(tmp_path), "target_files": 3}
     SmartCrawl().prep(overridden)
     assert overridden["target_files_used"] == 3
+
+
+# ---- coderay-46b.9: an earlier run's chapters do not survive beside this one's
+
+def test_write_chapter_files_removes_chapters_an_earlier_run_left(tmp_path):
+    """The default output directory is the same run to run -- run_state.json and
+    manifest.json are already cleared for exactly that reason. A shorter tour,
+    or one narrowed by --include/--exclude, otherwise leaves an earlier run's
+    chapters beside the new index: unreachable from it, and still readable as
+    part of this report."""
+    stale = ["03_third.md", "03_third.html", "09_gone.md", "09_gone.html"]
+    for name in stale:
+        (tmp_path / name).write_text("from the run before", encoding="utf-8")
+
+    write_chapter_files(_chapters(), "myrepo", str(tmp_path), [], generated_at="2026-08-31")
+
+    assert not any((tmp_path / name).exists() for name in stale)
+    assert (tmp_path / "01_first.md").exists() and (tmp_path / "02_second.html").exists()
+
+
+def test_write_chapter_files_leaves_everything_that_is_not_a_chapter(tmp_path):
+    """The rule is the shape this module itself writes, so the index pages, the
+    run's own records and anything a reader put beside them stay."""
+    keep = {"index.md": "the index", "index.html": "the index",
+            "run_state.json": "{}", "manifest.json": "{}",
+            "notes.md": "mine", "README.md": "mine", "3.md": "mine",
+            "01-first.md": "mine"}
+    for name, body in keep.items():
+        (tmp_path / name).write_text(body, encoding="utf-8")
+
+    write_chapter_files(_chapters(), "myrepo", str(tmp_path), [], generated_at="2026-08-31")
+
+    for name, body in keep.items():
+        assert (tmp_path / name).read_text(encoding="utf-8") == body, name
+
+
+def test_write_chapter_files_does_not_remove_a_directory_shaped_like_a_chapter(tmp_path):
+    (tmp_path / "04_dir.md").mkdir()
+    write_chapter_files(_chapters(), "myrepo", str(tmp_path), [], generated_at="2026-08-31")
+    assert (tmp_path / "04_dir.md").is_dir()
