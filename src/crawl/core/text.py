@@ -88,21 +88,30 @@ def pattern_flags(args):
             list(getattr(args, "exclude", []) or []))
 
 
+#: What each flag failed to do, having matched nothing. The two are opposites
+#: and one clause cannot serve both: --include is a whitelist, so a dead one
+#: contributes nothing to what the crawl is narrowed down to and on its own
+#: leaves nothing at all; --exclude is a blacklist, so a dead one holds nothing
+#: back and the run pays for everything the user meant to cut (PR #138 review).
+_FAILED_TO = {"--include": "added nothing to the crawl",
+              "--exclude": "kept nothing out"}
+
+
 def unmatched_notes(unmatched):
     """One line per pattern that matched no file, from list_files' `unmatched`.
 
-    A typo compiles as happily as a working pattern, so a run with a dead
-    --include sends the whole repository at full price and a run with a dead
-    --exclude narrows nothing, neither of them saying so (coderay-46b.5). The
-    words live here, beside describe_patterns, so the previews and the
-    refusals of all three analyses say the same thing.
+    A typo compiles as happily as a working pattern, so a dead --exclude sends
+    the whole repository at full price, and a dead --include narrows the crawl
+    further than the user asked or, on its own, stops the run with no reason
+    given (coderay-46b.5). The words live here, beside describe_patterns, so
+    the previews and the refusals of all three analyses say the same thing.
 
     The pattern prints through repr: it arrives from argv, and one carrying a
     newline would otherwise read as two lines, the second of them forged.
     """
     notes = []
     for flag, pattern, skipped in unmatched:
-        note = f"{flag} {pattern!r} matched no file, so it narrowed nothing."
+        note = f"{flag} {pattern!r} matched no file, so it {_FAILED_TO[flag]}."
         if skipped:
             # coderay-46b.7: the walk prunes skip_dirs before --include is
             # applied, so the pattern never had a file to be shown.

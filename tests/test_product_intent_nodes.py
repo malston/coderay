@@ -374,3 +374,34 @@ def test_fetch_repo_says_nothing_when_every_pattern_worked(tmp_path, capsys):
     (tmp_path / "src" / "main.py").write_text("x = 1\n")
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["src/**"], "exclude": []})
     assert "matched no file" not in capsys.readouterr().out
+
+
+# ---- PR #138 review: the warning has to reach the terminal before the refusal
+
+@pytest.mark.parametrize("driver", [
+    ("product-intent",
+     "from crawl.analyses.product_intent import nodes as n;"
+     " n.FetchRepo().run({'repo_path': r, 'include': ['pkg/**'], 'exclude': []})"),
+    ("backend",
+     "from crawl.analyses.backend import nodes as n;"
+     " n.BuildBundle().run({'repo_path': r, 'include': ['pkg/**'], 'exclude': []})"),
+    ("tour",
+     "from crawl.analyses.tour.nodes import SmartCrawl;"
+     " SmartCrawl().prep({'repo_path': r, 'include': ['pkg/**']})"),
+])
+def test_the_warning_reaches_the_terminal_before_the_refusal(tmp_path, driver):
+    """The warning goes to stdout and the refusal to stderr. Redirected to a
+    file or a CI log, stdout is block-buffered and the refusal arrives first,
+    which is the inverse of the point. capsys keeps the two streams apart, so
+    only a real process shows it."""
+    import subprocess, sys
+    name, body = driver
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "views.py").write_text("# handler\nx = 1\n")
+    script = f"r = {str(tmp_path)!r}\n{body}\n"
+    out = subprocess.run([sys.executable, "-c", script], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True).stdout
+
+    assert "--include 'pkg/**' matched no file" in out, f"{name} printed no warning"
+    assert out.index("matched no file") < out.index("No "), \
+        f"{name}: the refusal reached the log before the reason for it"

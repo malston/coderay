@@ -91,7 +91,18 @@ def test_describe_patterns_names_each_side(include, exclude, expected):
 
 def test_unmatched_notes_names_the_flag_and_the_pattern():
     notes = unmatched_notes([UnmatchedPattern("--exclude", "vendr/**", None)])
-    assert notes == ["--exclude 'vendr/**' matched no file, so it narrowed nothing."]
+    assert notes == ["--exclude 'vendr/**' matched no file, so it kept nothing out."]
+
+
+def test_unmatched_notes_says_what_each_flag_failed_to_do():
+    """PR #138 review. One shared clause was wrong for half the cases: an
+    --include is a whitelist, so a dead one does not leave the crawl wide --
+    it contributes nothing to what the crawl is narrowed down to, and on its
+    own it leaves nothing at all."""
+    include, exclude = unmatched_notes([UnmatchedPattern("--include", "pkg/**", None),
+                                        UnmatchedPattern("--exclude", "old/**", None)])
+    assert include == "--include 'pkg/**' matched no file, so it added nothing to the crawl."
+    assert exclude == "--exclude 'old/**' matched no file, so it kept nothing out."
 
 
 def test_unmatched_notes_names_the_skipped_directory_where_there_is_one():

@@ -61,7 +61,10 @@ class BuildBundle(Node):
         # Before the refusal below, not after: a pattern that matched nothing is
         # the likeliest reason no layer did (coderay-46b.5).
         for line in unmatched_notes(stats["unmatched_patterns"]):
-            print(f"  {line}")
+            # Flushed: the refusal below leaves on stderr, and a redirected
+            # stdout is block-buffered, so unflushed the reason would reach the
+            # log after the refusal it explains (PR #138 review).
+            print(f"  {line}", flush=True)
         if not bundle.strip():
             why = empty_bundle_reason(c, include, exclude)
             # SystemExit, not assert: python -O strips asserts, and three paid

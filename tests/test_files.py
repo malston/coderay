@@ -358,3 +358,49 @@ def test_list_files_checks_exclude_against_what_include_left(tmp_path):
 def test_list_files_without_the_out_param_is_unchanged(tmp_path):
     repo = _repo(tmp_path)
     assert len(list_files(repo, include=["src/**", "pkg/**"])) == 2
+
+
+def test_list_files_judges_no_exclude_when_the_include_left_nothing(tmp_path):
+    """PR #138 review. Excludes are probed against what --include left, which is
+    empty when the include is the very typo this feature exists to catch. Every
+    working --exclude would then be reported dead alongside it, naming a flag
+    with nothing wrong with it."""
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["pkg/**"], exclude=["src/util.py"], unmatched=unmatched)
+
+    assert [(u.flag, u.pattern) for u in unmatched] == [("--include", "pkg/**")]
+
+
+def test_list_files_still_judges_excludes_when_one_include_of_several_is_dead(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/**", "pkg/**"], exclude=["gone.py"], unmatched=unmatched)
+
+    assert [(u.flag, u.pattern) for u in unmatched] == [("--include", "pkg/**"),
+                                                        ("--exclude", "gone.py")]
+
+
+def test_list_files_names_every_dead_pattern_not_just_the_first(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/**", "pkg/**", "cmd/**"], unmatched=unmatched)
+    assert [u.pattern for u in unmatched] == ["pkg/**", "cmd/**"]
+
+
+def test_list_files_tracks_nothing_when_the_run_passed_no_patterns(tmp_path):
+    """PR #138 review. All three callers hand in the out-param unconditionally,
+    and a run with no --include/--exclude is the common case; without this the
+    walk builds two more full lists of paths for a report that cannot exist."""
+    import crawl.core.files as files_module
+    repo = _repo(tmp_path)
+    seen = []
+    real = files_module._unmatched
+    files_module._unmatched = lambda flag, pats, rels, skip: (seen.append(rels), real(flag, pats, rels, skip))[1]
+    try:
+        unmatched = []
+        assert len(list_files(repo, unmatched=unmatched)) == 2
+        assert unmatched == []
+        assert seen == [], "the walk collected paths for a report with no patterns to judge"
+    finally:
+        files_module._unmatched = real

@@ -187,7 +187,10 @@ class SmartCrawl(Node):
             # Before the refusal below: a pattern that matched nothing is the
             # likeliest reason the walk kept nothing (coderay-46b.5).
             for line in unmatched_notes(unmatched):
-                print(f"  {line}")
+                # Flushed: the refusal below leaves on stderr, and a redirected
+                # stdout is block-buffered, so unflushed the reason would reach
+                # the log after the refusal it explains (PR #138 review).
+                print(f"  {line}", flush=True)
         if not all_files:
             # SystemExit, not assert: python -O strips asserts. Without it the
             # empty manifest reaches the model, and every index it answers with
@@ -199,11 +202,11 @@ class SmartCrawl(Node):
         max_files = max(1, budget // chars_per_file)
         files = all_files[:max_files]
         if speaking:
-            # Until now the run's log said only what the model picked, so a
-            # filtered walk and a capped manifest were both invisible
+            # The walk and the manifest cap both move this count, and
+            # neither is visible from the selection the model returns
             # (coderay-46b.8).
             print(f"  {len(all_files):,} source files kept by the walk; "
-                  f"{len(files):,} read into the selection manifest")
+                  f"{len(files):,} read into the selection manifest", flush=True)
         # The head of each of these goes to the model whether or not it is then
         # selected, so the manifest lists them too (coderay-3eu). The total is
         # recorded beside them because the cap above is silent: without it the
