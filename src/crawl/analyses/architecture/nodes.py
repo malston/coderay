@@ -83,7 +83,10 @@ class BuildBundle(Node):
         # The same two counts preview() gates on, both already on `stats`.
         if significant_drop(len(cut), len(stats["files"])):
             repo, budget = prep_res
-            print(f"  {len(cut)} sections were cut by the codebase budget. "
+            # Files, not sections: every env file shares one section and every
+            # dependency manifest another, so the two counts diverge as soon as
+            # a repo has more than a handful of either (PR #141 review).
+            print(f"  {len(cut)} files were cut by the codebase budget. "
                   + convention_pointer("architecture", repo, budget), flush=True)
 
 

@@ -292,9 +292,7 @@ def convention_pointer(analysis, repo_path, codebase_budget):
     They declare no --include/--exclude, so the command carries none and the
     advice names only the levers they have. The words are CONVENTION_NOTE's,
     which their pre-flight preview already prints, so the dry run and the real
-    run say the same thing. Before this, those three said it only in the dry
-    run: a schema run could leave out most of the schema and the report read
-    as complete (coderay-46b.18).
+    run say the same thing about a run that left files out (coderay-46b.18).
     """
     return (f"{CONVENTION_NOTE} Run "
             f"'{estimate_command(analysis, repo_path, codebase_budget)}' "
