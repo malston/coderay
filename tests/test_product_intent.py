@@ -244,7 +244,7 @@ def test_preview_recommendation_sanitizes_a_hostile_directory_name(tmp_path, mon
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
         "x", {"included": 2, "dropped": 30, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
-             "file_chars": {f: 100 for f in files}}))
+             "file_chars": {f: 100 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
     assert not any("\x1b" in note for note in result["notes"])
 
@@ -256,7 +256,7 @@ def test_preview_recommendation_quotes_a_pattern_containing_a_quote(monkeypatch)
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
         "x", {"included": 2, "dropped": 30, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
-             "file_chars": {f: 100 for f in files}}))
+             "file_chars": {f: 100 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
     note = next(n for n in result["notes"] if "--exclude" in n)
     assert "--exclude " + shlex.quote("o'dir/**") in note
@@ -271,7 +271,8 @@ def test_preview_gives_no_recommendation_when_the_top_group_is_too_small_a_share
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
         "x", {"included": 3, "dropped": 60, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(60)],
-             "file_chars": {"schema.sql": 300_000, "app/a.py": 100, "app/b.py": 100}}))
+             "file_chars": {"schema.sql": 300_000, "app/a.py": 100, "app/b.py": 100},
+             "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
     assert not any("--exclude" in note for note in result["notes"])
     assert not any("app/**" in note for note in result["notes"])
@@ -291,7 +292,7 @@ def test_preview_recommends_a_pattern_exactly_at_the_meaningful_share_floor(monk
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
         "x", {"included": len(files), "dropped": 30, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
-             "file_chars": file_chars}))
+             "file_chars": file_chars, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
     assert any("--exclude" in note and "small/**" in note for note in result["notes"]), result["notes"]
 
@@ -307,7 +308,7 @@ def test_preview_names_no_pattern_when_display_would_mangle_it(monkeypatch):
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
         "x", {"included": 2, "dropped": 30, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
-             "file_chars": {f: 500 for f in files}}))
+             "file_chars": {f: 500 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
     assert not any("--exclude" in note for note in result["notes"]), result["notes"]
 
@@ -413,3 +414,14 @@ def test_render_html_names_five_dimensions_when_there_are_five(tmp_path):
         c["cells"] = c["cells"] + [dict(c["cells"][0]) for _ in range(2)]
     html = render.render_html("repo", shared)
     assert "Five dimensions that actually split the field." in html
+
+
+# ---- coderay-46b.5: the preview names a pattern that matched nothing
+
+def test_preview_names_a_pattern_that_matched_nothing(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("x = 1\n")
+    args = argparse.Namespace(repo_path=str(tmp_path), include=["src/**", "pkg/**"],
+                              exclude=[], codebase_budget=650_000)
+    notes = product_intent.preview(args)["notes"]
+    assert any("--include 'pkg/**' matched no file" in n for n in notes)

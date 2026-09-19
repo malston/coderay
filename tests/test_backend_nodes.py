@@ -217,3 +217,31 @@ def test_build_bundle_stays_silent_on_a_real_but_small_budget_cut(tmp_path, caps
     out = capsys.readouterr().out
     assert len(shared["bundle_files"]) == 52, "wanted a small real cut; fixture drifted"
     assert "estimate-token-usage" not in out, out
+
+
+# ---- coderay-46b.5: a pattern that matched nothing is named before the money
+
+def _backend_repo(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "routes.py").write_text("# route\nx = 1\n")
+    (tmp_path / "app" / "views.py").write_text("# handler\ny = 2\n")
+    return str(tmp_path)
+
+
+def test_build_bundle_names_a_pattern_that_matched_nothing(tmp_path, capsys):
+    repo = _backend_repo(tmp_path)
+    n.BuildBundle().run({"repo_path": repo, "include": ["app/**", "pkg/**"], "exclude": []})
+    assert "--include 'pkg/**' matched no file" in capsys.readouterr().out
+
+
+def test_build_bundle_names_the_pattern_even_when_nothing_matched_a_layer(tmp_path, capsys):
+    repo = _backend_repo(tmp_path)
+    with pytest.raises(SystemExit):
+        n.BuildBundle().run({"repo_path": repo, "include": ["pkg/**"], "exclude": []})
+    assert "--include 'pkg/**' matched no file" in capsys.readouterr().out
+
+
+def test_build_bundle_says_nothing_when_every_pattern_worked(tmp_path, capsys):
+    repo = _backend_repo(tmp_path)
+    n.BuildBundle().run({"repo_path": repo, "include": ["app/**"], "exclude": []})
+    assert "matched no file" not in capsys.readouterr().out

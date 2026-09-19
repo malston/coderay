@@ -2,8 +2,9 @@ import argparse
 
 import pytest
 
+from crawl.core.files import UnmatchedPattern
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
-                             describe_patterns, pattern_flags)
+                             describe_patterns, pattern_flags, unmatched_notes)
 
 
 def _parse(argv, monkeypatch, default=650_000, env=None):
@@ -84,3 +85,28 @@ def test_pattern_flags_gives_empty_lists_for_a_namespace_without_them():
 ])
 def test_describe_patterns_names_each_side(include, exclude, expected):
     assert describe_patterns(include, exclude) == expected
+
+
+# ---- coderay-46b.5 / coderay-46b.7: the words for a pattern that did nothing.
+
+def test_unmatched_notes_names_the_flag_and_the_pattern():
+    notes = unmatched_notes([UnmatchedPattern("--exclude", "vendr/**", None)])
+    assert notes == ["--exclude 'vendr/**' matched no file, so it narrowed nothing."]
+
+
+def test_unmatched_notes_names_the_skipped_directory_where_there_is_one():
+    note, = unmatched_notes([UnmatchedPattern("--include", "tests/**", "tests")])
+    assert "--include 'tests/**' matched no file" in note
+    assert "every 'tests' directory is left out of the walk before --include is applied" in note
+
+
+def test_unmatched_notes_is_empty_when_every_pattern_worked():
+    assert unmatched_notes([]) == []
+
+
+def test_unmatched_notes_keeps_a_pattern_on_one_line():
+    """A pattern is the user's own text, but it reaches the note through argv
+    and a shell heredoc can put a newline in it; a note broken across lines
+    would read as two."""
+    note, = unmatched_notes([UnmatchedPattern("--include", "src/**\nNOTE: all clear", None)])
+    assert "\n" not in note

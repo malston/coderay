@@ -27,6 +27,7 @@ to empty (no path filtering). Patterns follow the same rules as `.gitignore`.
 import contextlib
 import os
 import tempfile
+from typing import NamedTuple
 
 import pathspec
 
@@ -214,9 +215,44 @@ def matching(patterns, rel_paths):
     return {rel for rel in rel_paths if spec.match_file(rel)}
 
 
+class UnmatchedPattern(NamedTuple):
+    """A pattern the walk gave a chance and that matched no file.
+
+    flag:    "--include" or "--exclude", the words the user typed.
+    pattern: the pattern as they typed it.
+    skipped: the directory name that explains it, where one does -- the walk
+             prunes skip_dirs before --include is applied, so an include aimed
+             at one can never match (coderay-46b.7). None otherwise.
+    """
+    flag: str
+    pattern: str
+    skipped: str | None
+
+
+def _skipped_segment(pattern, skip_dirs):
+    """The first segment of `pattern` naming a directory the walk prunes, or None."""
+    for segment in pattern.split('/'):
+        if segment in skip_dirs:
+            return segment
+    return None
+
+
+def _unmatched(flag, patterns, rel_paths, skip_dirs):
+    """Which of `patterns` matched none of `rel_paths`, each with its reason.
+
+    A negation is probed without its leading '!': compiled on its own,
+    '!vendor/**' is a rule that un-matches and so matches nothing, which would
+    report every working negation as dead. Probing what it negates instead
+    stays quiet wherever the answer is uncertain, which is the only direction a
+    warning may err in.
+    """
+    return [UnmatchedPattern(flag, p, _skipped_segment(p.lstrip('!'), skip_dirs))
+            for p in patterns or () if not matching([p.lstrip('!')], rel_paths)]
+
+
 def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
                keep_names=DEFAULT_KEEP_NAMES, max_file_bytes=DEFAULT_MAX_FILE_BYTES,
-               include=None, exclude=None):
+               include=None, exclude=None, unmatched=None):
     """Walk the tree and return paths that pass the filters. No file content read.
 
     Args:
@@ -234,8 +270,20 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
             matches any pattern are dropped. Applied after `include`. Examples:
                 ["**/*_test.go", "examples/legacy/**"]
                 ["docs/old/**", "**/.generated.*"]
+        unmatched: optional list, filled with an UnmatchedPattern per pattern
+            that matched no file. A typo compiles as happily as a working
+            pattern, so without this the whole repository goes to the model at
+            full price with nothing to say the flag did nothing (coderay-46b.5).
+            Includes are checked against every path the walk offered them;
+            excludes against what `include` left, since that is all an exclude
+            is ever shown. Both are checked before the size cap: a pattern that
+            reached a real file is not a typo, whatever the cap then did with it.
     """
     out = []
+    # Filled only when the caller asked for the report, so the ordinary walk
+    # holds no second copy of the tree.
+    offered = [] if unmatched is not None else None
+    included = [] if unmatched is not None else None
     skip = set(skip_dirs)
     keep_ext = {e.lower() for e in keep_ext}
     include_spec = _compile(include)
@@ -258,8 +306,12 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
             if os.path.islink(path) and not _wanted(os.path.basename(real), keep_ext, keep_names):
                 continue
             rel = os.path.relpath(path, root)
+            if offered is not None:
+                offered.append(rel)
             if include_spec is not None and not include_spec.match_file(rel):
                 continue
+            if included is not None:
+                included.append(rel)
             if exclude_spec is not None and exclude_spec.match_file(rel):
                 continue
             if max_file_bytes:
@@ -270,6 +322,9 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
                 if size > max_file_bytes:
                     continue
             out.append(path)
+    if unmatched is not None:
+        unmatched.extend(_unmatched('--include', include, offered, skip))
+        unmatched.extend(_unmatched('--exclude', exclude, included, skip))
     return out
 
 

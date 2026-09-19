@@ -21,7 +21,7 @@ from pocketflow import Node
 
 from crawl.core import Counts, call_llm, fill, list_files, read_prompt, safe_read, yaml_call
 from crawl.core.render import printable
-from crawl.core.text import describe_patterns
+from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.drop_advice import drop_pointer, significant_drop
 
 PROMPTS_DIR = resources.files("crawl.analyses.product_intent") / "prompts"
@@ -45,7 +45,9 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     parts, total, files, dropped, unreadable = [], 0, [], [], 0
     file_chars = {}
     redactions = Counts()
-    for path in list_files(repo, include=include or None, exclude=exclude or None):
+    unmatched = []
+    for path in list_files(repo, include=include or None, exclude=exclude or None,
+                           unmatched=unmatched):
         text = safe_read(path, tally=redactions)
         if text is None:
             unreadable += 1
@@ -66,7 +68,7 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
         file_chars[rel] = len(block)
     return "\n".join(parts), {"included": len(files), "dropped": len(dropped), "unreadable": unreadable,
                               "files": files, "dropped_files": dropped, "file_chars": file_chars,
-                              "redactions": redactions}
+                              "redactions": redactions, "unmatched_patterns": unmatched}
 
 
 def no_source_reason(repo_path, include, exclude):
@@ -97,6 +99,10 @@ class FetchRepo(Node):
 
     def post(self, shared, prep_res, exec_res):
         codebase, stats = exec_res
+        # Before the refusal below, not after: a pattern that matched nothing is
+        # the likeliest reason there was nothing to send (coderay-46b.5).
+        for line in unmatched_notes(stats["unmatched_patterns"]):
+            print(f"  {line}")
         if not codebase.strip():
             # Before any paid call. SystemExit, not assert: python -O strips
             # asserts, and four LLM passes over nothing would invent a product.

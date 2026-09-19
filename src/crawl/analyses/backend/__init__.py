@@ -7,7 +7,8 @@ from pocketflow import Flow
 from crawl.core import Counts, OverviewNode
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
-from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
+from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
+                             pattern_flags, unmatched_notes)
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
@@ -117,7 +118,9 @@ def preview(args, crawled=None) -> Preview:
               # (PR #133 review).
               "files dropped by the budget": len(stats["budget_cut"])}
     counts.update({f"matched as {layer}": stats["counts"].get(layer, 0) for layer in LAYERS})
-    notes = []
+    # First, because a pattern that matched nothing explains both branches
+    # below: an empty bundle and a drop the user meant to have steered.
+    notes = unmatched_notes(stats["unmatched_patterns"])
     if not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
     elif significant_drop(len(stats["budget_cut"]), len(stats["files"])):

@@ -88,6 +88,30 @@ def pattern_flags(args):
             list(getattr(args, "exclude", []) or []))
 
 
+def unmatched_notes(unmatched):
+    """One line per pattern that matched no file, from list_files' `unmatched`.
+
+    A typo compiles as happily as a working pattern, so a run with a dead
+    --include sends the whole repository at full price and a run with a dead
+    --exclude narrows nothing, neither of them saying so (coderay-46b.5). The
+    words live here, beside describe_patterns, so the previews and the
+    refusals of all three analyses say the same thing.
+
+    The pattern prints through repr: it arrives from argv, and one carrying a
+    newline would otherwise read as two lines, the second of them forged.
+    """
+    notes = []
+    for flag, pattern, skipped in unmatched:
+        note = f"{flag} {pattern!r} matched no file, so it narrowed nothing."
+        if skipped:
+            # coderay-46b.7: the walk prunes skip_dirs before --include is
+            # applied, so the pattern never had a file to be shown.
+            note += (f" And it never could: every {skipped!r} directory is left out of "
+                     f"the walk before {flag} is applied.")
+        notes.append(note)
+    return notes
+
+
 def describe_patterns(include, exclude):
     """The patterns a crawl ran with, for a message explaining why it found
     nothing: a pattern that matched nothing is the likelier cause."""

@@ -30,7 +30,7 @@ from pocketflow import Node, BatchNode
 from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_llm, fill,
                         list_files, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
-from crawl.core.text import describe_patterns
+from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.render import printable
 from crawl.analyses.tour.graph.languages import REGISTRY
 
@@ -66,6 +66,11 @@ NO_SOURCE = ("No source files found. list_files keeps recognized source "
              "extensions outside the skipped directories, under "
              f"{DEFAULT_MAX_FILE_BYTES:,} bytes each; nothing here passed.")
 CODEBASE_BUDGET = 1_000_000
+
+# Marks a `shared` built for the pre-flight estimate rather than a run. crawl()
+# sets it so SmartCrawl.prep does its work without narrating it: the estimate
+# says the same things as notes under its own counts.
+ESTIMATING = "estimating"
 CHAPTER_CONTEXT_WINDOW = 3
 
 
@@ -84,6 +89,10 @@ class PipelineState(TypedDict, total=False):
                                      (--codebase-budget, CODEBASE_BUDGET env, or the constant)
       include                  list[str]  SmartCrawl.prep: --include patterns passed to list_files
       exclude                  list[str]  SmartCrawl.prep: --exclude patterns passed to list_files
+      estimating               bool  set by this analysis's crawl(), which runs SmartCrawl.prep
+                                     for the pre-flight estimate. The estimate reports what prep
+                                     found as notes under its own counts, so prep stays quiet
+                                     (coderay-46b.5)
 
     Optional overrides read via shared.get(...) (all have defaults):
       preview_budget           int   SmartCrawl.prep: char budget for the file preview manifest
@@ -97,6 +106,8 @@ class PipelineState(TypedDict, total=False):
       preview_dropped_files    list[str]  files the preview cap kept out of that prompt
       preview_manifest_chars   int        length of the manifest those heads built
       preview_file_chars       dict[str, int]  each previewed file's entry in that manifest
+      unmatched_patterns       list[UnmatchedPattern]  --include/--exclude patterns that matched
+                                     no file, for preview() to name (coderay-46b.5)
 
     Written by SmartCrawl.post; read by Analyze/Relate/WriteChapters.prep and
     crawl.analyses.tour.render's renderers:
@@ -129,9 +140,11 @@ class PipelineState(TypedDict, total=False):
     target_files: int
     codebase_budget: int
     chapter_context_window: int
+    estimating: bool
     previewed_files: list
     source_files_found: int
     preview_file_chars: dict
+    unmatched_patterns: list
     codebase: str
     selected_files: list
     selection_reasoning: str
@@ -162,7 +175,19 @@ class SmartCrawl(Node):
     def prep(self, shared: PipelineState):
         root = shared["repo_path"]
         include, exclude = shared.get("include") or None, shared.get("exclude") or None
-        all_files = list_files(root, include=include, exclude=exclude)
+        unmatched = []
+        all_files = list_files(root, include=include, exclude=exclude, unmatched=unmatched)
+        shared["unmatched_patterns"] = unmatched
+        # The pre-flight estimate runs this prep too, and reports the same facts
+        # as notes under its own counts; printing here as well would put them
+        # several hundred lines above (coderay-0u7.3 made the same call for the
+        # drop pointer, in the other direction: that one lives in post).
+        speaking = not shared.get(ESTIMATING)
+        if speaking:
+            # Before the refusal below: a pattern that matched nothing is the
+            # likeliest reason the walk kept nothing (coderay-46b.5).
+            for line in unmatched_notes(unmatched):
+                print(f"  {line}")
         if not all_files:
             # SystemExit, not assert: python -O strips asserts. Without it the
             # empty manifest reaches the model, and every index it answers with
@@ -173,6 +198,12 @@ class SmartCrawl(Node):
         chars_per_file = PREVIEW_CHARS_PER_FILE
         max_files = max(1, budget // chars_per_file)
         files = all_files[:max_files]
+        if speaking:
+            # Until now the run's log said only what the model picked, so a
+            # filtered walk and a capped manifest were both invisible
+            # (coderay-46b.8).
+            print(f"  {len(all_files):,} source files kept by the walk; "
+                  f"{len(files):,} read into the selection manifest")
         # The head of each of these goes to the model whether or not it is then
         # selected, so the manifest lists them too (coderay-3eu). The total is
         # recorded beside them because the cap above is silent: without it the

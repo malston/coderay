@@ -65,7 +65,7 @@ def test_bundle_keeps_whole_files_and_reports_what_the_budget_dropped(tmp_path):
     whole_stats.pop("redactions")
     assert whole_stats == {"included": 10, "dropped": 0, "unreadable": 0,
                            "files": [f"src/f{i}.py" for i in range(10)], "dropped_files": [],
-                           "file_chars": whole_stats["file_chars"]}
+                           "file_chars": whole_stats["file_chars"], "unmatched_patterns": []}
     # The count and the names are the same list, so they cannot disagree (coderay-05w.4)
     assert stats["dropped_files"] == [f"src/f{i}.py" for i in range(stats["included"], 10)]
     # coderay-3eu: the list is what reached the bundle, headers both ways
@@ -186,7 +186,8 @@ def test_bundle_counts_the_files_it_could_not_read(tmp_path, capsys):
     bundle, stats = n.bundle(repo)
     stats.pop("redactions")
     assert stats == {"included": 1, "dropped": 0, "unreadable": 1, "files": ["src/a.py"],
-                     "dropped_files": [], "file_chars": stats["file_chars"]}
+                     "dropped_files": [], "file_chars": stats["file_chars"],
+                     "unmatched_patterns": []}
     assert set(stats["file_chars"]) == {"src/a.py"}
     n.FetchRepo().run({"repo_path": repo, "include": [], "exclude": []})
     assert "1 files could not be read" in capsys.readouterr().out
@@ -195,7 +196,7 @@ def test_bundle_counts_the_files_it_could_not_read(tmp_path, capsys):
 def test_bundle_drop_line_tells_the_user_how_to_steer(tmp_path, capsys, monkeypatch):
     """The budget itself is tested above; this pins the message. Below the
     significant-drop threshold (coderay-9d0.3), the generic hint stays."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 5, "unreadable": 0, "files": ["x"], "redactions": Counts()}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 5, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert "Dropped 5 files" in out and "--include" in out and "--exclude" in out
@@ -207,7 +208,7 @@ def test_bundle_drop_line_carries_the_runs_own_budget_and_filters(tmp_path, caps
     defaults when a custom budget or filter produced the drop sends the user
     to a different bundle than the one that just failed them, which is
     exactly when the advice is needed (Codex adversarial review)."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts()}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["src/**"],
                        "exclude": ["**/*_test.go", "gen/**"], "codebase_budget": 4242})
     out = capsys.readouterr().out
@@ -219,7 +220,7 @@ def test_bundle_drop_line_carries_the_runs_own_budget_and_filters(tmp_path, caps
 def test_bundle_drop_line_omits_filters_the_run_did_not_use(tmp_path, capsys, monkeypatch):
     """A run with no --include/--exclude gets a command with none: an empty
     flag would be noise, and a wrong one would change the bundle."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts()}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": [],
                        "codebase_budget": 4242})
     command = capsys.readouterr().out.split("Run '")[1].split("'\n")[0].split("' before")[0]
@@ -232,7 +233,7 @@ def test_bundle_drop_line_quotes_a_repo_path_with_a_space(capsys, monkeypatch, t
     with a space breaks it into two shell words."""
     spaced = tmp_path / "my repo"
     spaced.mkdir()
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts()}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(spaced), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert shlex.quote(str(spaced)) in out
@@ -242,7 +243,7 @@ def test_bundle_drop_line_points_to_estimate_token_usage_past_the_threshold(tmp_
     """coderay-9d0.3: once the drop is significant (repo_path already spent
     money on this run), the pointer is toward checking before the *next* one,
     not a generic --include/--exclude hint that arrives too late to act on."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts()}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert "Dropped 30" in out
@@ -348,3 +349,28 @@ def test_sent_names_the_files_the_bundle_carried(tmp_path):
     shared = {"repo_path": repo, "include": [], "exclude": []}
     n.FetchRepo().run(shared)
     assert product_intent.sent(shared) == {"files": ["src/a.py", "src/b.py"]}
+
+
+# ---- coderay-46b.5: a pattern that matched nothing is named before the money
+
+def test_fetch_repo_names_a_pattern_that_matched_nothing(tmp_path, capsys):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("x = 1\n")
+    n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["src/**", "pkg/**"], "exclude": []})
+    assert "--include 'pkg/**' matched no file" in capsys.readouterr().out
+
+
+def test_fetch_repo_names_the_pattern_even_when_the_bundle_came_back_empty(tmp_path, capsys):
+    """The refusal is where the warning is worth most: a dead --include is the
+    likeliest reason there was nothing to send."""
+    (tmp_path / "main.py").write_text("x = 1\n")
+    with pytest.raises(SystemExit):
+        n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["pkg/**"], "exclude": []})
+    assert "--include 'pkg/**' matched no file" in capsys.readouterr().out
+
+
+def test_fetch_repo_says_nothing_when_every_pattern_worked(tmp_path, capsys):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("x = 1\n")
+    n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["src/**"], "exclude": []})
+    assert "matched no file" not in capsys.readouterr().out
