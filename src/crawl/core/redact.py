@@ -152,6 +152,15 @@ def _nested_is_mapping(lines, i, indent):
 # A YAML block or folded scalar: the value is on the following, deeper lines.
 _BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*\s*(#.*)?$')
 
+# An interpolation/reference value, not a literal secret: `${VAR}`, `$VAR`,
+# `$(VAR)` or `{{ ... }}`, optionally quoted, optionally trailed by a comment.
+# `password: ${DB_PASSWORD}` names where the value comes from; blanking it loses
+# the wiring and hides no secret (a real secret is never written as `${...}`).
+# A bare word (`key: password`, a k8s secretKeyRef key NAME) is NOT matched
+# here: it is ambiguous with a literal value, so it stays redacted.
+_REFERENCE_VALUE_RE = re.compile(
+    r'^\s*["\']?(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]\w*|\{\{.*?\}\})["\']?\s*(?:#.*)?$')
+
 # A Secret's keys are arbitrary, so nothing about the key name marks the value.
 # The document is scanned for `kind: Secret` before any line is redacted,
 # because YAML does not order mapping keys and a serializer that sorts them
@@ -231,6 +240,9 @@ def _redact_document(lines, counts):
         env_value = _ENV_VALUE_RE.match(stripped)
         if env_value and env_secret is not None and indent >= env_secret:
             env_secret = None
+            if _REFERENCE_VALUE_RE.match(env_value.group('value')):
+                out.append(line)          # `value: ${FOO}` -- a reference, not a secret
+                continue
             counts.bump("config")
             out.append(env_value.group('head')
                        + _placeholder(env_value.group('head'), env_value.group('value')) + eol)
@@ -240,6 +252,12 @@ def _redact_document(lines, counts):
 
         m = _ASSIGN_RE.match(stripped)
         if m and (under_secret_data or SECRET_KEY_RE.search(m.group('key'))):
+            # A reference value under an ordinary credential key is wiring, not a
+            # secret. Inside a Secret's data: block every value is the secret, so
+            # the exemption does not apply there.
+            if not under_secret_data and _REFERENCE_VALUE_RE.match(m.group('value')):
+                out.append(line)
+                continue
             if _BLOCK_SCALAR_RE.match(m.group('value')):
                 swallow_indent = indent   # `key: |` -- the secret is below
             counts.bump("config")

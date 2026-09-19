@@ -376,3 +376,36 @@ def test_redact_config_and_secrets_runs_both_passes():
     # structural claims DB_PASSWORD once (config), shape claims AKIA once
     # (aws-key); the blanked structural line has no shape left to re-count.
     assert counts.total() == 2
+
+
+# coderay-68e: structural redaction preserves interpolation/reference values.
+
+def test_redact_config_preserves_env_reference_value():
+    text = "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n"
+    out, counts = redact_config(text)
+    assert "${POSTGRES_PASSWORD}" in out
+    assert counts.total() == 0
+
+
+def test_redact_config_preserves_helm_style_reference():
+    text = "config:\n  password: {{ .Values.db.password }}\n"
+    out, counts = redact_config(text)
+    assert "{{ .Values.db.password }}" in out
+    assert counts.total() == 0
+
+
+def test_redact_config_preserves_k8s_env_value_reference():
+    text = ("env:\n"
+            "  - name: DB_PASSWORD\n"
+            "    value: $(DB_PASSWORD)\n")
+    out, counts = redact_config(text)
+    assert "$(DB_PASSWORD)" in out
+    assert counts.total() == 0
+
+
+def test_redact_config_still_redacts_a_literal_value():
+    # The exemption must not cost recall: a literal secret is still stripped.
+    text = "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter2\n"
+    out, counts = redact_config(text)
+    assert "hunter2" not in out
+    assert counts.total() == 1
