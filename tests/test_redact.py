@@ -313,6 +313,29 @@ def test_is_structural_config_excludes_source_and_manifests():
     assert not is_structural_config("README.md")
 
 
+def test_is_structural_config_ignores_repo_checkout_prefix():
+    # An absolute path may carry a checkout prefix (~/deploy/repo, /home/ci/
+    # manifests/repo). The k8s path check must not fire on that prefix, or every
+    # .yaml -- including .github/workflows -- would be treated as k8s config.
+    assert not is_structural_config("/Users/x/deploy/repo/.github/workflows/ci.yml")
+    assert not is_structural_config("/home/ci/manifests/repo/app.py")
+    # relative path with a real in-repo k8s dir still classifies
+    assert is_structural_config("deploy/app-service.yaml")
+
+
+def test_redact_for_path_resolves_repo_relative_for_k8s():
+    text = "kind: Deployment\nspec:\n  template:\n    env:\n      DB_PASSWORD: hunter2\n"
+    # absolute path whose repo prefix contains /deploy/, file is a .github wf
+    abs_wf = "/Users/x/deploy/repo/.github/workflows/ci.yml"
+    out, counts = redact_for_path(abs_wf, "on:\n  push:\n    token: ${{ secrets.X }}\n",
+                                  repo="/Users/x/deploy/repo")
+    assert "${{ secrets.X }}" in out          # workflow not treated as k8s config
+    # a genuine k8s manifest under the repo IS structurally redacted
+    k8s_abs = "/Users/x/deploy/repo/k8s/app.yaml"
+    out2, counts2 = redact_for_path(k8s_abs, text, repo="/Users/x/deploy/repo")
+    assert "hunter2" not in out2
+
+
 def test_is_structural_config_excludes_helm_templates():
     # A helm template holds `{{ .Values.x }}` references, not literal secrets;
     # structural redaction would blank the reference expression (false positive).

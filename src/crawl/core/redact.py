@@ -319,22 +319,32 @@ def is_structural_config(path):
     """True if `path` names a config file whose credential-named values the
     structural pass should strip.
 
-    Compose, k8s / helm manifests, Terraform, and gateway/platform config. A
-    helm `/templates/` file is excluded: it holds `{{ .Values.x }}` references,
-    not literal secrets, and structural redaction would blank the reference.
-    A chart's own `values.yaml` is included -- it can hold real values.
+    `path` must be repo-relative for the k8s check to be safe: `redact_for_path`
+    makes it so. Compose, k8s / helm manifests, Terraform, and gateway/platform
+    config. A helm `/templates/` file is excluded: it holds `{{ .Values.x }}`
+    references, not literal secrets, and structural redaction would blank the
+    reference. A chart's own `values.yaml` is included -- it can hold real values.
     """
-    p = '/' + str(path).replace(os.sep, '/').lstrip('/')
+    raw = str(path)
+    p = '/' + raw.replace(os.sep, '/').lstrip('/')
     base = os.path.basename(p)
     low = base.lower()
     if low.startswith('docker-compose') or low in ('compose.yaml', 'compose.yml'):
         return True
-    if low.endswith(('.tf', '.tfvars')):
+    # .tfvars is credential-skipped by name before any read, so only .tf reaches
+    # here. HCL nests the credential name in the block header, not the
+    # assignment, so structural redaction catches little in a .tf -- kept for
+    # parity with architecture's own IaC bucket, not as a strong guard.
+    if low.endswith('.tf'):
         return True
     if base in _GATEWAY_NAMES:
         return True
-    if low.endswith(('.yaml', '.yml')) and '/templates/' not in p and any(
-            seg in p for seg in _K8S_DIRS):
+    # The k8s check reads path SEGMENTS, so it must run on a repo-relative path.
+    # An absolute path can carry the checkout prefix (~/deploy/repo/...), which
+    # would turn every .yaml in the repo into a false k8s match -- including
+    # .github/workflows/*.yml. Skip it unless the path is relative.
+    if (not os.path.isabs(raw) and low.endswith(('.yaml', '.yml'))
+            and '/templates/' not in p and any(seg in p for seg in _K8S_DIRS)):
         return True
     return False
 
@@ -350,10 +360,16 @@ def redact_config_and_secrets(text):
     return cleaned, counts
 
 
-def redact_for_path(path, text):
+def redact_for_path(path, text, repo=None):
     """Redact `text` for a file read from `path`. A config file gets the
     structural pass then the shape pass; any other file gets the shape pass
-    alone. The seam readers call this so redaction is bound to the read."""
-    if is_structural_config(path):
+    alone. The seam readers call this so redaction is bound to the read.
+
+    `repo`, when given, resolves `path` to a repo-relative path first, so the
+    k8s path check sees the file's place in the repo rather than the absolute
+    checkout prefix. Without it a config file under a k8s-named directory is
+    still caught only when `path` is already relative."""
+    rel = os.path.relpath(path, repo) if repo is not None else path
+    if is_structural_config(rel):
         return redact_config_and_secrets(text)
     return redact_secrets(text)

@@ -46,7 +46,7 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     file_chars = {}
     redactions = Counts()
     for path in list_files(repo, include=include or None, exclude=exclude or None):
-        text = safe_read(path, tally=redactions)
+        text = safe_read(path, tally=redactions, repo=repo)
         if text is None:
             unreadable += 1
             continue

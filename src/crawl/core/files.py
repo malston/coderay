@@ -273,7 +273,7 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     return out
 
 
-def safe_read(path, max_chars=None, *, tally=None):
+def safe_read(path, max_chars=None, *, tally=None, repo=None):
     """Read a file, skip per-file decode and OS errors (permission denied,
     broken symlink, vanished file).
 
@@ -285,14 +285,15 @@ def safe_read(path, max_chars=None, *, tally=None):
     The text is redacted (crawl.core.redact.redact_for_path) before it is
     returned: a config file gets the structural pass then the shape pass, any
     other file gets the shape pass. Pass a Counts as `tally` to collect what
-    was redacted.
+    was redacted. Pass `repo` so a k8s/compose config file is recognized by its
+    place in the repo rather than the absolute checkout path.
     """
     try:
         with open(path, encoding='utf-8') as f:
             text = f.read(max_chars) if max_chars is not None else f.read()
     except (UnicodeDecodeError, OSError):
         return None
-    redacted, counts = redact_for_path(path, text)
+    redacted, counts = redact_for_path(path, text, repo=repo)
     if tally is not None:
         tally.merge(counts)
     return redacted

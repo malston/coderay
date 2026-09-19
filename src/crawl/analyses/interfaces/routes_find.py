@@ -154,7 +154,7 @@ def _read(path, repo=None, tally=None):
         text = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return ""
-    redacted, counts = redact_for_path(path, text)
+    redacted, counts = redact_for_path(path, text, repo=repo)
     if tally is not None:
         tally.merge(counts)
     return redacted
