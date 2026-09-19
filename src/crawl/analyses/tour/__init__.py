@@ -6,7 +6,8 @@ from datetime import date
 
 from crawl.core import Counts, ensure_priced, get_usage, reset_usage, resolve_provider_and_model
 from crawl.core.env import env_defaults
-from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
+from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
+                             pattern_flags, printable)
 from crawl.core.runner import (keeping_results, report_redactions, require_directory,
                                 run_flow, run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
@@ -14,11 +15,12 @@ from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, NO_SOURCE,
                                        PREVIEW_CHARS_PER_FILE, PipelineState,
                                        SmartCrawl)
 from crawl.core.drop_advice import drop_note, significant_drop
-from crawl.core.preview import Preview, aborts
+from crawl.core.preview import PATH_LIMIT, Preview, aborts
 from crawl.core.estimate import Prompt, shell_chars
 from crawl.analyses.tour.render import (
     available_lenses,
     build_mermaid,
+    clear_chapter_files,
     default_output_dir,
     format_session_summary,
     write_chapter_files,
@@ -220,6 +222,13 @@ def run(args) -> None:
         chapters = shared["chapters"]
         mermaid = build_mermaid(shared["abstractions"], shared["relationships"])
         generated_at = date.today().isoformat()
+        if not args.out:
+            # Only where crawl named the directory: see clear_chapter_files for
+            # why a --out the user chose is not swept.
+            removed = clear_chapter_files(out)
+            if removed:
+                print(f"  Removed {len(removed)} chapter file{'s' if len(removed) != 1 else ''} "
+                      f"an earlier run left in {out}: {', '.join(printable(n, PATH_LIMIT) for n in removed)}")
         write_chapter_files(chapters, name, out, shared["relationships"], generated_at)
         write_index_md(chapters, name, args.instructions, shared["summary"], mermaid, out, generated_at)
         write_index_html(

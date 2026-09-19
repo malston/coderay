@@ -175,3 +175,61 @@ def test_run_writes_a_manifest_beside_the_tour(tmp_path, monkeypatch):
 
 
 
+
+
+# ---- coderay-46b.9 / PR #143 review: whose directory is being swept
+
+def _tour_run(tmp_path, monkeypatch, out_flag, default_dir):
+    """Drive run() to the write step with the flow faked, as the run_state
+    tests above do."""
+    import crawl.analyses.tour as tour
+
+    def fake_run_flow(flow, shared, out, dump):
+        shared.update(selected_files=[], selection_reasoning="", abstractions=[],
+                      relationships=[], order=[], chapters=[], summary="s")
+
+    monkeypatch.setattr(tour, "resolve_provider_and_model", lambda: ("anthropic", "m"))
+    monkeypatch.setattr(tour, "ensure_priced", lambda p, m: None)
+    monkeypatch.setattr(tour, "run_flow", fake_run_flow)
+    monkeypatch.setattr(tour, "default_output_dir", lambda *a: str(default_dir))
+    for w in ("write_chapter_files", "write_index_md", "write_index_html", "write_manifest"):
+        monkeypatch.setattr(tour, w, lambda *a, **k: None)
+    args = argparse.Namespace(repo_path=str(tmp_path), out=out_flag,
+                              instructions="beginner-tutorial", dry_run=False,
+                              codebase_budget=1_000_000)
+    run(args)
+
+
+def test_run_clears_an_earlier_runs_chapters_from_the_directory_crawl_named(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "o"
+    out.mkdir()
+    (out / "09_gone.md").write_text("from the run before", encoding="utf-8")
+
+    _tour_run(tmp_path, monkeypatch, out_flag=None, default_dir=out)
+
+    assert not (out / "09_gone.md").exists()
+    assert "Removed 1 chapter file an earlier run left" in capsys.readouterr().out
+
+
+def test_run_does_not_sweep_a_directory_the_user_chose(tmp_path, monkeypatch, capsys):
+    """PR #143 review. 'NN_slug.md' is a shared namespace -- ADRs, numbered
+    notes and tutorial steps use it -- so sweeping a --out the user gave would
+    destroy their files, silently and beyond recovery. Crawl sweeps only the
+    directory it named itself."""
+    out = tmp_path / "adr"
+    out.mkdir()
+    (out / "0001_use_postgres.md").write_text("theirs", encoding="utf-8")
+    (out / "01_getting_started.md").write_text("theirs", encoding="utf-8")
+
+    _tour_run(tmp_path, monkeypatch, out_flag=str(out), default_dir=tmp_path / "unused")
+
+    assert (out / "0001_use_postgres.md").read_text(encoding="utf-8") == "theirs"
+    assert (out / "01_getting_started.md").read_text(encoding="utf-8") == "theirs"
+    assert "Removed" not in capsys.readouterr().out
+
+
+def test_run_says_nothing_when_the_directory_held_no_earlier_chapters(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "o"
+    out.mkdir()
+    _tour_run(tmp_path, monkeypatch, out_flag=None, default_dir=out)
+    assert "Removed" not in capsys.readouterr().out

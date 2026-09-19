@@ -218,38 +218,43 @@ def build_related_links(chapter_name, relationships, filenames):
 
 
 # What WriteChapters.prep names a chapter: "NN_" and a slug, which slug() lowers
-# to [a-z0-9_] and may empty entirely. Narrow on purpose -- index.md,
-# index.html, run_state.json, manifest.json and anything a reader put beside
-# them do not match, so the sweep below reaches only this module's own output.
+# to [a-z0-9_] and may empty entirely.
 _CHAPTER_FILE = re.compile(r"\d+_[a-z0-9_]*\.(?:md|html)")
 
 
 def clear_chapter_files(out):
-    """Delete every chapter file in `out` before this run writes its own.
+    """Delete every chapter file in `out`, for a caller about to write its own.
 
-    The default output directory is the same run to run, which is why
-    crawl.core.runner already clears run_state.json and manifest.json: either
-    would describe the wrong run beside this one's output. Chapters are the
-    same problem one step bigger. A shorter tour, or one narrowed by
-    --include/--exclude, leaves the earlier run's chapters in place: the new
-    index does not link them, and a reader opening the directory cannot tell
-    them from this run's (coderay-46b.9).
+    A shorter tour, or one narrowed by --include/--exclude, otherwise leaves
+    the earlier run's chapters in place: the new index does not link them, and
+    a reader opening the directory cannot tell them from this run's
+    (coderay-46b.9). All of them, not only the ones the caller will not write,
+    since it writes its whole set immediately after.
 
-    All of them, not only the ones this run will not write: the caller writes
-    its whole set immediately after, so sparing a name it is about to
-    overwrite is a distinction with no outcome behind it.
+    Returns the names removed, so the caller can say so.
+
+    A failure between this and the caller's writes leaves the directory holding
+    the previous index, linking chapters that are gone. That is an incomplete
+    report either way: the caller's own index write is what would have replaced
+    it.
+
+    Call this only on a directory crawl named itself. "NN_slug.md" is a shared
+    namespace -- numbered notes, ADRs and tutorial steps are written that way
+    too -- so in a directory the user chose, a file of that shape is as likely
+    to be theirs, and nothing here could tell (PR #143 review).
     """
-    for name in os.listdir(out):
+    removed = []
+    for name in sorted(os.listdir(out)):
         path = os.path.join(out, name)
         if _CHAPTER_FILE.fullmatch(name) and os.path.isfile(path):
             os.remove(path)
+            removed.append(name)
+    return removed
 
 
 def write_chapter_files(chapters, repo_name, out, relationships, generated_at):
     """Write each chapter's .md and .html, with prev/next links and a Related section."""
     filenames = {ch["name"]: ch["filename"] for ch in chapters}
-    os.makedirs(out, exist_ok=True)
-    clear_chapter_files(out)
     for i, ch in enumerate(chapters):
         write_text(os.path.join(out, ch["filename"]), ch["content"])
 
