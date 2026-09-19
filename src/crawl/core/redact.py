@@ -1,3 +1,4 @@
+import os
 import re
 
 # Match priority: specific vendor shapes before the generic blob. Order among
@@ -294,3 +295,65 @@ def redact_config(text):
     for doc in _documents(text.splitlines(keepends=True)):
         out.extend(_redact_document(doc, counts))
     return "".join(out), counts
+
+
+# Config files whose credential-named values structural redaction should strip.
+# This is the WIDENING scope (coderay-68e): the seam readers apply the
+# structural pass to these before the shape pass, so a plain
+# `POSTGRES_PASSWORD: hunter2` in a compose or k8s file read by any analysis is
+# caught, not only by architecture. Gated on FILENAME/PATH, never extension:
+# `redact_config`'s SECRET_KEY_RE matches `key` inside `keywords = [...]` in a
+# pyproject.toml, so dependency manifests must NOT be treated as config here.
+# architecture keeps its own broader `_classify` for its bundle buckets; this
+# predicate is the seams' narrower, precision-first view and is not that
+# classifier.
+_GATEWAY_NAMES = frozenset({
+    'kong.yml', 'kong.yaml', 'nginx.conf', 'vercel.json', 'netlify.toml',
+    'next.config.js', 'next.config.mjs', 'next.config.ts', 'fly.toml',
+    'render.yaml', 'railway.json', 'Procfile',
+})
+_K8S_DIRS = ('/k8s/', '/kubernetes/', '/manifests/', '/deploy/', '/charts/', '/helm/')
+
+
+def is_structural_config(path):
+    """True if `path` names a config file whose credential-named values the
+    structural pass should strip.
+
+    Compose, k8s / helm manifests, Terraform, and gateway/platform config. A
+    helm `/templates/` file is excluded: it holds `{{ .Values.x }}` references,
+    not literal secrets, and structural redaction would blank the reference.
+    A chart's own `values.yaml` is included -- it can hold real values.
+    """
+    p = '/' + str(path).replace(os.sep, '/').lstrip('/')
+    base = os.path.basename(p)
+    low = base.lower()
+    if low.startswith('docker-compose') or low in ('compose.yaml', 'compose.yml'):
+        return True
+    if low.endswith(('.tf', '.tfvars')):
+        return True
+    if base in _GATEWAY_NAMES:
+        return True
+    if low.endswith(('.yaml', '.yml')) and '/templates/' not in p and any(
+            seg in p for seg in _K8S_DIRS):
+        return True
+    return False
+
+
+def redact_config_and_secrets(text):
+    """Run the structural pass then the shape pass over `text`, merging both
+    counts. The one pipeline for a config file's body: structural first so a
+    value under a credential-named key is claimed once, and the shape pass then
+    catches a vendor-shaped literal sitting under an ordinary key."""
+    cleaned, counts = redact_config(text)
+    cleaned, shape_counts = redact_secrets(cleaned)
+    counts.merge(shape_counts)
+    return cleaned, counts
+
+
+def redact_for_path(path, text):
+    """Redact `text` for a file read from `path`. A config file gets the
+    structural pass then the shape pass; any other file gets the shape pass
+    alone. The seam readers call this so redaction is bound to the read."""
+    if is_structural_config(path):
+        return redact_config_and_secrets(text)
+    return redact_secrets(text)

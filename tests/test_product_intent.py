@@ -97,6 +97,27 @@ def test_bundle_redacts_and_counts(tmp_path):
     assert stats["redactions"].total() == 1
 
 
+def test_bundle_structurally_redacts_a_compose_file(tmp_path):
+    # coderay-68e: a plain credential-named value in a compose file is caught
+    # even in a non-architecture analysis, via the structural pass at the seam.
+    from crawl.analyses.product_intent.nodes import bundle
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter2\n")
+    text, stats = bundle(str(tmp_path))
+    assert "hunter2" not in text
+    assert stats["redactions"].total() >= 1
+
+
+def test_bundle_leaves_pyproject_keywords_alone(tmp_path):
+    # The precision guard: pyproject.toml is not structural config, so the
+    # SECRET_KEY_RE `key` inside `keywords = [...]` is never redacted.
+    from crawl.analyses.product_intent.nodes import bundle
+    (tmp_path / "pyproject.toml").write_text('keywords = ["secret", "token"]\n')
+    text, stats = bundle(str(tmp_path))
+    assert 'keywords = ["secret", "token"]' in text
+    assert stats["redactions"].total() == 0
+
+
 def test_fetch_repo_exec_hands_the_budget_to_bundle(monkeypatch):
     import crawl.analyses.product_intent.nodes as pi_nodes
     from crawl.analyses.product_intent.nodes import FetchRepo

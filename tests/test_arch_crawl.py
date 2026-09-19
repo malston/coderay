@@ -4,15 +4,13 @@ import json
 import pytest
 
 from crawl.analyses.architecture import arch_crawl as ac
-from crawl.core.redact import Counts, REDACTED, redact_config, redact_secrets
+from crawl.core.redact import Counts, REDACTED, redact_config_and_secrets
 
 
 def _redact(text):
-    """Structural then shape, the same order build_bundle applies at its
-    call site: a secret under a credential-named key is caught by
-    redact_config and never re-counted by redact_secrets."""
-    cleaned, _ = redact_config(text)
-    cleaned, _ = redact_secrets(cleaned)
+    """The exact pipeline build_bundle applies at its call site: structural
+    then shape, so a change to that order fails these tests too."""
+    cleaned, _ = redact_config_and_secrets(text)
     return cleaned
 
 

@@ -287,3 +287,66 @@ def test_real_jwt_after_quote_still_redacted():
     out, counts = redact_secrets(f'"{jwt}"')
     assert jwt not in out
     assert "[REDACTED:jwt]" in out
+
+
+# --- coderay-68e: structural redaction widened to config files at every seam ---
+
+from crawl.core.redact import is_structural_config, redact_for_path, redact_config_and_secrets
+
+
+def test_is_structural_config_recognizes_compose_k8s_iac_gateway():
+    assert is_structural_config("docker-compose.yml")
+    assert is_structural_config("compose.yaml")
+    assert is_structural_config("deploy/app-service.yaml")
+    assert is_structural_config("infra/kubernetes/deployment.yaml")
+    assert is_structural_config("charts/app/values.yaml")   # real values, may hold secrets
+    assert is_structural_config("main.tf")
+    assert is_structural_config("Procfile")
+
+
+def test_is_structural_config_excludes_source_and_manifests():
+    assert not is_structural_config("app.py")
+    assert not is_structural_config("pyproject.toml")        # the SECRET_KEY_RE keywords trap
+    assert not is_structural_config("requirements.txt")
+    assert not is_structural_config("package.json")
+    assert not is_structural_config(".env")                  # name-skipped elsewhere; not structural here
+    assert not is_structural_config("README.md")
+
+
+def test_is_structural_config_excludes_helm_templates():
+    # A helm template holds `{{ .Values.x }}` references, not literal secrets;
+    # structural redaction would blank the reference expression (false positive).
+    assert not is_structural_config("charts/app/templates/deployment.yaml")
+    assert not is_structural_config("helm/svc/templates/secret.yaml")
+
+
+def test_redact_for_path_structural_on_compose():
+    text = "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter2\n"
+    out, counts = redact_for_path("docker-compose.yml", text)
+    assert "hunter2" not in out
+    assert counts.total() >= 1
+
+
+def test_redact_for_path_shape_only_on_source():
+    # A plain source file: shape pass catches an AKIA key, but an unquoted
+    # `password: hunter2` is NOT structurally redacted (source is not config).
+    text = 'KEY = "AKIAIOSFODNN7EXAMPLE"\npassword: hunter2\n'
+    out, counts = redact_for_path("app.py", text)
+    assert "AKIAIOSFODNN7EXAMPLE" not in out
+    assert "hunter2" in out
+
+
+def test_redact_for_path_pyproject_keywords_survive():
+    text = 'keywords = ["secret", "token", "api_key"]\n'
+    out, counts = redact_for_path("pyproject.toml", text)
+    assert out == text
+    assert counts.total() == 0
+
+
+def test_redact_config_and_secrets_runs_both_passes():
+    # Structural catches the credential-named value; shape catches an AKIA
+    # literal under an ordinary key. Structural first, so no double count.
+    text = "env:\n  DB_PASSWORD: hunter2\n  command: run AKIAIOSFODNN7EXAMPLE\n"
+    out, counts = redact_config_and_secrets(text)
+    assert "hunter2" not in out
+    assert "AKIAIOSFODNN7EXAMPLE" not in out

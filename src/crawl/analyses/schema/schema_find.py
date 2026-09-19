@@ -20,7 +20,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_secrets)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path)
 from crawl.core.gosrc import string_literals
 
 # Directories that never hold a schema: the shared skip set, which does not
@@ -104,7 +104,7 @@ def _read(path, repo=None, limit=None, tally=None):
         text = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return ""
-    text, counts = redact_secrets(text)
+    text, counts = redact_for_path(path, text)
     if tally is not None:
         tally.merge(counts)
     if limit is not None and len(text) > limit:

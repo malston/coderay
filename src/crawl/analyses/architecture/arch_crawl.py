@@ -23,7 +23,7 @@ import tomllib
 
 from crawl.core import DEFAULT_SKIP_DIR, readable
 from crawl.core.gosrc import module_path
-from crawl.core.redact import Counts, redact_config, redact_secrets
+from crawl.core.redact import Counts, redact_config_and_secrets
 
 # The shared noise set, keeping docs/ and examples/ because a compose file
 # there is exactly the kind of process declaration this crawler is after.
@@ -653,12 +653,13 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                     deps.update(found)
                     manifest_files.append(rel)
             else:
-                # Read the whole file, unbounded by CONFIG_READ_LIMIT, so
-                # redact_config/redact_secrets see every secret whole rather
-                # than a fragment cut at the limit (coderay-l1f.1).
-                # ponytail: unbounded read of a single config file; revisit
-                # with a read cap ABOVE CONFIG_READ_LIMIT if a pathological
-                # huge file becomes a real problem.
+                # Read the whole file, unbounded by CONFIG_READ_LIMIT, so the
+                # redaction passes see every secret whole rather than a fragment
+                # cut at the limit (coderay-l1f.1). _read already reads the whole
+                # file into memory regardless of any limit -- the limit only
+                # slices the returned string -- so passing None caps nothing new.
+                # ponytail: whole config file held in memory; add a read cap
+                # ABOVE CONFIG_READ_LIMIT if a pathological huge file bites.
                 text, ok = _read(full, None, repo)
                 if not ok:
                     config_files_unreadable += 1
@@ -666,12 +667,10 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 truncated = len(text) > CONFIG_READ_LIMIT
                 if truncated:
                     config_files_truncated += 1
-                cleaned, c1 = redact_config(text)
-                cleaned, c2 = redact_secrets(cleaned)
+                cleaned, c = redact_config_and_secrets(text)
                 if truncated:
                     cleaned = cleaned[:CONFIG_READ_LIMIT]
-                redactions.merge(c1)
-                redactions.merge(c2)
+                redactions.merge(c)
                 buckets[kind].append((rel, cleaned))
 
     parts = []          # (files this section discloses, text)

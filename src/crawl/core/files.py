@@ -30,7 +30,7 @@ import tempfile
 
 import pathspec
 
-from crawl.core.redact import redact_secrets
+from crawl.core.redact import redact_for_path
 
 
 # Source extensions across the common stacks.
@@ -282,15 +282,17 @@ def safe_read(path, max_chars=None, *, tally=None):
     max_chars, if given, reads only that many characters instead of the whole
     file -- use this when the caller only needs a preview.
 
-    The text is shape-redacted (crawl.core.redact.redact_secrets) before it is
-    returned. Pass a Counts as `tally` to collect what was redacted.
+    The text is redacted (crawl.core.redact.redact_for_path) before it is
+    returned: a config file gets the structural pass then the shape pass, any
+    other file gets the shape pass. Pass a Counts as `tally` to collect what
+    was redacted.
     """
     try:
         with open(path, encoding='utf-8') as f:
             text = f.read(max_chars) if max_chars is not None else f.read()
     except (UnicodeDecodeError, OSError):
         return None
-    redacted, counts = redact_secrets(text)
+    redacted, counts = redact_for_path(path, text)
     if tally is not None:
         tally.merge(counts)
     return redacted
