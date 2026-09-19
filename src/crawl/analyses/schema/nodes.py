@@ -16,6 +16,7 @@ from importlib import resources
 
 from pocketflow import Node
 
+from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
 from crawl.core.runner import repo_name_of
 from . import schema_find as sf
@@ -130,6 +131,14 @@ class FindSchema(Node):
         shared["migration_names"] = mig_names
         print(f"  Schema: {schema['path']} ({schema['kind']}, {len(schema['text']):,} chars); "
               f"{len(mig_names)} migrations")
+        # The same two counts preview() gates on. It reads them as
+        # `schema["files"] if schema["text"] else []`; the empty-text case has
+        # already raised above, so the files list alone is that same number.
+        cut = schema["budget_cut"]
+        if significant_drop(len(cut), len(schema["files"])):
+            _repo, _override, budget, _tally = prep_res
+            print(f"  {len(cut)} schema files were cut by the codebase budget. "
+                  + convention_pointer("schema", shared["repo_path"], budget), flush=True)
 
 
 class SchemaTour(Node):

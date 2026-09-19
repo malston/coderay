@@ -275,3 +275,31 @@ def test_sent_names_the_files_the_bundle_carried(tmp_path):
     n.BuildBundle().run(shared)
     assert architecture.sent(shared) == {"files": [".env", "docker-compose.yml"], "sdk_import_files": [],
                                          "integration_dirs": ["slack", "stripe"]}
+
+
+# ---- coderay-46b.18: a real run past a significant drop says so
+
+def _many_configs(tmp_path, count=40):
+    files = {f"svc{i:02d}/docker-compose.yml":
+             "services:\n  web:\n    image: nginx\n" + "# pad\n" * 40 for i in range(count)}
+    files["package.json"] = '{"dependencies": {"express": "1"}}'
+    return _repo(tmp_path, files)
+
+
+def test_build_bundle_points_at_the_pre_flight_command_past_a_significant_drop(tmp_path, capsys):
+    """Before this the dry run said it and the real run did not, so a report
+    built on half the repository read as a complete one."""
+    repo = _many_configs(tmp_path)
+    n.BuildBundle().run({"repo_path": repo, "codebase_budget": 2000})
+    out = capsys.readouterr().out
+
+    assert "finds its files by convention" in out
+    assert "--codebase-budget" in out
+    assert "estimate-token-usage architecture" in out
+    assert "--include" not in out, "these analyses declare no pattern flags"
+
+
+def test_build_bundle_says_nothing_extra_when_the_drop_is_small(tmp_path, capsys):
+    repo = _many_configs(tmp_path, count=4)
+    n.BuildBundle().run({"repo_path": repo, "codebase_budget": 1_000_000})
+    assert "estimate-token-usage" not in capsys.readouterr().out
