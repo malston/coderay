@@ -9,9 +9,9 @@ model, in one call, for two kinds of "big picture" copy:
   - a short **intro for each section**: one or two concrete sentences before the
     cards, saying what that section shows and the thing worth noticing.
 
-The register is a knowledgeable colleague giving a crisp rundown — specific and
-technical, but friendly and clear. Not a pep talk, not marketing. Both are
-grounded in the real findings, so the page reads as this repo's story.
+The register is a knowledgeable colleague giving a clear, specific technical
+read: friendly and precise, grounded in the real findings rather than
+promotion, so the page reads as this repo's story.
 """
 import re
 
