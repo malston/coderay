@@ -33,7 +33,6 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 - [`src/crawl/analyses/tour/prompts/`](../src/crawl/analyses/tour/prompts/) -- the prompt template each stage sends to the LLM, one file per stage.
 - [`src/crawl/analyses/tour/instructions/`](../src/crawl/analyses/tour/instructions/) -- four swappable output styles (see [Swap the output style](../README.md#swap-the-output-style) in the README). Same pipeline, different framing for the same chapters.
 - [`skill/CODEBASE-TOUR.md`](../skill/CODEBASE-TOUR.md) -- the analysis packaged as an agent skill.
-- `--include` and `--exclude` take `.gitignore`-style patterns. They narrow the files the walk keeps, which is the pool the preview manifest is cut from, so they change what the model may pick. They do not reach the `--codebase-budget` cut in `SmartCrawl.post`: that acts on files the model has already picked.
 
 ### How the tour runs
 
@@ -41,7 +40,7 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 
 Purple boxes call the model once each, WriteChapters once per chapter; the dashed gray box does not call it at all. The labels on the arrows are what each node hands to the next through `shared`.
 
-1. **SmartCrawl.** Two phases. First, filter files by extension and skip obvious noise (`tests/`, `docs/`, lock files, anything over 500 KB). Then build a preview manifest holding the first 800 characters of each remaining file, and ask the LLM to select the roughly 0.1-2% of files that matter most, using the selection rules in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md).
+1. **SmartCrawl.** Two phases. First, filter files by extension and skip obvious noise (`tests/`, `docs/`, lock files, anything over 500 KB). Then build a preview manifest holding the first 800 characters of each remaining file, and ask the LLM to select the roughly 0.1-2% of files that matter most, using the selection rules in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md). `--include` and `--exclude` narrow that first filter with `.gitignore`-style patterns, so they move the pool the manifest is cut from and therefore what the model may pick. They do not reach the `--codebase-budget` cut that assembles the selected files afterwards, which acts on files the model has already picked; [docs/estimate-token-usage.md](estimate-token-usage.md) sizes both.
 2. **ExtractGraph.** No LLM call: deterministically parses each selected file's imports (Python/JS/TS/Go) into `symbol_graph`, the edges Relate later checks against.
 3. **Analyze.** One LLM call. Returns a YAML list of 5-10 abstractions, each with a short description, plus a suggested learning order.
 4. **Relate.** One LLM call. Returns the relationships (edges) between those abstractions, each tagged `EXTRACTED` (backed by a real import edge between the abstractions' files, Python/JS/TS/Go only) or `INFERRED` (LLM judgment). The mermaid diagram in `index.html` draws `EXTRACTED` edges solid, `INFERRED` edges dashed.
