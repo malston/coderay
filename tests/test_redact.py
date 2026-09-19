@@ -287,3 +287,141 @@ def test_real_jwt_after_quote_still_redacted():
     out, counts = redact_secrets(f'"{jwt}"')
     assert jwt not in out
     assert "[REDACTED:jwt]" in out
+
+
+# --- coderay-68e: structural redaction widened to config files at every seam ---
+
+from crawl.core.redact import is_structural_config, redact_for_path, redact_config_and_secrets
+
+
+def test_is_structural_config_recognizes_compose_k8s_iac_gateway():
+    assert is_structural_config("docker-compose.yml")
+    assert is_structural_config("compose.yaml")
+    assert is_structural_config("deploy/app-service.yaml")
+    assert is_structural_config("infra/kubernetes/deployment.yaml")
+    assert is_structural_config("charts/app/values.yaml")   # real values, may hold secrets
+    assert is_structural_config("main.tf")
+    assert is_structural_config("Procfile")
+
+
+def test_is_structural_config_excludes_source_and_manifests():
+    assert not is_structural_config("app.py")
+    assert not is_structural_config("pyproject.toml")        # the SECRET_KEY_RE keywords trap
+    assert not is_structural_config("requirements.txt")
+    assert not is_structural_config("package.json")
+    assert not is_structural_config(".env")                  # name-skipped elsewhere; not structural here
+    assert not is_structural_config("README.md")
+
+
+def test_is_structural_config_ignores_repo_checkout_prefix():
+    # An absolute path may carry a checkout prefix (~/deploy/repo, /home/ci/
+    # manifests/repo). The k8s path check must not fire on that prefix, or every
+    # .yaml -- including .github/workflows -- would be treated as k8s config.
+    assert not is_structural_config("/Users/x/deploy/repo/.github/workflows/ci.yml")
+    assert not is_structural_config("/home/ci/manifests/repo/app.py")
+    # relative path with a real in-repo k8s dir still classifies
+    assert is_structural_config("deploy/app-service.yaml")
+
+
+def test_redact_for_path_resolves_repo_relative_for_k8s():
+    text = "kind: Deployment\nspec:\n  template:\n    env:\n      DB_PASSWORD: hunter2\n"
+    # absolute path whose repo prefix contains /deploy/, file is a .github wf
+    abs_wf = "/Users/x/deploy/repo/.github/workflows/ci.yml"
+    out, counts = redact_for_path(abs_wf, "on:\n  push:\n    token: ${{ secrets.X }}\n",
+                                  repo="/Users/x/deploy/repo")
+    assert "${{ secrets.X }}" in out          # workflow not treated as k8s config
+    # a genuine k8s manifest under the repo IS structurally redacted
+    k8s_abs = "/Users/x/deploy/repo/k8s/app.yaml"
+    out2, counts2 = redact_for_path(k8s_abs, text, repo="/Users/x/deploy/repo")
+    assert "hunter2" not in out2
+
+
+def test_is_structural_config_excludes_helm_templates():
+    # A helm template holds `{{ .Values.x }}` references, not literal secrets;
+    # structural redaction would blank the reference expression (false positive).
+    assert not is_structural_config("charts/app/templates/deployment.yaml")
+    assert not is_structural_config("helm/svc/templates/secret.yaml")
+
+
+def test_redact_for_path_structural_on_compose():
+    text = "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter2\n"
+    out, counts = redact_for_path("docker-compose.yml", text)
+    assert "hunter2" not in out
+    assert counts.total() >= 1
+
+
+def test_redact_for_path_shape_only_on_source():
+    # A plain source file: shape pass catches an AKIA key, but an unquoted
+    # `password: hunter2` is NOT structurally redacted (source is not config).
+    text = 'KEY = "AKIAIOSFODNN7EXAMPLE"\npassword: hunter2\n'
+    out, counts = redact_for_path("app.py", text)
+    assert "AKIAIOSFODNN7EXAMPLE" not in out
+    assert "hunter2" in out
+
+
+def test_redact_for_path_pyproject_keywords_survive():
+    text = 'keywords = ["secret", "token", "api_key"]\n'
+    out, counts = redact_for_path("pyproject.toml", text)
+    assert out == text
+    assert counts.total() == 0
+
+
+def test_redact_config_and_secrets_runs_both_passes():
+    # Structural catches the credential-named value; shape catches an AKIA
+    # literal under an ordinary key. Structural first, so no double count.
+    text = "env:\n  DB_PASSWORD: hunter2\n  command: run AKIAIOSFODNN7EXAMPLE\n"
+    out, counts = redact_config_and_secrets(text)
+    assert "hunter2" not in out
+    assert "AKIAIOSFODNN7EXAMPLE" not in out
+    # structural claims DB_PASSWORD once (config), shape claims AKIA once
+    # (aws-key); the blanked structural line has no shape left to re-count.
+    assert counts.total() == 2
+
+
+# coderay-68e: structural redaction preserves interpolation/reference values.
+
+def test_redact_config_preserves_env_reference_value():
+    text = "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n"
+    out, counts = redact_config(text)
+    assert "${POSTGRES_PASSWORD}" in out
+    assert counts.total() == 0
+
+
+def test_redact_config_preserves_helm_style_reference():
+    text = "config:\n  password: {{ .Values.db.password }}\n"
+    out, counts = redact_config(text)
+    assert "{{ .Values.db.password }}" in out
+    assert counts.total() == 0
+
+
+def test_redact_config_preserves_k8s_env_value_reference():
+    text = ("env:\n"
+            "  - name: DB_PASSWORD\n"
+            "    value: $(DB_PASSWORD)\n")
+    out, counts = redact_config(text)
+    assert "$(DB_PASSWORD)" in out
+    assert counts.total() == 0
+
+
+def test_redact_config_still_redacts_a_literal_value():
+    # The exemption must not cost recall: a literal secret is still stripped.
+    text = "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: hunter2\n"
+    out, counts = redact_config(text)
+    assert "hunter2" not in out
+    assert counts.total() == 1
+
+
+def test_redact_config_still_redacts_a_dollar_prefixed_hash():
+    # A bcrypt/argon2 hash starts with `$` but is a literal secret, not an
+    # interpolation reference -- the exemption must not spare it.
+    text = "config:\n  password_hash: $2b$12$KIXxyzABCdefGHIjklMNOpqrstuvwx\n"
+    out, counts = redact_config(text)
+    assert "$2b$12$KIXxyzABCdefGHIjklMNOpqrstuvwx" not in out
+    assert counts.total() == 1
+
+
+def test_redact_config_preserves_helm_reference_with_trim_and_pipe():
+    text = "config:\n  password: {{- .Values.db.password | quote }}\n"
+    out, counts = redact_config(text)
+    assert "{{- .Values.db.password | quote }}" in out
+    assert counts.total() == 0

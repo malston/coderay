@@ -21,7 +21,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_secrets)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path)
 from crawl.core.gosrc import without_comments
 
 SKIP_DIRS = DEFAULT_SKIP_DIR | {'.storybook'}
@@ -154,7 +154,7 @@ def _read(path, repo=None, tally=None):
         text = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return ""
-    redacted, counts = redact_secrets(text)
+    redacted, counts = redact_for_path(path, text, repo=repo)
     if tally is not None:
         tally.merge(counts)
     return redacted
@@ -263,7 +263,7 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
                 skipped.append(rel)
                 continue
             full, rel = os.path.join(repo, match), match
-        text = _read(full, tally=tally)
+        text = _read(full, repo, tally=tally)
         if not text.strip():
             skipped.append(rel)
             continue

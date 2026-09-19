@@ -171,7 +171,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
         for rank, rel in enumerate(queues[layer]):
             if len(chosen[layer]) >= limit.get(layer, float('inf')):
                 break
-            text = safe_read(os.path.join(repo, rel), tally=redactions)
+            text = safe_read(os.path.join(repo, rel), tally=redactions, repo=repo)
             if not text or not text.strip():
                 continue
             block = _block(layer, rel, text)
@@ -191,7 +191,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
             rank, rel, size = set_aside[layer].pop(0)
             if total + size > max_chars:
                 continue
-            text = safe_read(os.path.join(repo, rel), tally=redactions)
+            text = safe_read(os.path.join(repo, rel), tally=redactions, repo=repo)
             if not text or not text.strip():
                 # Had text when the first pass sized it and none now. Whatever
                 # changed, the budget is not why it is out, and the room its

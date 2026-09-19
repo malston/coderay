@@ -49,22 +49,19 @@ survives.
    the kept prefix is 0, so no real value bytes leak.
 3. **architecture `_redact`**: FOLD its structural logic into the shared core
    module. architecture then delegates to the shared redactor.
-4. **Structural scope after folding**: the structural key-name pass runs only
-   where architecture already calls it (its config-bucket files: compose, k8s,
-   gateway, IaC), as it did before this change. The SHAPE pass runs on all bodies
-   at every seam. This keeps precision high: no redacting `password =
-get_password()` in a `.py`.
+4. **Structural scope**: the structural key-name pass runs on config files at
+   every seam, gated by filename/path (`crawl.core.redact.is_structural_config`:
+   compose, k8s/helm manifests, Terraform, gateway config). The SHAPE pass runs
+   on all bodies everywhere. Gating on filename, never extension, keeps precision
+   high: `SECRET_KEY_RE` matches `key` inside `keywords = [...]` in a
+   `pyproject.toml`, so a dependency manifest is never treated as config, and no
+   `password = get_password()` in a `.py` is structurally redacted. `redact_for_path`
+   resolves the path repo-relative first so a checkout under a k8s-named directory
+   cannot misclassify every `.yaml`; a helm `/templates/` file is excluded because
+   it holds `{{ .Values.x }}` references, not literal secrets.
 
-   KNOWN LIMITATION (decided with Mark, 2026-09-18): the structural pass is gated
-   by ANALYSIS (architecture only), not by file TYPE. So a `docker-compose.yml`
-   read by tour, backend or product-intent gets the SHAPE pass only; a short
-   unquoted value like `POSTGRES_PASSWORD: hunter2` in such a file is not caught
-   there. This is pre-existing (structural redaction was always architecture-only)
-   and is NOT closed by this work. Widening was deferred rather than done here
-   because the naive widening (run structural on any `.yml`/`.toml`) is a
-   precision trap -- `SECRET_KEY_RE` matches `key` inside `keywords = [...]` in a
-   `pyproject.toml`. A safe widening must gate on specific config FILENAMES
-   (`docker-compose*`, k8s manifests), which is its own follow-up bead.
+   HISTORY: this was originally architecture-only. The widening to every seam
+   landed in coderay-68e (the earlier known limitation is now closed).
 
 5. **Reporting**: one per-run console line with a per-kind breakdown, e.g.
    `Redacted 3 secrets (2 aws-key, 1 github-token) before sending to the LLM.`
