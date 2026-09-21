@@ -404,3 +404,31 @@ def test_list_files_tracks_nothing_when_the_run_passed_no_patterns(tmp_path):
         assert seen == [], "the walk collected paths for a report with no patterns to judge"
     finally:
         files_module._unmatched = real
+
+
+def test_list_files_marks_a_pattern_dead_by_the_keep_filter(tmp_path):
+    """coderay-2o3.1: keep_ext/keep_names is a gate the walk applies before
+    --include/--exclude, like skip_dirs. A pattern aimed at a file the walk
+    drops for its extension or name matched nothing not because it is a typo,
+    so it is marked filtered, and the reason names the gate."""
+    (tmp_path / "a.py").write_text("x = 1\n")
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n")
+    (tmp_path / "README.md").write_text("# hi\n")
+    repo = str(tmp_path)
+    unmatched = []
+    kept = list_files(repo, keep_ext={".py"}, keep_names=frozenset(),
+                      exclude=["Dockerfile", "**/*.md"], unmatched=unmatched)
+    assert {os.path.basename(f) for f in kept} == {"a.py"}
+    by_pattern = {u.pattern: u for u in unmatched}
+    assert by_pattern["Dockerfile"].filtered is True
+    assert by_pattern["Dockerfile"].skipped is None
+    assert by_pattern["**/*.md"].filtered is True
+
+
+def test_list_files_does_not_blame_the_keep_filter_for_a_genuine_typo(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    repo = str(tmp_path)
+    unmatched = []
+    list_files(repo, exclude=["nope/**"], unmatched=unmatched)
+    assert unmatched[0].filtered is False
+    assert unmatched[0].skipped is None

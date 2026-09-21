@@ -131,3 +131,15 @@ def test_pattern_record_keeps_only_the_flags_a_run_used():
     assert pattern_record({"include": [], "exclude": ["tests/**"]}) == {"exclude": ["tests/**"]}
     assert pattern_record({"include": ["a"], "exclude": ["b"]}) == {"include": ["a"], "exclude": ["b"]}
     assert pattern_record({}) == {}
+
+
+def test_unmatched_notes_names_the_keep_filter_gate():
+    # coderay-2o3.1: a pattern dead because the walk keeps only recognized
+    # source files reads as a typo without a reason; name the gate.
+    from crawl.core.files import UnmatchedPattern
+    from crawl.core.text import unmatched_notes
+    note = unmatched_notes([UnmatchedPattern("--exclude", "Dockerfile", None, True)])[0]
+    assert "matched no file" in note
+    assert "source" in note.lower()
+    plain = unmatched_notes([UnmatchedPattern("--exclude", "nope/**", None, False)])[0]
+    assert "source" not in plain.lower()

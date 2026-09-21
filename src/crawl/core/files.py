@@ -224,10 +224,15 @@ class UnmatchedPattern(NamedTuple):
              prunes skip_dirs before either flag is applied, so a pattern aimed
              at one can never match, whichever flag it was given to
              (coderay-46b.7). None otherwise.
+    filtered: True when the pattern's only would-be matches are files the walk
+             dropped for their extension or name (keep_ext/keep_names), the
+             other gate applied before either flag. Distinct from skipped, and
+             from a genuine typo that matches nothing on disk (coderay-2o3.1).
     """
     flag: str
     pattern: str
     skipped: str | None
+    filtered: bool = False
 
 
 def _skipped_segment(pattern, skip_dirs):
@@ -238,7 +243,7 @@ def _skipped_segment(pattern, skip_dirs):
     return None
 
 
-def _unmatched(flag, patterns, rel_paths, skip_dirs):
+def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
     """Which of `patterns` matched none of `rel_paths`, each with its reason.
 
     A negation is probed without its leading '!': compiled on its own,
@@ -249,13 +254,22 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs):
 
     One hit settles a pattern, so the probe stops there rather than building
     the whole matched set the way `matching` does (PR #138 review).
+
+    `filtered_paths` are files the walk saw but dropped for their extension or
+    name. A dead pattern that names one is not a typo: it is aimed at a file
+    the walk never kept, the same shape as a skipped directory (coderay-2o3.1).
+    A skipped directory takes precedence -- its files are never walked, so they
+    are not in filtered_paths, and the two reasons cannot both apply.
     """
     out = []
     for pattern in patterns or ():
         bare = pattern.lstrip('!')
         spec = _compile([bare])
         if spec is None or not any(spec.match_file(rel) for rel in rel_paths):
-            out.append(UnmatchedPattern(flag, pattern, _skipped_segment(bare, skip_dirs)))
+            skipped = _skipped_segment(bare, skip_dirs)
+            filtered = (skipped is None and spec is not None
+                        and any(spec.match_file(rel) for rel in filtered_paths))
+            out.append(UnmatchedPattern(flag, pattern, skipped, filtered))
     return out
 
 
@@ -297,6 +311,9 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     tracking = unmatched is not None and bool(include or exclude)
     offered = [] if tracking else None
     included = [] if tracking else None
+    # Files the walk saw but dropped for their extension or name, so a dead
+    # pattern aimed at one can be told apart from a typo (coderay-2o3.1).
+    filtered = [] if tracking else None
     skip = set(skip_dirs)
     keep_ext = {e.lower() for e in keep_ext}
     include_spec = _compile(include)
@@ -308,6 +325,8 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
         for f in sorted(filenames):
             if not _wanted(f, keep_ext, keep_names):
+                if filtered is not None:
+                    filtered.append(os.path.relpath(os.path.join(dirpath, f), root))
                 continue
             path = os.path.join(dirpath, f)
             real = os.path.realpath(path)
@@ -336,13 +355,13 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
                     continue
             out.append(path)
     if tracking:
-        unmatched.extend(_unmatched('--include', include, offered, skip))
+        unmatched.extend(_unmatched('--include', include, offered, skip, filtered))
         # Only where the include left something. An include that matched nothing
         # leaves every exclude nothing to be shown, so judging them against an
         # empty set would report each one dead and name flags with nothing wrong
         # with them -- beside the include that is the real fault (PR #138 review).
         if included:
-            unmatched.extend(_unmatched('--exclude', exclude, included, skip))
+            unmatched.extend(_unmatched('--exclude', exclude, included, skip, filtered))
     return out
 
 
