@@ -395,3 +395,28 @@ def test_convention_pointer_names_no_pattern_flag():
     --include would fail, since they do not declare it (coderay-0u7.1)."""
     pointer = convention_pointer("interfaces", "/tmp/repo", 1000)
     assert "--include" not in pointer and "--exclude" not in pointer
+
+
+def test_drop_note_cause_defaults_to_the_budget():
+    # coderay-46b.19: backend and product-intent do not pass a cause, so their
+    # note still names the budget -- the knob that moves their number.
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    assert "dropped by the budget" in drop_note(_dropped(40), weights)
+
+
+def test_drop_note_carries_a_custom_cause():
+    # tour drops at the file-selection cap, not --codebase-budget, so it passes
+    # its own cause and the note must not blame the budget.
+    weights = {f"vendor/f{i}.js": 1000 for i in range(9)}
+    weights["src/main.py"] = 1000
+    note = drop_note(_dropped(40), weights, cause="the file-selection cap")
+    assert "dropped by the file-selection cap" in note
+    assert "by the budget" not in note
+
+
+def test_drop_note_custom_cause_reaches_the_no_group_branch():
+    note = drop_note(_dropped(40), {"only/big.bin": 50_000, "src/keep.py": 100},
+                     cause="the file-selection cap")
+    assert "dropped by the file-selection cap" in note
+    assert "by the budget" not in note

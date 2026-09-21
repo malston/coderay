@@ -686,7 +686,11 @@ def test_tour_preview_speaks_when_the_share_only_clears_against_the_whole_choice
     assert dropped == 30 and kept == 75, result["counts"]
     assert 0.25 <= dropped / (kept + dropped) < 0.333, "fixture left the band"
     assert dropped / (kept + 2 * dropped) < 0.25, "the wrong divisor would still fire"
-    assert any("dropped by the budget" in n for n in result["notes"]), result["notes"]
+    # coderay-46b.19: tour drops at the file-selection cap, not --codebase-budget,
+    # so its note names the cap and must not blame the budget.
+    note = " ".join(result["notes"])
+    assert "dropped by the file-selection cap" in note, result["notes"]
+    assert "by the budget" not in note, result["notes"]
 
 
 def test_interfaces_preview_does_not_name_the_budget_for_empty_surface_files(tmp_path):

@@ -148,7 +148,7 @@ CONVENTION_NOTE = (
 
 
 def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the bundle",
-              helps=None):
+              cause="the budget", helps=None):
     """One note for a drop worth advising about, in whichever of five shapes
     the evidence supports: a pattern past both gates, a group that exists but
     is too small a share to help, groups that exist but all hold dropped files
@@ -233,7 +233,7 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         break
     n = len(dropped)
     if shown and share >= MEANINGFUL_SHARE:
-        return (f"{n:,} files were dropped by the budget. "
+        return (f"{n:,} files were dropped by {cause}. "
                 f"{shown} accounts for {round(100 * share)}% {unit}; if it is not "
                 f"essential, --exclude {shlex.quote(shown)} would free that room for "
                 "the dropped files.")
@@ -252,22 +252,22 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         # claiming it "would free that room" when it demonstrably would not
         # (coderay-9d0.3, second review round: a 0% share was still claimed
         # to help).
-        return (f"{n:,} files were dropped by the budget, but "
+        return (f"{n:,} files were dropped by {cause}, but "
                 f"no directory or extension {scope} is large enough to free "
                 "meaningful room by excluding it.")
     if overlap or (not safe and groups):
-        return (f"{n:,} files were dropped by the budget, but the directories and "
+        return (f"{n:,} files were dropped by {cause}, but the directories and "
                 f"extensions {scope} large enough to name also hold the dropped files, "
                 "so excluding one would take them out of the pool too.")
     if name_unsafe:
         # A real group of more than one file exists, but its name cannot be
         # turned into a pattern safe to print (a directory name holding a
         # newline, say). Saying no such group exists would be false (coderay-46b.15).
-        return (f"{n:,} files were dropped by the budget. A directory or extension "
+        return (f"{n:,} files were dropped by {cause}. A directory or extension "
                 "covers more than one, but its name has characters that cannot go "
                 "in an --exclude pattern, so none is named.")
     # No group of more than one file at all.
-    return (f"{n:,} files were dropped by the budget, but "
+    return (f"{n:,} files were dropped by {cause}, but "
             f"no directory or extension {scope} covers more than a single file, "
             "so there is no pattern worth naming.")
 

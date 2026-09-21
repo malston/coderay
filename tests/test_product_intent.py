@@ -354,6 +354,9 @@ def test_preview_names_no_pattern_when_the_bundle_has_no_meaningful_group(tmp_pa
     # States the real gate (no group covers more than one file), not a size
     # claim the code never actually checked (PR review finding).
     assert any("covers more than a single file" in note for note in result["notes"])
+    # coderay-46b.19: product-intent passes no cause, so its note still names
+    # the budget -- the knob that moves its number, unlike tour's cap.
+    assert any("dropped by the budget" in note for note in result["notes"])
 
 
 def test_preview_gives_no_recommendation_below_the_significant_drop_threshold(tmp_path):
