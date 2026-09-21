@@ -183,6 +183,20 @@ def test_drop_note_says_so_when_no_group_covers_more_than_one_file():
     assert "--exclude" not in note
 
 
+def test_drop_note_names_a_group_whose_name_cannot_be_a_safe_pattern():
+    # coderay-46b.15: a directory covers more than one bundled file, but its
+    # name holds a newline that printable collapses, so no pattern safe to show
+    # can name it. The note must say so, not fall through to the false claim
+    # that no such group exists. Distinct extensions (.py/.rb) so the only 2+
+    # group is the unprintable directory, not a printable extension group.
+    weights = {"a\nb/x.py": 100, "a\nb/y.rb": 100}
+    note = drop_note(_dropped(40), weights)
+    assert "cannot go in an --exclude pattern" in note
+    assert "covers more than one" in note
+    assert "covers more than a single file" not in note
+    assert note.startswith("40 files were dropped by the budget")
+
+
 def test_drop_note_takes_the_caller_s_words_for_what_it_is_measuring():
     """tour's cap is a file-count cap on a selection manifest, not a bundle,
     so it ranks by count and says what it is really measuring. A note that
@@ -199,16 +213,14 @@ def test_drop_note_takes_the_caller_s_words_for_what_it_is_measuring():
 def test_drop_note_suppresses_a_pattern_whose_printable_form_matches_differently():
     """What the user is offered is the printable form, and printable collapses
     whitespace: a directory name holding a newline prints as a pattern that
-    matches nothing. The string the user would run is what gets checked."""
+    matches nothing, so it is never offered as a suggestion. The note instead
+    reports that a group exists but cannot be named safely (coderay-46b.15),
+    rather than falsely claiming no such group exists."""
     weights = {"we\nird/x.py": 500, "we\nird/y.rb": 500}
     note = drop_note(_dropped(40), weights)
-    assert "--exclude" not in note
-    # Suppression falls to the no-group wording, the same wording product-intent
-    # uses. That overstates the case -- a group did exist,
-    # its pattern was just not safe to print -- and that inaccuracy is filed
-    # rather than fixed here, because this bead holds product-intent's
-    # behavior fixed.
-    assert "covers more than a single file" in note
+    assert "would free that room" not in note   # the broken pattern is not offered
+    assert "cannot go in an --exclude pattern" in note
+    assert "covers more than a single file" not in note
 
 
 def test_drop_note_counts_are_thousands_separated():

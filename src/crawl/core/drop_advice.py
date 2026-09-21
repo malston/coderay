@@ -149,10 +149,11 @@ CONVENTION_NOTE = (
 
 def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the bundle",
               helps=None):
-    """One note for a drop worth advising about, in whichever of four shapes
+    """One note for a drop worth advising about, in whichever of five shapes
     the evidence supports: a pattern past both gates, a group that exists but
     is too small a share to help, groups that exist but all hold dropped files
-    themselves, or no group of more than one file at all.
+    themselves, a group that exists but whose name cannot be printed as a safe
+    pattern (coderay-46b.15), or no group of more than one file at all.
 
     `helps` is an optional check a candidate must pass before it is offered:
     it takes the pattern and answers whether excluding it would actually leave
@@ -198,6 +199,7 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
     safe = recommend_excludes(weights, avoid=dropped)
     total = sum(weights.values())
     shown, share = None, 0
+    name_unsafe = False   # a real 2+ group existed but its printable form was refused
     # Ranked by size, so the first candidate that survives is the largest one
     # worth offering and nothing below it can clear the share.
     for pattern, chars in safe:
@@ -206,7 +208,10 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         # whitespace: a directory name holding a newline prints as a pattern
         # that matches nothing. Check the string the user would actually run,
         # not the one recommend_excludes validated (Codex adversarial review).
+        # A candidate refused here is a real group that just cannot be named
+        # safely -- the note must say so, not claim no group exists (coderay-46b.15).
         if matching([printed], weights) != matching([pattern], weights):
+            name_unsafe = True
             continue
         # Kept deliberately, though no input is known to reach it: `safe`
         # already refused every candidate matching a dropped path, and the
@@ -254,9 +259,14 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
         return (f"{n:,} files were dropped by the budget, but the directories and "
                 f"extensions {scope} large enough to name also hold the dropped files, "
                 "so excluding one would take them out of the pool too.")
-    # No group of more than one file, or none whose name can be expressed as a
-    # pattern safe to print. The second case is overstated by this wording and
-    # is filed as coderay-46b.15 rather than fixed here.
+    if name_unsafe:
+        # A real group of more than one file exists, but its name cannot be
+        # turned into a pattern safe to print (a directory name holding a
+        # newline, say). Saying no such group exists would be false (coderay-46b.15).
+        return (f"{n:,} files were dropped by the budget. A directory or extension "
+                "covers more than one, but its name has characters that cannot go "
+                "in an --exclude pattern, so none is named.")
+    # No group of more than one file at all.
     return (f"{n:,} files were dropped by the budget, but "
             f"no directory or extension {scope} covers more than a single file, "
             "so there is no pattern worth naming.")

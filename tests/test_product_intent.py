@@ -321,9 +321,9 @@ def test_preview_recommends_a_pattern_exactly_at_the_meaningful_share_floor(monk
 def test_preview_names_no_pattern_when_display_would_mangle_it(monkeypatch):
     """printable() collapses whitespace, so a directory name holding a
     newline prints as a pattern that no longer matches the files its size
-    was summed from. Offering it would be a command that silently excludes
-    nothing -- the note has to fall through instead (Codex adversarial
-    review: suppress candidates that cannot be represented safely)."""
+    was summed from. The broken pattern is never offered as a command; the
+    note reports that a group exists but cannot be named safely instead of
+    falsely claiming no such group exists (coderay-46b.15)."""
     hostile = "ev\nil"
     files = [f"{hostile}/a.py", f"{hostile}/b.rb"]
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
@@ -331,7 +331,9 @@ def test_preview_names_no_pattern_when_display_would_mangle_it(monkeypatch):
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
              "file_chars": {f: 500 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
-    assert not any("--exclude" in note for note in result["notes"]), result["notes"]
+    notes = " ".join(result["notes"])
+    assert "would free that room" not in notes, result["notes"]   # not offered
+    assert "cannot go in an --exclude pattern" in notes, result["notes"]
 
 
 def test_preview_names_no_pattern_when_the_bundle_has_no_meaningful_group(tmp_path):
