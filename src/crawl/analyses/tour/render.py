@@ -217,6 +217,41 @@ def build_related_links(chapter_name, relationships, filenames):
     return links
 
 
+# What WriteChapters.prep names a chapter: "NN_" and a slug, which slug() lowers
+# to [a-z0-9_] and may empty entirely.
+_CHAPTER_FILE = re.compile(r"\d+_[a-z0-9_]*\.(?:md|html)")
+
+
+def clear_chapter_files(out):
+    """Delete every chapter file in `out`, for a caller about to write its own.
+
+    A shorter tour, or one narrowed by --include/--exclude, otherwise leaves
+    the earlier run's chapters in place: the new index does not link them, and
+    a reader opening the directory cannot tell them from this run's
+    (coderay-46b.9). All of them, not only the ones the caller will not write,
+    since it writes its whole set immediately after.
+
+    Returns the names removed, so the caller can say so.
+
+    A failure between this and the caller's writes leaves the directory holding
+    the previous index, linking chapters that are gone. That is an incomplete
+    report either way: the caller's own index write is what would have replaced
+    it.
+
+    Call this only on a directory crawl named itself. "NN_slug.md" is a shared
+    namespace -- numbered notes, ADRs and tutorial steps are written that way
+    too -- so in a directory the user chose, a file of that shape is as likely
+    to be theirs, and nothing here could tell (PR #143 review).
+    """
+    removed = []
+    for name in sorted(os.listdir(out)):
+        path = os.path.join(out, name)
+        if _CHAPTER_FILE.fullmatch(name) and os.path.isfile(path):
+            os.remove(path)
+            removed.append(name)
+    return removed
+
+
 def write_chapter_files(chapters, repo_name, out, relationships, generated_at):
     """Write each chapter's .md and .html, with prev/next links and a Related section."""
     filenames = {ch["name"]: ch["filename"] for ch in chapters}

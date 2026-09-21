@@ -14,6 +14,7 @@ from crawl.analyses.tour.render import (
     format_session_summary,
     md_to_html,
     mermaid_label,
+    clear_chapter_files,
     write_chapter_files,
     write_index_html,
     write_index_md,
@@ -563,3 +564,55 @@ def test_prep_records_the_target_it_settled_on(tmp_path):
     overridden = {"repo_path": str(tmp_path), "target_files": 3}
     SmartCrawl().prep(overridden)
     assert overridden["target_files_used"] == 3
+
+
+# ---- coderay-46b.9: an earlier run's chapters do not survive beside this one's
+
+def test_clear_chapter_files_removes_chapters_an_earlier_run_left(tmp_path):
+    """A shorter tour, or one narrowed by --include/--exclude, otherwise leaves
+    the earlier run's chapters beside the new index: unreachable from it, and
+    still readable as part of this report."""
+    stale = ["03_third.md", "03_third.html", "09_gone.md", "01_.md"]
+    for name in stale:
+        (tmp_path / name).write_text("from the run before", encoding="utf-8")
+
+    assert clear_chapter_files(str(tmp_path)) == sorted(stale)
+    assert not any((tmp_path / name).exists() for name in stale)
+
+
+def test_clear_chapter_files_leaves_what_is_not_shaped_like_a_chapter(tmp_path):
+    """slug() lowercases and joins with an underscore, so an uppercase name or
+    a hyphen was never written by WriteChapters.prep."""
+    keep = {"index.md": "the index", "index.html": "the index",
+            "run_state.json": "{}", "manifest.json": "{}",
+            "notes.md": "mine", "README.md": "mine", "3.md": "mine",
+            "01-first.md": "mine", "05_Notes.md": "mine", "01_first.txt": "mine"}
+    for name, body in keep.items():
+        (tmp_path / name).write_text(body, encoding="utf-8")
+
+    assert clear_chapter_files(str(tmp_path)) == []
+    for name, body in keep.items():
+        assert (tmp_path / name).read_text(encoding="utf-8") == body, name
+
+
+def test_clear_chapter_files_does_not_remove_a_directory_shaped_like_a_chapter(tmp_path):
+    (tmp_path / "04_dir.md").mkdir()
+    assert clear_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "04_dir.md").is_dir()
+
+
+def test_clear_chapter_files_leaves_a_dangling_symlink_shaped_like_a_chapter(tmp_path):
+    """isfile is False for a broken link, so it survives. Named here because it
+    is the one chapter-shaped thing the sweep cannot clear."""
+    (tmp_path / "06_gone.md").symlink_to(tmp_path / "nowhere.md")
+    assert clear_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "06_gone.md").is_symlink()
+
+
+def test_write_chapter_files_does_not_sweep_on_its_own(tmp_path):
+    """The sweep is the caller's to ask for: run() does it only where crawl
+    named the directory, and regen_tour_golden.py writes into a checked-in
+    fixture it must not clear."""
+    (tmp_path / "09_gone.md").write_text("still here", encoding="utf-8")
+    write_chapter_files(_chapters(), "myrepo", str(tmp_path), [], generated_at="2026-08-31")
+    assert (tmp_path / "09_gone.md").read_text(encoding="utf-8") == "still here"
