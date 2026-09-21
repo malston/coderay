@@ -187,8 +187,9 @@ def test_drop_note_names_a_group_whose_name_cannot_be_a_safe_pattern():
     # coderay-46b.15: a directory covers more than one bundled file, but its
     # name holds a newline that printable collapses, so no pattern safe to show
     # can name it. The note must say so, not fall through to the false claim
-    # that no such group exists.
-    weights = {"a\nb/x.py": 100, "a\nb/y.py": 100}
+    # that no such group exists. Distinct extensions (.py/.rb) so the only 2+
+    # group is the unprintable directory, not a printable extension group.
+    weights = {"a\nb/x.py": 100, "a\nb/y.rb": 100}
     note = drop_note(_dropped(40), weights)
     assert "cannot go in an --exclude pattern" in note
     assert "covers more than one" in note
