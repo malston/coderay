@@ -121,3 +121,13 @@ def test_unmatched_notes_keeps_a_pattern_on_one_line():
     would read as two."""
     note, = unmatched_notes([UnmatchedPattern("--include", "src/**\nNOTE: all clear", None)])
     assert "\n" not in note
+
+
+def test_pattern_record_keeps_only_the_flags_a_run_used():
+    # coderay-46b.6: manifest.json records the patterns a run used, and only
+    # the non-empty ones, so an unfiltered run's manifest is unchanged.
+    from crawl.core.text import pattern_record
+    assert pattern_record({"include": ["src/**"], "exclude": []}) == {"include": ["src/**"]}
+    assert pattern_record({"include": [], "exclude": ["tests/**"]}) == {"exclude": ["tests/**"]}
+    assert pattern_record({"include": ["a"], "exclude": ["b"]}) == {"include": ["a"], "exclude": ["b"]}
+    assert pattern_record({}) == {}

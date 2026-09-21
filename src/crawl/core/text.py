@@ -88,6 +88,18 @@ def pattern_flags(args):
             list(getattr(args, "exclude", []) or []))
 
 
+def pattern_record(shared):
+    """The pattern flags a run used, for an analysis's sent() and so manifest.json
+    (coderay-46b.6). Only the non-empty flags: an unfiltered run's manifest stays
+    as it was, and the key's presence marks that a filter narrowed the walk."""
+    record = {}
+    for flag in ("include", "exclude"):
+        patterns = shared.get(flag) or []
+        if patterns:
+            record[flag] = list(patterns)
+    return record
+
+
 #: What each flag failed to do, having matched nothing. The two are opposites
 #: and one clause cannot serve both: --include is a whitelist, so a dead one
 #: contributes nothing to what the crawl is narrowed down to and on its own

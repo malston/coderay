@@ -245,3 +245,18 @@ def test_build_bundle_says_nothing_when_every_pattern_worked(tmp_path, capsys):
     repo = _backend_repo(tmp_path)
     n.BuildBundle().run({"repo_path": repo, "include": ["app/**"], "exclude": []})
     assert "matched no file" not in capsys.readouterr().out
+
+
+def test_sent_records_the_patterns_a_run_used():
+    from crawl.analyses import backend
+    assert backend.sent({"bundle_files": ["a.py"], "include": ["src/**"], "exclude": []}) == {
+        "files": ["a.py"], "include": ["src/**"]}
+    assert backend.sent({"bundle_files": ["a.py"]}) == {"files": ["a.py"]}
+
+
+def test_footer_flags_a_filtered_walk():
+    from crawl.analyses.backend import THEME
+    filtered = THEME.footer({"layer_counts": {"route": 1}, "include": ["src/**"]})
+    assert "filtered" in filtered.lower() and "manifest" in filtered.lower()
+    plain = THEME.footer({"layer_counts": {"route": 1}})
+    assert "filtered" not in plain.lower()

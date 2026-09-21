@@ -405,3 +405,10 @@ def test_the_warning_reaches_the_terminal_before_the_refusal(tmp_path, driver):
     assert "--include 'pkg/**' matched no file" in out, f"{name} printed no warning"
     assert out.index("matched no file") < out.index("No "), \
         f"{name}: the refusal reached the log before the reason for it"
+
+
+def test_sent_records_the_patterns_a_run_used():
+    from crawl.analyses import product_intent
+    assert product_intent.sent({"bundle_files": ["src/a.py"], "exclude": ["tests/**"]}) == {
+        "files": ["src/a.py"], "exclude": ["tests/**"]}
+    assert product_intent.sent({"bundle_files": ["src/a.py"]}) == {"files": ["src/a.py"]}
