@@ -174,6 +174,12 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
     note that said "of the bundle" over a selection manifest would quote a
     percentage of something it never measured.
 
+    `cause` names what dropped the files, opening every shape's sentence. It
+    defaults to "the budget", true for backend and product-intent where
+    --codebase-budget moves the number. tour passes "the file-selection cap":
+    it drops files at a cap with no flag, so blaming the budget would send a
+    reader to a knob that cannot help (coderay-46b.19).
+
     `dropped` is the paths that missed the cut, not a count, because the
     claim being made is about them: a pattern that also matches a dropped
     file takes it out of the pool as well, so the room it frees never

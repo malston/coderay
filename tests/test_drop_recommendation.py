@@ -4,6 +4,8 @@ concrete --exclude pattern that actually frees room for the dropped files.
 Excluding an already-dropped file frees nothing -- bundle() never spent budget
 on it. The pattern has to target files that ARE in the bundle and are the
 biggest consumers of the budget the dropped files are competing for."""
+import pytest
+
 from crawl.core.drop_advice import (CONVENTION_NOTE, convention_pointer, drop_note,
                                     drop_pointer, estimate_command,
                                     recommend_excludes, significant_drop)
@@ -419,4 +421,22 @@ def test_drop_note_custom_cause_reaches_the_no_group_branch():
     note = drop_note(_dropped(40), {"only/big.bin": 50_000, "src/keep.py": 100},
                      cause="the file-selection cap")
     assert "dropped by the file-selection cap" in note
+    assert "by the budget" not in note
+
+
+@pytest.mark.parametrize("weights, dropped", [
+    ({**{f"vendor/f{i}.js": 1000 for i in range(9)}, "src/main.py": 1000}, _dropped(40)),
+    ({"big.bin": 100_000, "a/x.py": 100, "a/y.py": 100}, _dropped(40)),
+    ({**{f"src/m{i:03d}.py": 150 for i in range(200)},
+      **{f"misc/n{i}.txt": 142 for i in range(2)}},
+     [f"src/m{i:03d}.py" for i in range(200, 240)]),
+    ({"a\nb/x.py": 100, "a\nb/y.rb": 100}, _dropped(40)),
+    ({"only/big.bin": 50_000, "src/keep.py": 100}, _dropped(40)),
+])
+def test_drop_note_custom_cause_reaches_every_branch(weights, dropped):
+    # coderay-46b.19: each of drop_note's five shapes opens with the caller's
+    # cause, so reverting any one to a hardcoded "the budget" is caught. The
+    # five fixtures are the ones the per-branch tests above use.
+    note = drop_note(dropped, weights, cause="the test cause")
+    assert "dropped by the test cause" in note
     assert "by the budget" not in note
