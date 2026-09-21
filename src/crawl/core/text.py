@@ -130,9 +130,9 @@ def unmatched_notes(unmatched):
             note += (f" And it never could: every {skipped!r} directory is left out of "
                      f"the walk before {flag} is applied.")
         elif filtered:
-            # coderay-2o3.1: the file exists but the walk keeps only recognized
-            # source files, so it was dropped before the pattern was shown
-            # anything -- the same gate as a skipped directory, a different rule.
+            # coderay-2o3.1: the file exists on disk, but the walk keeps only
+            # recognized source files, so this pattern's target was left out
+            # before the pattern ran.
             note += (" And it never could: the walk keeps only recognized source files, "
                      f"so this pattern's files are left out before {flag} is applied.")
         notes.append(note)

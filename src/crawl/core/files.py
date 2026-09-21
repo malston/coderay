@@ -255,11 +255,14 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
     One hit settles a pattern, so the probe stops there rather than building
     the whole matched set the way `matching` does (PR #138 review).
 
-    `filtered_paths` are files the walk saw but dropped for their own extension
-    or name. A dead pattern that names one is not a typo: it is aimed at a file
-    the walk never kept, the same shape as a skipped directory (coderay-2o3.1).
-    A skipped directory takes precedence: its files are never walked, so they
-    never reach filtered_paths.
+    `filtered_paths` are files the walk found on disk but left out because
+    their extension or name is not recognized source. When a dead pattern
+    matches one of these, the user did not mistype: they aimed at a real file
+    the walk was never going to keep, so the note explains that instead of
+    calling the pattern a typo (coderay-2o3.1).
+
+    `skipped` is checked first: a skipped directory's files are pruned before
+    the walk lists them, so they never appear in `filtered_paths`.
     """
     out = []
     for pattern in patterns or ():
@@ -311,8 +314,9 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     tracking = unmatched is not None and bool(include or exclude)
     offered = [] if tracking else None
     included = [] if tracking else None
-    # Files the walk saw but dropped for their extension or name, so a dead
-    # pattern aimed at one can be told apart from a typo (coderay-2o3.1).
+    # Files the walk found on disk but left out because their extension or name
+    # is not recognized source. A dead pattern matching one is aimed at a real
+    # file, not a typo (coderay-2o3.1).
     filtered = [] if tracking else None
     skip = set(skip_dirs)
     keep_ext = {e.lower() for e in keep_ext}
