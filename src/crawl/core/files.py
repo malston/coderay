@@ -256,10 +256,10 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
     the whole matched set the way `matching` does (PR #138 review).
 
     `filtered_paths` are files the walk found on disk but left out because
-    their extension or name is not recognized source. When a dead pattern
-    matches one of these, the user did not mistype: they aimed at a real file
-    the walk was never going to keep, so the note explains that instead of
-    calling the pattern a typo (coderay-2o3.1).
+    their extension or name is not recognized source. When a pattern matched
+    none of the kept files but does match one of these, the user did not
+    mistype: they aimed at a real file the walk was never going to keep, so
+    the note explains that instead of calling the pattern a typo (coderay-2o3.1).
 
     `skipped` is checked first: a skipped directory's files are pruned before
     the walk lists them, so they never appear in `filtered_paths`.
@@ -315,8 +315,9 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     offered = [] if tracking else None
     included = [] if tracking else None
     # Files the walk found on disk but left out because their extension or name
-    # is not recognized source. A dead pattern matching one is aimed at a real
-    # file, not a typo (coderay-2o3.1).
+    # is not recognized source. If an --include/--exclude pattern matched none
+    # of the kept files but does match one of these, the user aimed at a file
+    # that really exists, so it is not a typo (coderay-2o3.1).
     filtered = [] if tracking else None
     skip = set(skip_dirs)
     keep_ext = {e.lower() for e in keep_ext}
