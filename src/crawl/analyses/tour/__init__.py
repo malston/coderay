@@ -120,7 +120,8 @@ def preview(args, crawled=None) -> Preview:
         # share of something the cap never measured.
         notes.append(drop_note(dropped, {rel: 1 for rel in previewed},
                                unit="of the files the model may pick from",
-                               scope="among the files the model may pick from"))
+                               scope="among the files the model may pick from",
+                               cause="the file-selection cap"))
     return {"counts": {"source files found": found,
                        "read into the selection pass": len(previewed),
                        "dropped before the model saw them": len(dropped)},
