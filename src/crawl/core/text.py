@@ -122,13 +122,19 @@ def unmatched_notes(unmatched):
     newline would otherwise read as two lines, the second of them forged.
     """
     notes = []
-    for flag, pattern, skipped in unmatched:
+    for flag, pattern, skipped, filtered in unmatched:
         note = f"{flag} {pattern!r} matched no file, so it {_FAILED_TO[flag]}."
         if skipped:
             # coderay-46b.7: the walk prunes skip_dirs before --include is
             # applied, so the pattern never had a file to be shown.
             note += (f" And it never could: every {skipped!r} directory is left out of "
                      f"the walk before {flag} is applied.")
+        elif filtered:
+            # coderay-2o3.1: the file exists on disk, but the walk keeps only
+            # recognized source files, so this pattern's target was left out
+            # before the pattern ran.
+            note += (" And it never could: the walk keeps only recognized source files, "
+                     f"so this pattern's files are left out before {flag} is applied.")
         notes.append(note)
     return notes
 
