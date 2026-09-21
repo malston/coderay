@@ -40,7 +40,7 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 
 Purple boxes call the model once each, WriteChapters once per chapter; the dashed gray box does not call it at all. The labels on the arrows are what each node hands to the next through `shared`.
 
-1. **SmartCrawl.** Two phases. First, filter files by extension and skip obvious noise (`tests/`, `docs/`, lock files, anything over 500 KB). Then build a preview manifest holding the first 800 characters of each remaining file, and ask the LLM to select the roughly 0.1-2% of files that matter most, using the selection rules in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md).
+1. **SmartCrawl.** Two phases. First, filter files by extension and skip obvious noise (`tests/`, `docs/`, lock files, anything over 500 KB). Then build a preview manifest holding the first 800 characters of each remaining file, and ask the LLM to select the roughly 0.1-2% of files that matter most, using the selection rules in [`src/crawl/analyses/tour/prompts/select-files.md`](../src/crawl/analyses/tour/prompts/select-files.md). `--include` and `--exclude` narrow that first filter with `.gitignore`-style patterns, so they move the pool the manifest is cut from and therefore what the model may pick. They do not reach the `--codebase-budget` cut that assembles the selected files afterwards, which acts on files the model has already picked; [docs/estimate-token-usage.md](estimate-token-usage.md) sizes both.
 2. **ExtractGraph.** No LLM call: deterministically parses each selected file's imports (Python/JS/TS/Go) into `symbol_graph`, the edges Relate later checks against.
 3. **Analyze.** One LLM call. Returns a YAML list of 5-10 abstractions, each with a short description, plus a suggested learning order.
 4. **Relate.** One LLM call. Returns the relationships (edges) between those abstractions, each tagged `EXTRACTED` (backed by a real import edge between the abstractions' files, Python/JS/TS/Go only) or `INFERRED` (LLM judgment). The mermaid diagram in `index.html` draws `EXTRACTED` edges solid, `INFERRED` edges dashed.
@@ -67,6 +67,7 @@ A five-stage pipeline ([BuildBundle](../src/crawl/analyses/backend/nodes.py), [P
 
 - Builds a bundle describing the repository structure at each layer.
 - Renders three views: the pipeline with a file count per layer, code snippets showing how each layer connects to the others, and a trace of a single request through all six layers.
+- `--include` and `--exclude` take `.gitignore`-style patterns. They narrow the walk itself, so a file left out leaves the per-layer counts too: the pipeline view then reports the layers of the filtered repository, not of the whole one.
 - Expects a server-side backend (Django, Express, Rails, FastAPI, Go `net/http` services, and similar frameworks). Works best on backends with clear separation of concerns. Pointed at a repository with none, the run stops before it spends an LLM call.
 - Known limitation, worth reading before you spend a run:
   - Layers are found by file and directory names, not by reading code, so a backend that keeps handlers and data access in files named for neither reports zero for those layers. Go services are read by the names a `net/http` service usually gives its files (`server.go`, `*_api.go`, `db.go`).
