@@ -16,6 +16,7 @@ from importlib import resources
 
 from pocketflow import Node
 
+from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import Counts, call_llm, read_prompt, fill, yaml_call
 from crawl.core.render import printable
 from . import routes_find as rf
@@ -73,11 +74,10 @@ class FindRoutes(Node):
 
     def exec(self, ctx):
         repo, budget, tally = ctx
-        routes, files, kept, _budget_cut = rf.crawl_routes(repo, max_chars=budget, tally=tally)
-        return routes, files, kept
+        return rf.crawl_routes(repo, max_chars=budget, tally=tally)
 
     def post(self, shared, prep_res, exec_res):
-        routes, files, kept = exec_res
+        routes, files, kept, budget_cut = exec_res
         if not routes.strip():
             # SystemExit, not assert: python -O strips asserts (coderay-q2r.50).
             raise SystemExit(NO_SURFACE)
@@ -86,6 +86,13 @@ class FindRoutes(Node):
         shared["route_files_read"] = kept
         note = "" if len(kept) == len(files) else f" of {len(files)} found"
         print(f"  Surface: {len(kept)} route files{note} ({len(routes):,} chars)")
+        # The same two counts preview() gates on, carried out of crawl_routes
+        # rather than computed again: budget_cut is smaller than found-minus-
+        # kept, since an empty surface file stays out at any budget.
+        if significant_drop(len(budget_cut), len(kept)):
+            repo, budget, _tally = prep_res
+            print(f"  {len(budget_cut)} surface files were cut by the codebase budget. "
+                  + convention_pointer("interfaces", repo, budget), flush=True)
 
 
 class ApiMenu(Node):

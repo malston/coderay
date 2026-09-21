@@ -312,3 +312,30 @@ def test_deep_dive_resumes_after_the_batches_it_already_bought(monkeypatch):
     assert len(calls) == 3
     assert len(shared["deepdive_cards"]) == 2
     assert "### card 1" in shared["deepdive_md"]
+
+
+# ---- coderay-46b.18: a real run past a significant drop says so
+
+def _many_models(tmp_path, count=40):
+    return _repo(tmp_path, {f"app{i:02d}/models.py":
+                            "class M(models.Model):\n" + "    f = x\n" * 40
+                            for i in range(count)})
+
+
+def test_find_schema_points_at_the_pre_flight_command_past_a_significant_drop(tmp_path, capsys):
+    """A run can leave out most of a concatenated schema and the report still
+    reads as complete; the dry run said so and the real run did not."""
+    repo = _many_models(tmp_path)
+    n.FindSchema().run({"repo_path": repo, "codebase_budget": 1500})
+    out = capsys.readouterr().out
+
+    assert "finds its files by convention" in out
+    assert "--codebase-budget" in out
+    assert "estimate-token-usage schema" in out
+    assert "--include" not in out, "these analyses declare no pattern flags"
+
+
+def test_find_schema_says_nothing_extra_when_the_drop_is_small(tmp_path, capsys):
+    repo = _many_models(tmp_path, count=4)
+    n.FindSchema().run({"repo_path": repo, "codebase_budget": 1_000_000})
+    assert "estimate-token-usage" not in capsys.readouterr().out

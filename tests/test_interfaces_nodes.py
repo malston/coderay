@@ -595,3 +595,41 @@ def test_sent_lists_the_route_files_read_and_the_sequence_sources_once():
     shared = {"route_files_read": ["api/routes.ts", "api/users.ts"], "sequence_files": ["lib/db.ts", "api/users.ts"]}
     assert sent(shared) == {"files": ["api/routes.ts", "api/users.ts", "lib/db.ts"]}
     assert sent({"route_files_read": ["a"]}) == {"files": ["a"]}
+
+
+# ---- coderay-46b.18: a real run past a significant drop says so
+
+def _many_routes(tmp_path, count=40):
+    return _repo(tmp_path, {f"pages/api/r{i:02d}.ts":
+                            "export default function h() {}\n" + "// pad\n" * 40
+                            for i in range(count)})
+
+
+def test_find_routes_points_at_the_pre_flight_command_past_a_significant_drop(tmp_path, capsys):
+    repo = _many_routes(tmp_path)
+    n.FindRoutes().run({"repo_path": repo, "codebase_budget": 1500})
+    out = capsys.readouterr().out
+
+    assert "finds its files by convention" in out
+    assert "--codebase-budget" in out
+    assert "estimate-token-usage interfaces" in out
+    assert "--include" not in out, "these analyses declare no pattern flags"
+
+
+def test_find_routes_says_nothing_extra_when_the_drop_is_small(tmp_path, capsys):
+    repo = _many_routes(tmp_path, count=4)
+    n.FindRoutes().run({"repo_path": repo, "codebase_budget": 1_000_000})
+    assert "estimate-token-usage" not in capsys.readouterr().out
+
+
+def test_find_routes_does_not_speak_for_files_no_budget_could_admit(tmp_path, capsys):
+    """The gate is the budget's own cuts, not found-minus-kept. An empty surface
+    file is found and never reaches the bundle at any budget, so naming
+    --codebase-budget for it would be a lever that admits none of them -- the
+    same reading preview() takes."""
+    files = {f"pages/api/empty{i:02d}.ts": "" for i in range(30)}
+    files["pages/api/real.ts"] = "export default function h() {}\n"
+    repo = _repo(tmp_path, files)
+
+    n.FindRoutes().run({"repo_path": repo, "codebase_budget": 1_000_000})
+    assert "estimate-token-usage" not in capsys.readouterr().out

@@ -258,3 +258,149 @@ def test_write_text_atomic_names_its_temporary_after_the_target(tmp_path, monkey
     monkeypatch.setattr(files.tempfile, "mkstemp", spy)
     files.write_text_atomic(str(tmp_path / "run_state.json"), "{}")
     assert seen and files.os.path.basename(seen[0]).startswith("run_state.json.")
+
+
+# ---- coderay-46b.5 / coderay-46b.7: a pattern that matched nothing is named.
+# A typo compiles as happily as a working pattern, so the run sends the whole
+# repository at full price with no sign that the flag did nothing.
+
+def _repo(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("x = 1\n")
+    (tmp_path / "src" / "util.py").write_text("y = 2\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_main.py").write_text("z = 3\n")
+    return str(tmp_path)
+
+
+def test_list_files_names_an_include_that_matched_nothing(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    kept = list_files(repo, include=["src/**", "pkg/**"], unmatched=unmatched)
+
+    assert len(kept) == 2
+    assert [(u.flag, u.pattern, u.skipped) for u in unmatched] == [("--include", "pkg/**", None)]
+
+
+def test_list_files_names_an_exclude_that_matched_nothing(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, exclude=["src/util.py", "./src/main.py"], unmatched=unmatched)
+
+    # './src/main.py' is anchored at a '.' segment no path has, so it compiles
+    # and matches nothing -- exactly the silent typo this reports.
+    assert [u.pattern for u in unmatched] == ["./src/main.py"]
+
+
+def test_list_files_reports_nothing_when_every_pattern_works(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/**"], exclude=["src/util.py"], unmatched=unmatched)
+    assert unmatched == []
+
+
+def test_list_files_names_the_skipped_directory_behind_a_dead_include(tmp_path):
+    """coderay-46b.7: the walk prunes skip_dirs before --include is applied, so
+    an include aimed at one can never match however many files sit there."""
+    repo = _repo(tmp_path)
+    unmatched = []
+    kept = list_files(repo, include=["tests/**"], unmatched=unmatched)
+
+    assert kept == []
+    assert [(u.flag, u.pattern, u.skipped) for u in unmatched] == [("--include", "tests/**", "tests")]
+
+
+def test_list_files_names_a_skipped_directory_deeper_in_the_pattern(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["**/node_modules/**"], unmatched=unmatched)
+    assert [u.skipped for u in unmatched] == ["node_modules"]
+
+
+def test_list_files_leaves_a_working_negation_alone(tmp_path):
+    """Compiled on its own, '!src/util.py' is a rule that un-matches, so it
+    matches nothing and a naive probe would call every working negation dead.
+    Probing what it negates keeps quiet unless the negated path is absent too."""
+    repo = _repo(tmp_path)
+    unmatched = []
+    kept = list_files(repo, include=["src/**", "!src/util.py"], unmatched=unmatched)
+
+    assert [os.path.basename(p) for p in kept] == ["main.py"]
+    assert unmatched == []
+
+
+def test_list_files_names_a_negation_whose_target_is_absent(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/**", "!src/gone.py"], unmatched=unmatched)
+    assert [u.pattern for u in unmatched] == ["!src/gone.py"]
+
+
+def test_list_files_counts_a_pattern_that_only_matched_an_oversized_file(tmp_path):
+    """The size cap runs after the pattern checks. A pattern that reached a real
+    file is not a typo, so the cap must not turn it into one."""
+    (tmp_path / "big.py").write_text("x" * 200)
+    unmatched = []
+    kept = list_files(str(tmp_path), include=["big.py"], max_file_bytes=10, unmatched=unmatched)
+    assert kept == []
+    assert unmatched == []
+
+
+def test_list_files_checks_exclude_against_what_include_left(tmp_path):
+    """--exclude is applied after --include, so an exclude aimed at a file
+    --include already removed did no work and is named as such."""
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/main.py"], exclude=["src/util.py"], unmatched=unmatched)
+    assert [(u.flag, u.pattern) for u in unmatched] == [("--exclude", "src/util.py")]
+
+
+def test_list_files_without_the_out_param_is_unchanged(tmp_path):
+    repo = _repo(tmp_path)
+    assert len(list_files(repo, include=["src/**", "pkg/**"])) == 2
+
+
+def test_list_files_judges_no_exclude_when_the_include_left_nothing(tmp_path):
+    """PR #138 review. Excludes are probed against what --include left, which is
+    empty when the include is the very typo this feature exists to catch. Every
+    working --exclude would then be reported dead alongside it, naming a flag
+    with nothing wrong with it."""
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["pkg/**"], exclude=["src/util.py"], unmatched=unmatched)
+
+    assert [(u.flag, u.pattern) for u in unmatched] == [("--include", "pkg/**")]
+
+
+def test_list_files_still_judges_excludes_when_one_include_of_several_is_dead(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/**", "pkg/**"], exclude=["gone.py"], unmatched=unmatched)
+
+    assert [(u.flag, u.pattern) for u in unmatched] == [("--include", "pkg/**"),
+                                                        ("--exclude", "gone.py")]
+
+
+def test_list_files_names_every_dead_pattern_not_just_the_first(tmp_path):
+    repo = _repo(tmp_path)
+    unmatched = []
+    list_files(repo, include=["src/**", "pkg/**", "cmd/**"], unmatched=unmatched)
+    assert [u.pattern for u in unmatched] == ["pkg/**", "cmd/**"]
+
+
+def test_list_files_tracks_nothing_when_the_run_passed_no_patterns(tmp_path):
+    """PR #138 review. All three callers hand in the out-param unconditionally,
+    and a run with no --include/--exclude is the common case; without this the
+    walk builds two more full lists of paths for a report that cannot exist."""
+    import crawl.core.files as files_module
+    repo = _repo(tmp_path)
+    seen = []
+    real = files_module._unmatched
+    files_module._unmatched = lambda flag, pats, rels, skip: (seen.append(rels), real(flag, pats, rels, skip))[1]
+    try:
+        unmatched = []
+        assert len(list_files(repo, unmatched=unmatched)) == 2
+        assert unmatched == []
+        assert seen == [], "the walk collected paths for a report with no patterns to judge"
+    finally:
+        files_module._unmatched = real

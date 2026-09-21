@@ -4,7 +4,8 @@ concrete --exclude pattern that actually frees room for the dropped files.
 Excluding an already-dropped file frees nothing -- bundle() never spent budget
 on it. The pattern has to target files that ARE in the bundle and are the
 biggest consumers of the budget the dropped files are competing for."""
-from crawl.core.drop_advice import (CONVENTION_NOTE, drop_note, drop_pointer, estimate_command,
+from crawl.core.drop_advice import (CONVENTION_NOTE, convention_pointer, drop_note,
+                                    drop_pointer, estimate_command,
                                     recommend_excludes, significant_drop)
 
 
@@ -367,3 +368,18 @@ def test_drop_note_still_blames_size_when_the_unsafe_group_is_too_small_to_matte
     note = drop_note(dropped, weights)
     assert "large enough to free meaningful room" in note, note
     assert "also hold the dropped files" not in note, note
+
+
+# ---- coderay-46b.18: the same levers, for a run whose money is already spent
+
+def test_convention_pointer_carries_the_note_and_the_pre_flight_command():
+    pointer = convention_pointer("schema", "/tmp/repo", 650_000)
+    assert CONVENTION_NOTE in pointer
+    assert "crawl estimate-token-usage schema /tmp/repo --codebase-budget 650000 --verbose" in pointer
+
+
+def test_convention_pointer_names_no_pattern_flag():
+    """The whole reason these three get their own pointer: a command carrying
+    --include would fail, since they do not declare it (coderay-0u7.1)."""
+    pointer = convention_pointer("interfaces", "/tmp/repo", 1000)
+    assert "--include" not in pointer and "--exclude" not in pointer
