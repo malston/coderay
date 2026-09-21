@@ -13,6 +13,7 @@ from importlib import resources
 
 from pocketflow import Node
 
+from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
 from . import arch_crawl as ac
 
@@ -78,6 +79,15 @@ class BuildBundle(Node):
               + (f" ({truncated_config})" if truncated_config else "")
               + (" (capped, more exist)" if stats.get("sdk_capped") else "")
               + (f" (SDK imports unavailable: {stats['sdk_unavailable']})" if stats.get("sdk_unavailable") else ""))
+        cut = stats["dropped_files"]
+        # The same two counts preview() gates on, both already on `stats`.
+        if significant_drop(len(cut), len(stats["files"])):
+            repo, budget = prep_res
+            # Files, not sections: every env file shares one section and every
+            # dependency manifest another, so the two counts diverge as soon as
+            # a repo has more than a handful of either (PR #141 review).
+            print(f"  {len(cut)} files were cut by the codebase budget. "
+                  + convention_pointer("architecture", repo, budget), flush=True)
 
 
 class Inventory(Node):

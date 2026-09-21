@@ -285,6 +285,20 @@ def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude
     return " ".join(shlex.quote(arg) for arg in argv) + " --verbose"
 
 
+def convention_pointer(analysis, repo_path, codebase_budget):
+    """The same job as drop_pointer, for the analyses that find their files by
+    convention (architecture, interfaces, schema).
+
+    They declare no --include/--exclude, so the command carries none and the
+    advice names only the levers they have. The words are CONVENTION_NOTE's,
+    which their pre-flight preview already prints, so the dry run and the real
+    run say the same thing about a run that left files out (coderay-46b.18).
+    """
+    return (f"{CONVENTION_NOTE} Run "
+            f"'{estimate_command(analysis, repo_path, codebase_budget)}' "
+            "before a real run to see which files go in.")
+
+
 def drop_pointer(analysis, repo_path, codebase_budget, include=None, exclude=None):
     """What a run whose money is already spent can usefully say about the next
     one. Repeating the pattern search here would arrive too late to act on

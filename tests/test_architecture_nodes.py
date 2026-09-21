@@ -275,3 +275,51 @@ def test_sent_names_the_files_the_bundle_carried(tmp_path):
     n.BuildBundle().run(shared)
     assert architecture.sent(shared) == {"files": [".env", "docker-compose.yml"], "sdk_import_files": [],
                                          "integration_dirs": ["slack", "stripe"]}
+
+
+# ---- coderay-46b.18: a real run past a significant drop says so
+
+def _many_configs(tmp_path, count=40):
+    files = {f"svc{i:02d}/docker-compose.yml":
+             "services:\n  web:\n    image: nginx\n" + "# pad\n" * 40 for i in range(count)}
+    files["package.json"] = '{"dependencies": {"express": "1"}}'
+    return _repo(tmp_path, files)
+
+
+def test_build_bundle_points_at_the_pre_flight_command_past_a_significant_drop(tmp_path, capsys):
+    """A report built on half the repository reads as a complete one unless
+    the run says otherwise, and the dry run is not where a real run's reader
+    is looking."""
+    repo = _many_configs(tmp_path)
+    n.BuildBundle().run({"repo_path": repo, "codebase_budget": 2000})
+    out = capsys.readouterr().out
+
+    assert "finds its files by convention" in out
+    assert "--codebase-budget" in out
+    assert "estimate-token-usage architecture" in out
+    assert "--include" not in out, "these analyses declare no pattern flags"
+
+
+def test_build_bundle_says_nothing_extra_when_the_drop_is_small(tmp_path, capsys):
+    repo = _many_configs(tmp_path, count=4)
+    n.BuildBundle().run({"repo_path": repo, "codebase_budget": 1_000_000})
+    assert "estimate-token-usage" not in capsys.readouterr().out
+
+
+def test_build_bundle_counts_the_cut_in_files_not_sections(tmp_path, capsys):
+    """PR #141 review. dropped_files holds one entry per file, but the bundle
+    puts every env file in one section and every dependency manifest in
+    another, so the two diverge as soon as a repo has more than a handful of
+    either. A fixture where each file is its own section cannot tell them
+    apart, and this one is built so it can."""
+    files = {f"svc{i}/docker-compose.yml": "services:\n  web:\n    image: nginx\n" + "# pad\n" * 120
+             for i in range(2)}
+    files.update({f"e{i:02d}/.env": f"VAR{i}=x\n" for i in range(30)})
+    repo = _repo(tmp_path, files)
+
+    n.BuildBundle().run({"repo_path": repo, "codebase_budget": 1500})
+    out = capsys.readouterr().out
+
+    # The 30 env files are one section between them; the count is of files.
+    assert "30 files were cut by the codebase budget" in out
+    assert "sections" not in out
