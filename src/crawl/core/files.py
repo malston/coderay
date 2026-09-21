@@ -255,11 +255,11 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
     One hit settles a pattern, so the probe stops there rather than building
     the whole matched set the way `matching` does (PR #138 review).
 
-    `filtered_paths` are files the walk saw but dropped for their extension or
-    name. A dead pattern that names one is not a typo: it is aimed at a file
+    `filtered_paths` are files the walk saw but dropped for their own extension
+    or name. A dead pattern that names one is not a typo: it is aimed at a file
     the walk never kept, the same shape as a skipped directory (coderay-2o3.1).
-    A skipped directory takes precedence -- its files are never walked, so they
-    are not in filtered_paths, and the two reasons cannot both apply.
+    A skipped directory takes precedence: its files are never walked, so they
+    never reach filtered_paths.
     """
     out = []
     for pattern in patterns or ():
