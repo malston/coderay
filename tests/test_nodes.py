@@ -7,12 +7,13 @@ from crawl.analyses.tour.nodes import Analyze, ExtractGraph, PipelineState, Rela
 
 def test_pipeline_state_documents_every_key_the_nodes_use():
     expected = {
-        "repo_path", "instructions", "include", "exclude",
+        "repo_path", "instructions", "include", "exclude", "estimating",
         "preview_budget", "target_files", "codebase_budget", "chapter_context_window",
         # Written by SmartCrawl.prep. previewed_files has been in sent() and the
         # manifest since coderay-3eu without ever being declared here;
         # source_files_found joins it for the pre-flight preview.
         "previewed_files", "source_files_found", "preview_file_chars",
+        "unmatched_patterns",
         "codebase", "selected_files", "selection_reasoning",
         "symbol_graph",
         "summary", "abstractions", "order",
@@ -515,3 +516,48 @@ def test_smart_crawl_refusal_names_the_patterns_that_left_nothing(tmp_path):
     _make_files(tmp_path, count=2, size=10)
     with pytest.raises(SystemExit, match=r"include=\['docs/\*\*'\], exclude=none"):
         SmartCrawl().prep({"repo_path": str(tmp_path), "include": ["docs/**"]})
+
+
+# ---- coderay-46b.5 / .7 / .8: what the walk did with the pattern flags
+
+def test_smart_crawl_names_a_pattern_that_matched_nothing(tmp_path, capsys):
+    """Printed from prep, not post: post runs after the file-selection call,
+    and the point of the warning is to arrive before the money is spent."""
+    _make_files(tmp_path, count=2, size=10)
+    SmartCrawl().prep({"repo_path": str(tmp_path), "include": ["file_0.py", "pkg/**"]})
+    assert "--include 'pkg/**' matched no file" in capsys.readouterr().out
+
+
+def test_smart_crawl_names_the_skipped_directory_behind_a_dead_include(tmp_path, capsys):
+    """coderay-46b.7: 'tests' is pruned before --include is applied, so the
+    pattern can never match however many files sit there."""
+    _make_files(tmp_path, count=2, size=10)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text("x = 1\n")
+    SmartCrawl().prep({"repo_path": str(tmp_path), "exclude": ["tests/**"]})
+    out = capsys.readouterr().out
+    assert "--exclude 'tests/**' matched no file" in out
+    assert "every 'tests' directory is left out of the walk" in out
+
+
+def test_smart_crawl_says_how_many_files_the_walk_kept_and_the_manifest_held(tmp_path, capsys):
+    """coderay-46b.8: the run's log said only what the model picked, so a
+    filtered walk and a capped manifest were both invisible."""
+    _make_files(tmp_path, count=50)
+    SmartCrawl().prep({"repo_path": str(tmp_path), "preview_budget": 4000})
+    assert "50 source files kept by the walk; 5 read into the selection manifest" \
+        in capsys.readouterr().out
+
+
+def test_smart_crawl_names_the_pattern_even_when_the_walk_kept_nothing(tmp_path, capsys):
+    _make_files(tmp_path, count=2, size=10)
+    with pytest.raises(SystemExit):
+        SmartCrawl().prep({"repo_path": str(tmp_path), "include": ["docs/**"]})
+    assert "--include 'docs/**' matched no file" in capsys.readouterr().out
+
+
+def test_smart_crawl_records_the_unmatched_patterns_for_the_preview(tmp_path):
+    _make_files(tmp_path, count=2, size=10)
+    shared = {"repo_path": str(tmp_path), "include": ["file_0.py", "pkg/**"]}
+    SmartCrawl().prep(shared)
+    assert [u.pattern for u in shared["unmatched_patterns"]] == ["pkg/**"]

@@ -342,3 +342,13 @@ def test_preview_stays_silent_on_a_real_but_small_budget_cut(tmp_path):
     cut = [f for f in result["dropped"] if f not in result["included"]]
     assert 0 < len(cut) < 25, f"wanted a small real cut, got {len(cut)}"
     assert not any("--exclude" in n or "also hold" in n for n in result["notes"]), result["notes"]
+
+
+# ---- coderay-46b.5: the preview names a pattern that matched nothing
+
+def test_preview_names_a_pattern_that_matched_nothing(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "routes.py").write_text("# route\nx = 1\n")
+    notes = backend.preview(_args(str(tmp_path), 650_000,
+                                  include=["app/**", "pkg/**"]))["notes"]
+    assert any("--include 'pkg/**' matched no file" in n for n in notes)

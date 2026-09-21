@@ -6,7 +6,7 @@ from pocketflow import Flow
 from crawl.core import Counts
 from crawl.core.runner import require_directory, run_analysis
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
-                             pattern_flags)
+                             pattern_flags, unmatched_notes)
 from crawl.core.preview import Preview, aborts
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.estimate import Prompt, shell_chars
@@ -49,7 +49,9 @@ def preview(args, crawled=None) -> Preview:
     dropped file already cost the budget nothing, so excluding one frees no
     room (coderay-9d0.3)."""
     codebase, stats = crawl(args) if crawled is None else crawled
-    notes = []
+    # First, because a pattern that matched nothing explains both branches
+    # below: an empty bundle and a drop the user meant to have steered.
+    notes = unmatched_notes(stats["unmatched_patterns"])
     if not codebase.strip():
         # The reason names the patterns that produced the empty bundle, so it
         # reads them off args rather than off the bundle it did not get.

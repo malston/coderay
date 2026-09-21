@@ -14,7 +14,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import drop_pointer, significant_drop
-from crawl.core.text import describe_patterns
+from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
 from . import backend_crawl as bc
 
@@ -58,6 +58,13 @@ class BuildBundle(Node):
         bundle, stats = exec_res
         c = stats["counts"]
         repo, budget, include, exclude = prep_res
+        # Before the refusal below, not after: a pattern that matched nothing is
+        # the likeliest reason no layer did (coderay-46b.5).
+        for line in unmatched_notes(stats["unmatched_patterns"]):
+            # Flushed: the refusal below leaves on stderr, and a redirected
+            # stdout is block-buffered, so unflushed the reason would reach the
+            # log after the refusal it explains (PR #138 review).
+            print(f"  {line}", flush=True)
         if not bundle.strip():
             why = empty_bundle_reason(c, include, exclude)
             # SystemExit, not assert: python -O strips asserts, and three paid

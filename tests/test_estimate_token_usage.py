@@ -1627,3 +1627,28 @@ def test_the_verbose_doc_sample_quotes_the_real_interfaces_budget():
     start = section.index("#### `--verbose` names the files behind the counts")
 
     assert f"Codebase budget: {DEFAULT_MAX_CHARS:,} chars" in section[start:]
+
+
+# ---- coderay-46b.5: the preview names a pattern that matched nothing
+
+def test_tour_preview_names_a_pattern_that_matched_nothing(tmp_path):
+    repo = _repo(tmp_path)
+    args = _parser_for("tour").parse_args([str(repo), "--include", "app/**",
+                                           "--include", "pkg/**"])
+    notes = ANALYSES["tour"].preview(args)["notes"]
+    assert any("--include 'pkg/**' matched no file" in n for n in notes)
+
+
+def test_tour_preview_names_the_pattern_behind_a_refused_crawl(tmp_path):
+    repo = _repo(tmp_path)
+    args = _parser_for("tour").parse_args([str(repo), "--include", "pkg/**"])
+    notes = ANALYSES["tour"].preview(args)["notes"]
+    assert any("--include 'pkg/**' matched no file" in n for n in notes)
+
+
+def test_tour_crawl_prints_nothing_on_the_estimate_path(tmp_path, capsys):
+    """The estimate reports the same fact as a note under its own counts. A
+    print from prep would put it several hundred lines above them as well."""
+    repo = _repo(tmp_path)
+    ANALYSES["tour"].crawl(_parser_for("tour").parse_args([str(repo), "--include", "pkg/**"]))
+    assert capsys.readouterr().out == ""

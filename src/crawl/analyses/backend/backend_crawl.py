@@ -110,13 +110,15 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
                  include=None, exclude=None):
     files_by_layer = {k: [] for k in LAYERS}
     counts = Counter()
+    unmatched = []
     # list_files carries the repo containment and credential-name checks every
     # crawler shares (coderay-q2r.54). keep_ext/keep_names are narrowed to the
     # backend's own source set because list_files applies them to a symlink's
     # target name too: with the defaults, `app/urls.py -> ../notes.md` would
     # pass and classify() would file the link as a route.
     for path in list_files(repo, keep_ext=SRC_EXT, skip_dirs=SKIP_DIRS, keep_names=frozenset(),
-                           include=include or None, exclude=exclude or None):
+                           include=include or None, exclude=exclude or None,
+                           unmatched=unmatched):
         rel = os.path.relpath(path, repo)
         layer = classify(rel)
         if layer:
@@ -235,8 +237,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
         # from, and a truthy bundle hides "found nothing" from the caller.
         return "", {"counts": dict(counts), "included": 0, "files": [], "dropped_files": dropped,
                     "file_chars": {}, "redactions": redactions,
-                    "budget_cut": sorted(budget_cut)}
+                    "budget_cut": sorted(budget_cut), "unmatched_patterns": unmatched}
 
     return "".join(parts), {"counts": dict(counts), "included": len(files), "files": files,
                             "dropped_files": dropped, "file_chars": file_chars, "redactions": redactions,
-                            "budget_cut": sorted(budget_cut)}
+                            "budget_cut": sorted(budget_cut), "unmatched_patterns": unmatched}

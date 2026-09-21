@@ -6,11 +6,12 @@ from datetime import date
 
 from crawl.core import Counts, ensure_priced, get_usage, reset_usage, resolve_provider_and_model
 from crawl.core.env import env_defaults
-from crawl.core.text import add_pattern_arguments, codebase_budget_argument, pattern_flags
+from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
+                             pattern_flags, unmatched_notes)
 from crawl.core.runner import (keeping_results, report_redactions, require_directory,
                                 run_flow, run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
-from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, NO_SOURCE,
+from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, ESTIMATING, NO_SOURCE,
                                        PREVIEW_CHARS_PER_FILE, PipelineState,
                                        SmartCrawl)
 from crawl.core.drop_advice import drop_note, significant_drop
@@ -66,6 +67,7 @@ def crawl(args):
     files and the manifest length on `shared`, rather than rebuilding its
     preview-manifest logic here."""
     shared = init_shared(args)
+    shared[ESTIMATING] = True
     try:
         SmartCrawl().prep(shared)
     except SystemExit as no_source:
@@ -96,11 +98,12 @@ def preview(args, crawled=None) -> Preview:
                            "dropped before the model saw them": 0},
                 "files": {"previewed": [], "dropped before the model saw them": []},
                 "included": [], "dropped": [],
-                "notes": [aborts(shared[CRAWL_REFUSED])]}
+                "notes": [*unmatched_notes(shared["unmatched_patterns"]),
+                          aborts(shared[CRAWL_REFUSED])]}
     previewed = shared["previewed_files"]
     dropped = shared["preview_dropped_files"]
     found = shared["source_files_found"]
-    notes = []
+    notes = unmatched_notes(shared["unmatched_patterns"])
     if dropped:
         notes.append(
             f"{len(dropped):,} of {found:,} source files never reach the file-selection "

@@ -299,7 +299,7 @@ def test_build_bundle_samples_from_readable_files_not_from_the_first_n_paths(tmp
                          bc._block("handler", "app/views/zeta.py", "def z(): pass\n"))},
                      # Eighteen empty files are out because they have no text, not
                      # because the budget could not hold them (coderay-0u7.3).
-                     "budget_cut": []}
+                     "budget_cut": [], "unmatched_patterns": []}
     assert "app/views/zeta.py" in bundle
 
 
