@@ -6,7 +6,7 @@ from pocketflow import Flow
 from crawl.core import Counts
 from crawl.core.runner import require_directory, run_analysis
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
-                             pattern_flags, unmatched_notes)
+                             pattern_flags, pattern_record, unmatched_notes)
 from crawl.core.preview import Preview, aborts
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.estimate import Prompt, shell_chars
@@ -74,8 +74,9 @@ def preview(args, crawled=None) -> Preview:
 
 
 def sent(shared):
-    """What left the machine: every source file the bundle carried whole (coderay-3eu)."""
-    return {"files": shared.get("bundle_files", [])}
+    """What left the machine: every source file the bundle carried whole
+    (coderay-3eu), and the pattern flags that narrowed the walk (coderay-46b.6)."""
+    return {"files": shared.get("bundle_files", []), **pattern_record(shared)}
 
 
 def init_shared(args):

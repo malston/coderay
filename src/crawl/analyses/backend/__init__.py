@@ -8,7 +8,7 @@ from crawl.core import Counts, OverviewNode
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
-                             pattern_flags, unmatched_notes)
+                             pattern_flags, pattern_record, unmatched_notes)
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
@@ -54,9 +54,12 @@ def _hero_prefix(shared):
 
 def _footer(shared):
     c = shared.get("layer_counts", {})
-    return (f"Read as six layers &middot; {c.get('route', 0)} routes &middot; "
+    base = (f"Read as six layers &middot; {c.get('route', 0)} routes &middot; "
             f"{c.get('handler', 0)} handlers &middot; {c.get('service', 0)} services "
             f"&middot; {c.get('database', 0)} models.")
+    if pattern_record(shared):
+        base += " Counts are for a filtered walk; see manifest.json for the patterns."
+    return base
 
 def _md_preamble(shared):
     endpoint = shared.get("trace_endpoint")
@@ -73,8 +76,9 @@ THEME = Theme(
 )
 
 def sent(shared):
-    """What left the machine: the source files whose text reached the bundle (coderay-3eu)."""
-    return {"files": shared.get("bundle_files", [])}
+    """What left the machine: the source files whose text reached the bundle
+    (coderay-3eu), and the pattern flags that narrowed the walk (coderay-46b.6)."""
+    return {"files": shared.get("bundle_files", []), **pattern_record(shared)}
 
 
 def crawl(args):

@@ -122,7 +122,8 @@ def write_report(analysis, name, shared, out_dir):
 def write_manifest(analysis_name, repo_name, described, out_dir, usage):
     """Write manifest.json beside the report: which repo content the prompts
     carried, as the analysis's own sent(shared) describes it (`described`:
-    file paths for most, commit hashes for git-history); `llm`, the provider
+    file paths for most, commit hashes for git-history, plus the
+    --include/--exclude a filtered run used, coderay-46b.6); `llm`, the provider
     and model pairs this run called live (`usage` is its slice of the usage
     log); `cached_calls`, how many prompts the local response cache answered,
     which never left the machine; and when. Repo content leaves the machine on

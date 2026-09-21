@@ -561,3 +561,12 @@ def test_smart_crawl_records_the_unmatched_patterns_for_the_preview(tmp_path):
     shared = {"repo_path": str(tmp_path), "include": ["file_0.py", "pkg/**"]}
     SmartCrawl().prep(shared)
     assert [u.pattern for u in shared["unmatched_patterns"]] == ["pkg/**"]
+
+
+def test_tour_sent_records_the_patterns_a_run_used():
+    from crawl.analyses import tour
+    assert tour.sent({"selected_files": ["a.py"], "previewed_files": ["a.py", "b.py"],
+                      "include": ["src/**"]}) == {
+        "files": ["a.py"], "previewed_files": ["a.py", "b.py"], "include": ["src/**"]}
+    assert tour.sent({"selected_files": ["a.py"], "previewed_files": []}) == {
+        "files": ["a.py"], "previewed_files": []}

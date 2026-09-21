@@ -7,7 +7,7 @@ from datetime import date
 from crawl.core import Counts, ensure_priced, get_usage, reset_usage, resolve_provider_and_model
 from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
-                             pattern_flags, printable, unmatched_notes)
+                             pattern_flags, pattern_record, printable, unmatched_notes)
 from crawl.core.runner import (keeping_results, report_redactions, require_directory,
                                 run_flow, run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
@@ -47,9 +47,12 @@ ENV_DEFAULTS = {"LLM_MAX_OUTPUT_TOKENS": "32768"}
 INPUT_KEYS = frozenset({"codebase", "symbol_graph"})
 
 def sent(shared):
-    """What left the machine: the selected files, whole, and every file whose
-    preview went into the selection prompt (coderay-3eu)."""
-    return {"files": shared.get("selected_files", []), "previewed_files": shared.get("previewed_files", [])}
+    """What left the machine: the selected files, whole, every file whose
+    preview went into the selection prompt (coderay-3eu), and the pattern flags
+    that narrowed the walk (coderay-46b.6)."""
+    return {"files": shared.get("selected_files", []),
+            "previewed_files": shared.get("previewed_files", []),
+            **pattern_record(shared)}
 
 
 #: What crawl() records on `shared` when SmartCrawl.prep refused the repository,
