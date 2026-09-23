@@ -131,6 +131,13 @@ class FindSchema(Node):
         shared["migration_names"] = mig_names
         print(f"  Schema: {schema['path']} ({schema['kind']}, {len(schema['text']):,} chars); "
               f"{len(mig_names)} migrations")
+        if sf.TRUNCATION_MARKER in schema["text"]:
+            # preview()'s other half of the same fact: a single-file schema is
+            # truncated rather than dropped, so budget_cut below never fires for
+            # it and the run would otherwise read as complete (coderay-2o3.2).
+            _repo, _override, budget, _tally = prep_res
+            print(f"  The schema was truncated at the {budget:,}-char budget; "
+                  "the model reads less than the whole file.", flush=True)
         # The same two counts preview() gates on. It reads them as
         # `schema["files"] if schema["text"] else []`; the empty-text case has
         # already raised above, so the files list alone is that same number.

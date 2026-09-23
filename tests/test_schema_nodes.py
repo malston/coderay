@@ -339,3 +339,15 @@ def test_find_schema_says_nothing_extra_when_the_drop_is_small(tmp_path, capsys)
     repo = _many_models(tmp_path, count=4)
     n.FindSchema().run({"repo_path": repo, "codebase_budget": 1_000_000})
     assert "estimate-token-usage" not in capsys.readouterr().out
+
+
+def test_find_schema_names_the_truncation_a_single_file_schema_hides(tmp_path, capsys):
+    """A single-file schema is truncated rather than dropped, so budget_cut is
+    always empty for it and the significant-drop print above never fires. The
+    real run must say so on its own, the way preview() already does
+    (coderay-2o3.2)."""
+    repo = _repo(tmp_path, {"db/schema.rb": "create_table :users\n" * 200})
+    n.FindSchema().run({"repo_path": repo, "codebase_budget": 200})
+    out = capsys.readouterr().out
+    assert "truncated at the 200-char budget" in out
+    assert "estimate-token-usage" not in out, "a single file has nothing an --exclude could free"

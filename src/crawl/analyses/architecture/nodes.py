@@ -79,6 +79,14 @@ class BuildBundle(Node):
               + (f" ({truncated_config})" if truncated_config else "")
               + (" (capped, more exist)" if stats.get("sdk_capped") else "")
               + (f" (SDK imports unavailable: {stats['sdk_unavailable']})" if stats.get("sdk_unavailable") else ""))
+        if stats["truncated"]:
+            # preview()'s other half of the same fact: this crawler caps the
+            # assembled bundle mid-line as well as dropping whole files, and the
+            # per-file truncated_env/truncated_config counts above say nothing
+            # about that cut (coderay-2o3.2).
+            repo, budget = prep_res
+            print(f"  The bundle was truncated at the {budget:,}-char budget; "
+                  "the model sees less than the counts above describe.", flush=True)
         cut = stats["dropped_files"]
         # The same two counts preview() gates on, both already on `stats`.
         if significant_drop(len(cut), len(stats["files"])):

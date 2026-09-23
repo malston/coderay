@@ -322,4 +322,16 @@ def test_build_bundle_counts_the_cut_in_files_not_sections(tmp_path, capsys):
 
     # The 30 env files are one section between them; the count is of files.
     assert "30 files were cut by the codebase budget" in out
+
+
+def test_build_bundle_names_the_truncation_a_single_file_drop_note_misses(tmp_path, capsys):
+    """The bundle is one file here, so dropped_files is empty and the
+    significant-drop print above never fires. arch_crawl still caps the
+    assembled text mid-line (stats["truncated"]), and the real run must say so
+    on its own, the way preview() already does (coderay-2o3.2)."""
+    repo = _repo(tmp_path, {"docker-compose.yml": "s" * 50_000})
+    n.BuildBundle().run({"repo_path": repo, "codebase_budget": 1_000})
+    out = capsys.readouterr().out
+    assert "truncated at the 1,000-char budget" in out
+    assert "estimate-token-usage" not in out, "a single file has nothing an --exclude could free"
     assert "sections" not in out
