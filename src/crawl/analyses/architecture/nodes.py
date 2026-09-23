@@ -14,7 +14,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, extract_mermaid
 from . import arch_crawl as ac
 
 PROMPTS_DIR = resources.files("crawl.analyses.architecture") / "prompts"
@@ -103,7 +103,8 @@ class Inventory(Node):
         return fill(load_prompt("inventory.md"), codebase=shared["codebase"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("inventory"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "inventory produced no `### N · node` cards"
         return md
 
@@ -129,7 +130,8 @@ class TechStack(Node):
                     codebase=shared["codebase"], inventory=shared["inventory_md"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("tech-stack"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "tech-stack produced no `### N · node` cards"
         return md
 
@@ -150,7 +152,8 @@ class TraceRequest(Node):
                     codebase=shared["codebase"], inventory=shared["inventory_md"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("trace-request"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "trace produced no `###` cards"
         return md
 

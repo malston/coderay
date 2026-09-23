@@ -15,7 +15,7 @@ promotion, so the page reads as this repo's story.
 """
 import re
 
-from .call_llm import call_llm
+from .call_llm import call_llm, prompt_label
 from .llm import fill, house_style
 
 _PROMPT = """You are a senior engineer writing the overview at the top of a page
@@ -61,9 +61,10 @@ def write_overview(name, what, sections, facts=""):
     titles = [t for t, _ in sections]
     slist = "\n".join(f"- {t}: {g}" for t, g in sections)
     headers = "\n".join(f"## {t}" for t in titles)
-    raw = call_llm(fill(
-        _PROMPT, name=name, what=what, facts=facts.strip() or "(no extra facts)",
-        sections=slist, headers=headers, house_style=house_style(with_evidence=False)))
+    with prompt_label("overview"):
+        raw = call_llm(fill(
+            _PROMPT, name=name, what=what, facts=facts.strip() or "(no extra facts)",
+            sections=slist, headers=headers, house_style=house_style(with_evidence=False)))
 
     blocks = {}
     for m in re.finditer(r'^##[ \t]+(.+?)[ \t]*\n(.*?)(?=^##[ \t]|\Z)', raw, re.MULTILINE | re.DOTALL):

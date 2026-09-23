@@ -17,7 +17,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, call_llm, read_prompt, fill, yaml_call
+from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, yaml_call
 from crawl.core.render import printable
 from . import routes_find as rf
 
@@ -108,7 +108,8 @@ class ApiMenu(Node):
         return fill(load_prompt("api-menu.md"), routes=shared["routes"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("api-menu"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "menu produced no `###` feature-group cards"
         return md
 
@@ -137,7 +138,8 @@ class TraceActions(Node):
                     routes=shared["routes"], groups=groups)
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("trace-action"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "trace produced no `###` flow cards"
         return md
 
@@ -197,7 +199,8 @@ def _pick_endpoint(menu, routes):
         assert endpoint or paths, "pick named neither an endpoint nor any files"
         return endpoint, paths
 
-    return yaml_call(fill(_PICK_PROMPT, menu=menu, routes=routes), normalize)
+    with prompt_label("endpoint-pick"):
+        return yaml_call(fill(_PICK_PROMPT, menu=menu, routes=routes), normalize)
 
 
 class EndpointSequence(Node):
@@ -265,7 +268,8 @@ class EndpointSequence(Node):
         prompt = fill(load_prompt("endpoint-sequence.md"),
                       routes=ctx["routes"][:ROUTES_CAP], flow=ctx["flow"],
                       handler_source=handler_source or "(handler source unavailable)")
-        md = call_llm(prompt).strip()
+        with prompt_label("endpoint-sequence"):
+            md = call_llm(prompt).strip()
         assert "```mermaid" in md or "sequenceDiagram" in md, "no sequence diagram produced"
         # `grounded` says source existed; `fallback` and `dropped` say whether it
         # was the source the model named, so the card can tell the reader

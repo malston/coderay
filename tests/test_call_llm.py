@@ -11,7 +11,7 @@ import pytest
 # call_llm module, shadowing `crawl.core.call_llm` as an attribute -- fetch the
 # actual module out of sys.modules instead of relying on attribute access.
 call_llm_module = importlib.import_module("crawl.core.call_llm")
-from crawl.core.call_llm import _cache_path, _cache_put, call_llm
+from crawl.core.call_llm import _cache_path, _cache_put, call_llm, open_prompt_log, prompt_label
 
 
 class _FakeStream:
@@ -52,6 +52,11 @@ def isolated_cache(tmp_path, monkeypatch):
     # outlives a test, so a test asserting the warning fires once depends on
     # whatever ran before it unless this is cleared here.
     call_llm_module._unguarded_reported.clear()
+    # The prompt log is module state and off by default; a test that enables it
+    # sets CRAWL_PROMPT_LOG and calls open_prompt_log itself.
+    monkeypatch.delenv("CRAWL_PROMPT_LOG", raising=False)
+    call_llm_module._prompt_log["path"] = None
+    call_llm_module._active_label["v"] = None
     yield
 
 
@@ -425,6 +430,127 @@ def test_cache_hit_records_a_zero_usage_entry(monkeypatch, tmp_path):
 def test_resolve_provider_and_model_matches_call_llm_defaults():
     from crawl.core.call_llm import resolve_provider_and_model
     assert resolve_provider_and_model() == ("anthropic", "claude-sonnet-5")
+
+
+# --- prompt log (coderay-cwi.1) ---------------------------------------------
+
+def _read_log(path):
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_prompt_log_writes_nothing_when_disabled(monkeypatch, tmp_path):
+    # No CRAWL_PROMPT_LOG in the environment: a plain run gains no new file.
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    open_prompt_log(str(out))
+
+    with prompt_label("pipeline"):
+        call_llm("prompt")
+
+    assert not (out / "prompt_log.jsonl").exists()
+
+
+def test_prompt_log_writes_one_line_per_call_when_enabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    open_prompt_log(str(out))
+
+    with prompt_label("pipeline"):
+        call_llm("first prompt")
+    with prompt_label("trace"):
+        call_llm("a second, longer prompt")
+
+    rows = _read_log(out / "prompt_log.jsonl")
+    assert [r["label"] for r in rows] == ["pipeline", "trace"]
+    assert rows[0]["provider"] == "anthropic"
+    assert rows[0]["model"] == "claude-sonnet-5"
+    assert rows[0]["chars"] == len("first prompt")
+    assert rows[0]["cached"] is False
+    assert rows[0]["ts"]  # a timestamp is present
+
+
+def test_prompt_log_records_no_label_when_none_is_set(monkeypatch, tmp_path):
+    # A call outside any prompt_label block logs a null label rather than raising.
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    open_prompt_log(str(out))
+
+    call_llm("unlabeled prompt")
+
+    assert _read_log(out / "prompt_log.jsonl")[0]["label"] is None
+
+
+def test_prompt_label_restores_the_prior_label_on_exit(monkeypatch, tmp_path):
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    open_prompt_log(str(out))
+
+    with prompt_label("outer"):
+        with prompt_label("inner"):
+            call_llm("inner call")
+        call_llm("outer call")
+
+    assert [r["label"] for r in _read_log(out / "prompt_log.jsonl")] == ["inner", "outer"]
+
+
+def test_prompt_log_marks_a_cache_hit(monkeypatch, tmp_path):
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    open_prompt_log(str(out))
+
+    with prompt_label("pipeline"):
+        call_llm("same prompt")  # real call
+        call_llm("same prompt")  # served from cache
+
+    assert [r["cached"] for r in _read_log(out / "prompt_log.jsonl")] == [False, True]
+
+
+def test_prompt_log_is_appended_as_each_call_happens(monkeypatch, tmp_path):
+    # The line lands on disk per call, not buffered to the end, so `tail -f`
+    # shows a run in progress.
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    open_prompt_log(str(out))
+    log = out / "prompt_log.jsonl"
+
+    with prompt_label("a"):
+        call_llm("one")
+    assert len(_read_log(log)) == 1
+
+    with prompt_label("b"):
+        call_llm("two")
+    assert len(_read_log(log)) == 2
+
+
+def test_open_prompt_log_starts_a_fresh_file_each_run(monkeypatch, tmp_path):
+    # The default out_dir is reused run to run; a new run must not append to the
+    # previous run's log.
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    log = out / "prompt_log.jsonl"
+
+    open_prompt_log(str(out))
+    with prompt_label("a"):
+        call_llm("first run")
+
+    open_prompt_log(str(out))  # a second run into the same directory
+    with prompt_label("b"):
+        call_llm("second run")
+
+    assert [r["label"] for r in _read_log(log)] == ["b"]
 
 
 def _fake_anthropic_module_truncated_with_usage(input_tokens, output_tokens):

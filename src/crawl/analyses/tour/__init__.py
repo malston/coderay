@@ -4,7 +4,8 @@ import os
 import time
 from datetime import date
 
-from crawl.core import Counts, ensure_priced, get_usage, reset_usage, resolve_provider_and_model
+from crawl.core import (Counts, ensure_priced, get_usage, open_prompt_log,
+                        reset_usage, resolve_provider_and_model)
 from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, printable, unmatched_notes)
@@ -217,6 +218,7 @@ def run(args) -> None:
     os.makedirs(out, exist_ok=True)
 
     reset_usage()
+    open_prompt_log(out)
     wall_start = time.perf_counter()
 
     shared = init_shared(args)

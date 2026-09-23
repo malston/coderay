@@ -17,7 +17,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import call_llm, DEFAULT_SKIP_DIR, read_prompt, fill, json_call
+from crawl.core import call_llm, DEFAULT_SKIP_DIR, prompt_label, read_prompt, fill, json_call
 from crawl.core.render import printable
 from . import gitlog as gl
 
@@ -189,7 +189,8 @@ class NameEras(Node):
                     assert isinstance(e[k], str) and _YEAR_MONTH.fullmatch(e[k]), \
                         f"era {k!r} must be YYYY-MM, got {e[k]!r}: {e!r}"
             return result
-        return json_call(prompt, normalize)
+        with prompt_label("name-eras"):
+            return json_call(prompt, normalize)
 
     def post(self, shared, prep_res, exec_res):
         shared["eras"] = exec_res
@@ -277,7 +278,8 @@ class ProfileEras(Node):
                 assert isinstance(result["mood"], dict) and "patterns" in result["mood"], \
                     f"`mood` must be an object with `patterns`, got {result['mood']!r}"
                 return result
-            result = json_call(prompt, normalize)
+            with prompt_label("profile-era"):
+                result = json_call(prompt, normalize)
             profiles.append({"era": era, "profile": result, "commit_count": len(window),
                              # what left the machine for this era (coderay-3eu)
                              "commits_sent": [c["hash"] for c in sampled],
@@ -368,7 +370,9 @@ class Graveyard(Node):
                 era_description=era.get("description", ""),
                 diff=gl.show_diff(ctx["repo_path"], c["hash"], max_chars=GRAVE_DIFF_CHARS, stat=True),
             )
-            entries.append({"commit": c, "era": era, "entry_md": call_llm(prompt).strip()})
+            with prompt_label("graveyard-entry"):
+                entry_md = call_llm(prompt).strip()
+            entries.append({"commit": c, "era": era, "entry_md": entry_md})
         return entries
 
     def post(self, shared, prep_res, exec_res):
