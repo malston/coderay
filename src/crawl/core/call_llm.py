@@ -325,7 +325,7 @@ def call_llm(prompt: str) -> str:
     cached = _cache_get(provider, model, max_out, plain_prompt)
     if cached is not None:
         _record_usage(provider, model, 0, 0, 0, 0, 0.0, cached=True)
-        _log_prompt(_active_label["v"], provider, model, len(prompt), cached=True)
+        _log_prompt(_active_label["v"], provider, model, len(plain_prompt), cached=True)
         return cached
 
     # Sits after the cache lookup: a cached prompt already succeeded once and
@@ -348,7 +348,7 @@ def call_llm(prompt: str) -> str:
                 f"({len(plain_prompt):,} characters), over {model}'s "
                 f"{ceiling:,}-token input ceiling")
 
-    _log_prompt(_active_label["v"], provider, model, len(prompt), cached=False)
+    _log_prompt(_active_label["v"], provider, model, len(plain_prompt), cached=False)
     start = time.perf_counter()
 
     if provider == "anthropic":
