@@ -19,7 +19,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import Counts, call_llm, fill, list_files, read_prompt, safe_read, yaml_call
+from crawl.core import Counts, call_llm, fill, list_files, prompt_label, read_prompt, safe_read, yaml_call
 from crawl.core.render import printable
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.drop_advice import drop_pointer, significant_drop
@@ -141,7 +141,8 @@ class PainScene(Node):
         return fill(load_prompt("pain-scene.md"), codebase=shared["codebase"])
 
     def exec(self, prompt):
-        text = call_llm(prompt).strip()
+        with prompt_label("pain-scene"):
+            text = call_llm(prompt).strip()
         assert text, "empty pain scene"  # a blank reply rendered as an empty blockquote
         return text
 
@@ -160,7 +161,8 @@ class VariantSentence(Node):
         return fill(load_prompt("variant-sentence.md"), codebase=shared["codebase"])
 
     def exec(self, prompt):
-        text = call_llm(prompt).strip()
+        with prompt_label("variant-sentence"):
+            text = call_llm(prompt).strip()
         assert text, "empty variant sentence"
         return text
 
@@ -214,7 +216,8 @@ class CompetitivePositioning(Node):
                     assert isinstance(cell["verdict"], str) and isinstance(cell["detail"], str), \
                         f"verdict and detail must be text in {c['name']}: {cell!r}"
             return result
-        return yaml_call(prompt, normalize)
+        with prompt_label("competitive-positioning"):
+            return yaml_call(prompt, normalize)
 
     def post(self, shared, prep_res, exec_res):
         shared["positioning"] = exec_res
@@ -249,7 +252,8 @@ class SurprisesAndAbsences(Node):
                 for k in ("headline", "evidence", "tradeoff"):
                     assert k in a, f"absent item missing {k}: {a!r}"
             return result
-        return yaml_call(prompt, normalize)
+        with prompt_label("surprises-and-absences"):
+            return yaml_call(prompt, normalize)
 
     def post(self, shared, prep_res, exec_res):
         shared["surprises"] = exec_res

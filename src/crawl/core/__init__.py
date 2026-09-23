@@ -9,6 +9,8 @@ from .call_llm import (  # noqa: F401
     call_llm,
     get_usage,
     max_output_tokens,
+    open_prompt_log,
+    prompt_label,
     reset_usage,
     resolve_provider_and_model,
 )

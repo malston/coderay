@@ -25,6 +25,8 @@ Usage tracking:
 Smoke test:
   python -m crawl.core.call_llm
 """
+import contextlib
+import datetime
 import hashlib
 import json
 import os
@@ -84,6 +86,65 @@ def reset_usage():
 def get_usage():
     """Every usage record accumulated since the last reset_usage()."""
     return list(_usage_log)
+
+
+# Where this run's per-call prompt log is written, or None when off. Module-level
+# like _usage_log: call_llm is a plain function and out_dir lives in the run, so
+# the run points the log at its out_dir once rather than threading it through
+# every call site (coderay-cwi.1).
+_prompt_log = {"path": None}
+
+# The name of the call the pipeline is making now, set by prompt_label around a
+# call site and read by call_llm. Carried this way rather than as a parameter so
+# call_llm's signature stays what the tests fake (coderay-cwi.1).
+_active_label = {"v": None}
+
+
+@contextlib.contextmanager
+def prompt_label(label):
+    """Name the LLM call(s) made inside this block, for the prompt log. Restores
+    the prior name on exit, so an unlabeled call never inherits one."""
+    prior = _active_label["v"]
+    _active_label["v"] = label
+    try:
+        yield
+    finally:
+        _active_label["v"] = prior
+
+
+def open_prompt_log(out_dir):
+    """Point the prompt log at out_dir/prompt_log.jsonl for this run when
+    CRAWL_PROMPT_LOG=1, else leave it off. Clears any file an earlier run left,
+    since the default out_dir is the same one run to run."""
+    if out_dir and os.environ.get("CRAWL_PROMPT_LOG") == "1":
+        path = os.path.join(out_dir, "prompt_log.jsonl")
+        _prompt_log["path"] = path
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    else:
+        _prompt_log["path"] = None
+
+
+def _log_prompt(label, provider, model, chars, cached):
+    """Append one JSON line describing an LLM call as it happens, so
+    `tail -f out_dir/prompt_log.jsonl` shows a run's calls live. Append mode,
+    not the atomic write-and-rename manifest.json uses: rename swaps the file
+    out from under a reader following it. Logging never breaks a run."""
+    path = _prompt_log["path"]
+    if not path:
+        return
+    line = json.dumps({
+        "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "label": label, "provider": provider, "model": model,
+        "chars": chars, "cached": cached,
+    })
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def resolve_provider_and_model():
@@ -264,6 +325,7 @@ def call_llm(prompt: str) -> str:
     cached = _cache_get(provider, model, max_out, plain_prompt)
     if cached is not None:
         _record_usage(provider, model, 0, 0, 0, 0, 0.0, cached=True)
+        _log_prompt(_active_label["v"], provider, model, len(plain_prompt), cached=True)
         return cached
 
     # Sits after the cache lookup: a cached prompt already succeeded once and
@@ -286,6 +348,7 @@ def call_llm(prompt: str) -> str:
                 f"({len(plain_prompt):,} characters), over {model}'s "
                 f"{ceiling:,}-token input ceiling")
 
+    _log_prompt(_active_label["v"], provider, model, len(plain_prompt), cached=False)
     start = time.perf_counter()
 
     if provider == "anthropic":

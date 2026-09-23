@@ -28,7 +28,7 @@ from typing import TypedDict
 from pocketflow import Node, BatchNode
 
 from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_llm, fill,
-                        list_files, read_prompt, safe_read, yaml_call)
+                        list_files, prompt_label, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.render import printable
@@ -254,7 +254,8 @@ class SmartCrawl(Node):
                 raise ValueError(f"LLM returned out of range indices: {indices}")
             return [files[i] for i in indices], result.get("reasoning", "")
 
-        return yaml_call(prompt, normalize)
+        with prompt_label("select-files"):
+            return yaml_call(prompt, normalize)
 
     def post(self, shared: PipelineState, prep_res, exec_res):
         selected, reasoning = exec_res
@@ -378,7 +379,8 @@ class Analyze(Node):
                 assert not bad, f"{a['name']!r} files not in selected_files: {bad}"
             return result
 
-        return yaml_call(prompt, normalize)
+        with prompt_label("identify-abstractions"):
+            return yaml_call(prompt, normalize)
 
     def post(self, shared: PipelineState, prep_res, exec_res):
         shared["summary"] = exec_res["summary"]
@@ -427,7 +429,8 @@ class Relate(Node):
                 r["source"] = "EXTRACTED" if extracted else "INFERRED"
             return relationships
 
-        return yaml_call(prompt, normalize)
+        with prompt_label("analyze-relationships"):
+            return yaml_call(prompt, normalize)
 
     def post(self, shared: PipelineState, prep_res, exec_res):
         shared["relationships"] = exec_res
@@ -486,7 +489,8 @@ class WriteChapters(Node):
                 instructions=ctx["instructions"],
             )
             try:
-                content = call_llm(prompt)
+                with prompt_label("write-chapter"):
+                    content = call_llm(prompt)
             except ResponseTruncated as e:
                 # Re-raised only to name which chapter of how many overran;
                 # staying out of the node's retry loop is the exception class's

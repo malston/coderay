@@ -4,7 +4,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
-from .call_llm import get_usage
+from .call_llm import get_usage, open_prompt_log
 from .env import env_defaults
 from .files import write_text_atomic
 from .render import render_html, render_markdown
@@ -161,6 +161,7 @@ def run_analysis(analysis, args):
     run_state.json there and the exception propagates (run_state_writer)."""
     out_dir = args.out or default_output_dir(args.repo_path, analysis.NAME)
     os.makedirs(out_dir, exist_ok=True)
+    open_prompt_log(out_dir)
 
     name = repo_name_of(args.repo_path)
     shared = analysis.init_shared(args)

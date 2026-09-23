@@ -15,7 +15,7 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
-from crawl.core import Counts, call_llm, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, extract_mermaid
 from . import backend_crawl as bc
 
 PROMPTS_DIR = resources.files("crawl.analyses.backend") / "prompts"
@@ -96,7 +96,8 @@ class Pipeline(Node):
         return fill(load_prompt("pipeline.md"), codebase=shared["codebase"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("pipeline"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "pipeline produced no `### Layer` cards"
         return md
 
@@ -118,7 +119,8 @@ class LayerCode(Node):
         return fill(load_prompt("layer-code.md"), codebase=shared["codebase"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("layer-code"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "layer-code produced no `### Layer` cards"
         return md
 
@@ -139,7 +141,8 @@ class Trace(Node):
         return fill(load_prompt("trace.md"), codebase=shared["codebase"])
 
     def exec(self, prompt):
-        md = call_llm(prompt).strip()
+        with prompt_label("trace"):
+            md = call_llm(prompt).strip()
         assert "###" in md, "trace produced no `###` cards"
         return md
 
