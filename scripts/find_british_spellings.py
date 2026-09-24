@@ -122,6 +122,10 @@ KEEP = {
     "tests/fixtures/golden/schema/shared.json": {
         "cancelled": "generated output, as above",
     },
+    "docs/legacy-modernization/modernization.md": {
+        "modernise": "a raw meeting transcript, quoted verbatim",
+        "programme": "a raw meeting transcript, quoted verbatim",
+    },
 }
 
 SUFFIXES = {".py", ".md", ".txt", ".sh", ".toml", ".yml", ".yaml", ".json",

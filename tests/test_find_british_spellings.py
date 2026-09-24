@@ -76,7 +76,7 @@ def test_every_kept_spelling_is_still_in_the_file_that_keeps_it():
     """An entry for a word that has since been removed hides the next one to
     appear in that file, and nothing else would report it."""
     stale = [(rel, word) for rel, words in fbs.KEEP.items() for word in words
-             if word not in (ROOT / rel).read_text(encoding="utf-8")]
+             if word not in (ROOT / rel).read_text(encoding="utf-8").lower()]
     assert not stale, f"KEEP names spellings that are no longer there: {stale}"
 
 
