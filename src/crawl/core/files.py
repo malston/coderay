@@ -276,6 +276,15 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
     return out
 
 
+def walk(root, skip_dirs):
+    """os.walk with `skip_dirs` basenames pruned and every level sorted, so a
+    budgeted caller includes the same files on every filesystem; os.walk
+    otherwise yields subtrees in scandir order."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+        yield dirpath, dirnames, sorted(filenames)
+
+
 def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
                keep_names=DEFAULT_KEEP_NAMES, max_file_bytes=DEFAULT_MAX_FILE_BYTES,
                include=None, exclude=None, unmatched=None):
@@ -324,11 +333,8 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     include_spec = _compile(include)
     exclude_spec = _compile(exclude)
     real_root = os.path.realpath(root)
-    for dirpath, dirnames, filenames in os.walk(root):
-        # Sorted so a budgeted caller includes the same files on every
-        # filesystem; os.walk otherwise yields subtrees in scandir order.
-        dirnames[:] = sorted(d for d in dirnames if d not in skip)
-        for f in sorted(filenames):
+    for dirpath, _dirnames, filenames in walk(root, skip):
+        for f in filenames:
             if not _wanted(f, keep_ext, keep_names):
                 if filtered is not None:
                     filtered.append(os.path.relpath(os.path.join(dirpath, f), root))

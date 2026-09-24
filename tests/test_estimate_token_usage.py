@@ -1146,8 +1146,9 @@ def _multi_app_repo(tmp_path):
 
 
 # One budget at which every analysis below keeps some files and drops others, so
-# a test over this fixture cannot pass by having nothing on one side.
-SPLITTING_BUDGET = "500"
+# a test over this fixture cannot pass by having nothing on one side. Measured:
+# 300 to 450 split all five; 500 keeps all three of architecture's sections.
+SPLITTING_BUDGET = "400"
 
 
 # A budget that trims this repo's bundle without emptying it. architecture and

@@ -432,3 +432,28 @@ def test_list_files_does_not_blame_the_keep_filter_for_a_genuine_typo(tmp_path):
     list_files(repo, exclude=["nope/**"], unmatched=unmatched)
     assert unmatched[0].filtered is False
     assert unmatched[0].skipped is None
+
+
+def test_walk_yields_the_same_order_whatever_order_the_filesystem_lists(tmp_path, monkeypatch):
+    """Budgeted crawlers keep files in walk order, so the order must not depend
+    on scandir, which differs by filesystem and, on ext4, by volume."""
+    for rel in ("b/y.txt", "b/x.txt", "a/z.txt", "c/w.txt", "skip/v.txt"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x", encoding="utf-8")
+
+    def seen():
+        return [(os.path.relpath(d, tmp_path), fs)
+                for d, _dn, fs in files.walk(str(tmp_path), frozenset({"skip"}))]
+
+    expected = [(".", []), ("a", ["z.txt"]), ("b", ["x.txt", "y.txt"]), ("c", ["w.txt"])]
+    assert seen() == expected
+
+    real_walk = os.walk
+
+    def reversed_walk(root):
+        for dirpath, dirnames, filenames in real_walk(root):
+            dirnames.reverse()
+            yield dirpath, dirnames, filenames[::-1]
+
+    monkeypatch.setattr(files.os, "walk", reversed_walk)
+    assert seen() == expected

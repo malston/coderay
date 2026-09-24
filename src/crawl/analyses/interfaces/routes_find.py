@@ -21,7 +21,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path, walk)
 from crawl.core.gosrc import without_comments
 
 SKIP_DIRS = DEFAULT_SKIP_DIR | {'.storybook'}
@@ -80,9 +80,7 @@ def _is_manifest_name(base):
 
 
 def _walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        yield dirpath, dirnames, filenames
+    return walk(root, SKIP_DIRS)
 
 
 def is_route_file(rel):

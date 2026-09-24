@@ -20,7 +20,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path, walk)
 from crawl.core.gosrc import string_literals
 
 # Directories that never hold a schema: the shared skip set, which does not
@@ -88,9 +88,7 @@ def _join_within_budget(blocks, marker, budget=SCHEMA_BUDGET):
 
 
 def _walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        yield dirpath, dirnames, filenames
+    return walk(root, SKIP_DIRS)
 
 
 def _read(path, repo=None, limit=None, tally=None):

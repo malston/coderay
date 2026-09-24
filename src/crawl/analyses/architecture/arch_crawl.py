@@ -21,7 +21,7 @@ import re
 import subprocess
 import tomllib
 
-from crawl.core import DEFAULT_SKIP_DIR, readable
+from crawl.core import DEFAULT_SKIP_DIR, readable, walk
 from crawl.core.gosrc import module_path
 from crawl.core.redact import Counts, redact_config_and_secrets
 
@@ -101,9 +101,7 @@ def go_sdk_name(path):
 
 
 def _walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        yield dirpath, dirnames, filenames
+    return walk(root, SKIP_DIRS)
 
 
 ENV_READ_LIMIT = 40_000        # shared with build_bundle's .env truncation check
