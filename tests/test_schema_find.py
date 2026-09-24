@@ -458,3 +458,11 @@ def test_find_schema_tallies_redactions_from_the_files_it_reads(tmp_path):
     found = sf.find_schema(repo, tally=tally)
     assert "ghp_" + "a" * 30 not in found["text"]
     assert tally.total() == 1
+
+
+def test_find_schema_keeps_the_same_model_files_whatever_the_walk_order(tmp_path, either_walk_order):
+    """Model files are ranked by size, and a tie keeps walk order; the budget
+    then keeps the first, so without a sorted walk it depends on scandir."""
+    repo = _repo(tmp_path, {f"{app}/models.py": f"class M{app}(Model): pass\n" for app in "abc"})
+    found = sf.find_schema(repo, budget=40)
+    assert found["files"] == ["a/models.py"]

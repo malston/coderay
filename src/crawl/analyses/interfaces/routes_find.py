@@ -251,8 +251,7 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
         if not os.path.isfile(full):
             if index is None:
                 index = []
-                for dp, dn, fn in _walk(repo):
-                    dn[:] = dn  # already filtered by _walk
+                for dp, _dn, fn in _walk(repo):
                     for f in fn:
                         index.append(os.path.relpath(os.path.join(dp, f), repo))
             key = rel.replace(os.sep, "/")

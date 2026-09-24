@@ -1,4 +1,24 @@
+import os
+
 import pytest
+
+
+@pytest.fixture(params=["as listed", "reversed"])
+def either_walk_order(request, monkeypatch):
+    """Run the test once with os.walk as the filesystem lists it and once with
+    every directory's entries reversed, the way another filesystem may list
+    them. A crawler that depends on scandir order gives different output in one
+    of the two, whatever order this disk happens to use."""
+    if request.param == "as listed":
+        return
+    real_walk = os.walk
+
+    def walk(root, **kw):
+        for dirpath, dirnames, filenames in real_walk(root, **kw):
+            dirnames.reverse()
+            yield dirpath, dirnames, filenames[::-1]
+
+    monkeypatch.setattr(os, "walk", walk)
 
 
 @pytest.fixture(autouse=True)

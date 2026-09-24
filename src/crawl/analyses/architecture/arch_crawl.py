@@ -715,7 +715,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
 
     # What left the machine (coderay-3eu): a section whose text starts past the
     # cut below never reaches the model, so its files are not listed. Sorted,
-    # since the walk order differs by platform.
+    # since sections are grouped by kind, not by path.
     #
     # Those paths are collected rather than counted: raising the budget brings
     # them back, which makes them dropped by it (coderay-05w.4). They are taken

@@ -434,26 +434,24 @@ def test_list_files_does_not_blame_the_keep_filter_for_a_genuine_typo(tmp_path):
     assert unmatched[0].skipped is None
 
 
-def test_walk_yields_the_same_order_whatever_order_the_filesystem_lists(tmp_path, monkeypatch):
+def _unsorted_tree(tmp_path):
+    for rel in ("b/y.py", "b/x.py", "a/z.py", "c/w.py", "skip/v.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x = 1\n", encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_walk_yields_the_same_order_whatever_order_the_filesystem_lists(tmp_path, either_walk_order):
     """Budgeted crawlers keep files in walk order, so the order must not depend
     on scandir, which differs by filesystem and, on ext4, by volume."""
-    for rel in ("b/y.txt", "b/x.txt", "a/z.txt", "c/w.txt", "skip/v.txt"):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text("x", encoding="utf-8")
+    repo = _unsorted_tree(tmp_path)
+    seen = [(os.path.relpath(d, repo), fs) for d, _dn, fs in files.walk(repo, frozenset({"skip"}))]
+    assert seen == [(".", []), ("a", ["z.py"]), ("b", ["x.py", "y.py"]), ("c", ["w.py"])]
 
-    def seen():
-        return [(os.path.relpath(d, tmp_path), fs)
-                for d, _dn, fs in files.walk(str(tmp_path), frozenset({"skip"}))]
 
-    expected = [(".", []), ("a", ["z.txt"]), ("b", ["x.txt", "y.txt"]), ("c", ["w.txt"])]
-    assert seen() == expected
-
-    real_walk = os.walk
-
-    def reversed_walk(root):
-        for dirpath, dirnames, filenames in real_walk(root):
-            dirnames.reverse()
-            yield dirpath, dirnames, filenames[::-1]
-
-    monkeypatch.setattr(files.os, "walk", reversed_walk)
-    assert seen() == expected
+def test_list_files_returns_paths_in_sorted_order_whatever_the_filesystem_lists(tmp_path, either_walk_order):
+    """Which files fit under a budget must not depend on scandir order."""
+    repo = _unsorted_tree(tmp_path)
+    rels = [os.path.relpath(p, repo) for p in list_files(repo, skip_dirs={"skip"})]
+    assert rels == [os.path.join("a", "z.py"), os.path.join("b", "x.py"),
+                    os.path.join("b", "y.py"), os.path.join("c", "w.py")]

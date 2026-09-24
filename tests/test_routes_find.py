@@ -94,6 +94,16 @@ def test_read_files_resolves_a_path_by_suffix_when_the_exact_path_is_wrong(tmp_p
     assert "export default login" in text
 
 
+def test_read_files_resolves_an_ambiguous_suffix_the_same_way_whatever_the_walk_order(
+        tmp_path, either_walk_order):
+    """Two files can end in the path the model named; the first in sorted
+    order is read, so the diagram's source does not depend on scandir."""
+    repo = _repo(tmp_path, {"svc1/api/handlers.go": "package svc1\n",
+                            "svc2/api/handlers.go": "package svc2\n"})
+    _text, resolved, _ = rf.read_files(repo, ["api/handlers.go"])
+    assert resolved == ["svc1/api/handlers.go"]
+
+
 def test_read_files_refuses_a_path_that_climbs_out_of_the_repository(tmp_path):
     """coderay-q2r.16. The path list is LLM output, and the LLM is reading the
     target repository's own untrusted files.
