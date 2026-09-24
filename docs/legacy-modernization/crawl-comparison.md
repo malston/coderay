@@ -39,7 +39,7 @@ How Anthropic's `code-modernization` plugin (see `webinar-summary.md`) lines up 
 ## Shared lessons
 
 - **Stored XSS from repo text.** The plugin escapes `<`, `>` and `&` before injecting `topology.json` into a `<script>` block. Crawl learned the same lesson (`.full-review/02a-security.md`) and escapes untrusted input at render time.
-- **Untrusted code as data.** Both treat repo content as hostile. The plugin tells its agents to report instruction-shaped text, and lists it for the reader (`injectionFlags`). Crawl does not look for it. Its defense is at the output: escaping, and markdown images turned off outside the tour, so a model that was steered still cannot leak data from the page.
+- **Untrusted code as data.** Both treat repo content as hostile. The plugin tells its agents to report instruction-shaped text, and lists it for the reader (`injectionFlags`). Crawl's tour prompts wrap repo text in an untrusted-data boundary and tell the model to ignore directives in it (coderay-qn7), but nothing looks for such text or reports it. Crawl's main defense is at the output: escaping, and markdown images turned off outside the tour, so a model that was steered still cannot leak data from the page.
 - **Say when evidence is missing.** The plugin's preflight marks what it could not check (for example "Ready-with-gaps: no security scanner"). Crawl does the same where evidence is unavailable (architecture's "no git" note, interfaces' `sequence_grounded=False`).
 
 ## Candidates for crawl
