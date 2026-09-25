@@ -7,7 +7,9 @@ from datetime import datetime, timezone
 from .call_llm import get_usage, open_prompt_log
 from .env import env_defaults
 from .files import write_text_atomic
+from .preview import PATH_LIMIT
 from .render import render_html, render_markdown
+from .text import printable
 
 def require_directory(repo_path):
     """SystemExit unless `repo_path` is a directory a crawl can walk.
@@ -26,13 +28,13 @@ def require_directory(repo_path):
         raise SystemExit(f"{repo_path} cannot be read")
 
 
-def run_flow(flow, shared, out_dir, dump_state):
+def run_flow(flow, shared, out_dir, dump_state, log=None):
     """Run `flow` against `shared`, keeping its partial progress on failure
     (see keeping_results)."""
-    keeping_results(lambda: flow.run(shared), shared, out_dir, dump_state)
+    keeping_results(lambda: flow.run(shared), shared, out_dir, dump_state, log)
 
 
-def keeping_results(step, shared, out_dir, dump_state):
+def keeping_results(step, shared, out_dir, dump_state, log=None):
     """Call `step()`. On an unhandled exception, or Ctrl-C, call
     `dump_state(shared, out_dir)` to write whatever results `shared` holds,
     say where they landed on stderr beside the traceback, and re-raise (an
@@ -54,6 +56,10 @@ def keeping_results(step, shared, out_dir, dump_state):
         else:
             if state_path:
                 print(f"\n{what}. Wrote partial run state to {state_path}", file=sys.stderr)
+        # The run log otherwise ends at its header and reads like a run still
+        # going. The message carries model output and repository text, so it
+        # goes through printable() as the chapter titles do (coderay-189).
+        append_run_log(log, f"failed:   {printable(f'{type(why).__name__}: {why}', PATH_LIMIT)}")
         raise
 
 def write_run_state(shared, out_dir, skip=frozenset()):

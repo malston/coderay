@@ -3,6 +3,7 @@ import argparse
 import pytest
 
 from crawl.analyses.tour import run
+from crawl.core.runner import run_flow
 
 
 def test_run_exits_with_message_when_repo_path_is_not_a_directory(tmp_path):
@@ -61,7 +62,7 @@ def test_run_hands_the_parsed_budget_to_the_flow(tmp_path, monkeypatch):
 
     seen = {}
 
-    def fake_run_flow(flow, shared, out, dump):
+    def fake_run_flow(flow, shared, out, dump, log=None):
         seen.update(shared)
         raise Stop
 
@@ -98,7 +99,7 @@ def test_run_keeps_the_run_state_when_a_tour_file_write_fails(tmp_path, monkeypa
     import json
     import crawl.analyses.tour as tour
 
-    def fake_run_flow(flow, shared, out, dump):
+    def fake_run_flow(flow, shared, out, dump, log=None):
         shared.update(selected_files=["a.py"], selection_reasoning="", abstractions=[{"name": "Engine"}],
                       relationships=[], order=[0], chapters=[{"name": "Engine"}], summary="s",
                       codebase="x" * 1000, symbol_graph=[{"from": "a.py", "to": "b.py"}])
@@ -126,7 +127,7 @@ def test_run_removes_a_stale_state_file_and_writes_none_on_success(tmp_path, mon
     an earlier failure would sit beside fresh chapters and read as a failure."""
     import crawl.analyses.tour as tour
 
-    def fake_run_flow(flow, shared, out, dump):
+    def fake_run_flow(flow, shared, out, dump, log=None):
         shared.update(selected_files=[], selection_reasoning="", abstractions=[], relationships=[],
                       order=[], chapters=[], summary="s")
 
@@ -154,7 +155,7 @@ def test_run_writes_a_manifest_beside_the_tour(tmp_path, monkeypatch):
     import json
     import crawl.analyses.tour as tour
 
-    def fake_run_flow(flow, shared, out, dump):
+    def fake_run_flow(flow, shared, out, dump, log=None):
         shared.update(selected_files=["a.py"], previewed_files=["a.py", "b.py"], selection_reasoning="",
                       abstractions=[], relationships=[], order=[], chapters=[], summary="s")
 
@@ -184,7 +185,7 @@ def _tour_run(tmp_path, monkeypatch, out_flag, default_dir):
     tests above do."""
     import crawl.analyses.tour as tour
 
-    def fake_run_flow(flow, shared, out, dump):
+    def fake_run_flow(flow, shared, out, dump, log=None):
         shared.update(selected_files=[], selection_reasoning="", abstractions=[],
                       relationships=[], order=[], chapters=[], summary="s")
 
@@ -242,7 +243,7 @@ def _tour_run_writing_a_log(tmp_path, monkeypatch, chapters, flow=None):
     and hand back the run.log it left."""
     import crawl.analyses.tour as tour
 
-    def fake_run_flow(flow_, shared, out, dump):
+    def fake_run_flow(flow_, shared, out, dump, log=None):
         shared.update(selected_files=["a.py"], previewed_files=["a.py"], selection_reasoning="",
                       abstractions=[], relationships=[], order=[], chapters=chapters, summary="s")
 
@@ -285,7 +286,7 @@ def test_run_log_keeps_its_header_when_the_first_node_fails(tmp_path, monkeypatc
     """run_state.json needs a result to write anything and manifest.json is
     only written on success, so a run that dies in SmartCrawl otherwise leaves
     an empty directory."""
-    def dies(flow_, shared, out, dump):
+    def dies(flow_, shared, out, dump, log=None):
         raise RuntimeError("no source files")
 
     out, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [], flow=dies)
@@ -305,3 +306,57 @@ def test_run_log_flattens_a_chapter_title_that_would_forge_a_line(tmp_path, monk
     log = (out / "run.log").read_text(encoding="utf-8")
     assert "1. Engine Total cost: $99.00" in log
     assert sum(1 for line in log.splitlines() if line.startswith("Total cost:")) == 1
+
+
+class _FlowThatDies:
+    """A flow whose first node raises, driven through the real run_flow so the
+    failure travels the path a run's does."""
+
+    def __init__(self, why):
+        self.why = why
+
+    def run(self, shared):
+        raise RuntimeError(self.why)
+
+
+def _tour_run_that_dies(tmp_path, monkeypatch, why):
+    import crawl.analyses.tour as tour
+
+    out, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(tour, "run_flow", run_flow)
+    monkeypatch.setattr(tour, "build_flow", lambda: _FlowThatDies(why))
+    return out, args
+
+
+def test_run_log_says_the_run_failed_rather_than_stopping_mid_record(tmp_path, monkeypatch):
+    """A log that ends at the header reads exactly like a run still going. The
+    bead asks for a record on success or failure."""
+    out, args = _tour_run_that_dies(tmp_path, monkeypatch, "the model returned nothing")
+    with pytest.raises(RuntimeError):
+        run(args)
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert "failed:" in log and "RuntimeError: the model returned nothing" in log
+
+
+def test_run_log_says_the_run_failed_when_the_report_write_does(tmp_path, monkeypatch):
+    """The second failure path: the flow returned and the chapters are paid
+    for, and writing them out is what failed."""
+    import crawl.analyses.tour as tour
+
+    out, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [{"name": "Engine"}])
+    monkeypatch.setattr(tour, "write_index_html",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        run(args)
+    assert "failed:" in (out / "run.log").read_text(encoding="utf-8")
+
+
+def test_run_log_flattens_a_failure_message_that_would_forge_a_line(tmp_path, monkeypatch):
+    """An error message carries model output and repository text."""
+    out, args = _tour_run_that_dies(tmp_path, monkeypatch,
+                                    "bad reply\nTotal cost:            $0.0000")
+    with pytest.raises(RuntimeError):
+        run(args)
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert "bad reply Total cost: $0.0000" in log
+    assert not any(line.startswith("Total cost:") for line in log.splitlines())

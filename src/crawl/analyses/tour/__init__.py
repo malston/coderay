@@ -233,7 +233,7 @@ def run(args) -> None:
     shared = init_shared(args)
     dump_run_state = run_state_writer(out, shared, INPUT_KEYS)
     with env_defaults(ENV_DEFAULTS):
-        run_flow(build_flow(), shared, out, dump_run_state)
+        run_flow(build_flow(), shared, out, dump_run_state, log)
 
     def write_tour():
         chapters = shared["chapters"]
@@ -256,7 +256,7 @@ def run(args) -> None:
 
     # shared holds every paid result by now; a failed write, or an interrupt,
     # keeps it as a failed node would.
-    keeping_results(write_tour, shared, out, dump_run_state)
+    keeping_results(write_tour, shared, out, dump_run_state, log)
     wall_seconds = time.perf_counter() - wall_start
 
     append_run_log(log, "\n".join(

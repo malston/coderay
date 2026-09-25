@@ -73,7 +73,7 @@ def test_tour_run_applies_its_env_defaults_around_the_flow(tmp_path, monkeypatch
     class Stop(Exception):
         pass
 
-    def fake_run_flow(flow, shared, out, dump):
+    def fake_run_flow(flow, shared, out, dump, log=None):
         seen["cap"] = max_output_tokens()
         raise Stop
 
