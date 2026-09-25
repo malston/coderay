@@ -74,6 +74,7 @@ def _repo(tmp_path):
     run("init", "-q")
     run("config", "user.email", "t@example.com")
     run("config", "user.name", "Tester")
+    run("config", "maintenance.auto", "false")
     run("add", "-A")
     run("commit", "-qm", "first commit")
     return repo
