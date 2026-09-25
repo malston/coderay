@@ -422,6 +422,16 @@ def test_sdk_unavailable_section_survives_bundle_truncation(tmp_path):
     assert "SDK IMPORTS unavailable" in bundle
 
 
+def test_the_budget_keeps_the_same_files_whatever_order_the_filesystem_lists(tmp_path, either_walk_order):
+    """The budget cut takes whole sections from the end, so the section order
+    decides which files survive; scandir order differs by filesystem, and ext4
+    varies it by volume, which made a split test pass on one CI runner and
+    fail on the next."""
+    repo = _repo(tmp_path, {f"{app}/docker-compose.yml": "services: {}\n" + "# pad\n" * 10
+                            for app in "abc"})
+    assert ac.build_bundle(repo, max_chars=200)[1]["files"] == ["a/docker-compose.yml"]
+
+
 def test_sdk_imports_say_so_when_the_target_sits_inside_another_checkout(tmp_path):
     """`git -C` walks up to the enclosing repository, and `git grep` searches
     tracked files only, so a tarball extracted inside some other checkout

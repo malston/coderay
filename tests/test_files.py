@@ -432,3 +432,26 @@ def test_list_files_does_not_blame_the_keep_filter_for_a_genuine_typo(tmp_path):
     list_files(repo, exclude=["nope/**"], unmatched=unmatched)
     assert unmatched[0].filtered is False
     assert unmatched[0].skipped is None
+
+
+def _unsorted_tree(tmp_path):
+    for rel in ("b/y.py", "b/x.py", "a/z.py", "c/w.py", "skip/v.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x = 1\n", encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_walk_yields_the_same_order_whatever_order_the_filesystem_lists(tmp_path, either_walk_order):
+    """Budgeted crawlers keep files in walk order, so the order must not depend
+    on scandir, which differs by filesystem and, on ext4, by volume."""
+    repo = _unsorted_tree(tmp_path)
+    seen = [(os.path.relpath(d, repo), fs) for d, _dn, fs in files.walk(repo, frozenset({"skip"}))]
+    assert seen == [(".", []), ("a", ["z.py"]), ("b", ["x.py", "y.py"]), ("c", ["w.py"])]
+
+
+def test_list_files_returns_paths_in_sorted_order_whatever_the_filesystem_lists(tmp_path, either_walk_order):
+    """Which files fit under a budget must not depend on scandir order."""
+    repo = _unsorted_tree(tmp_path)
+    rels = [os.path.relpath(p, repo) for p in list_files(repo, skip_dirs={"skip"})]
+    assert rels == [os.path.join("a", "z.py"), os.path.join("b", "x.py"),
+                    os.path.join("b", "y.py"), os.path.join("c", "w.py")]

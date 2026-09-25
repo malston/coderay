@@ -21,7 +21,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path, walk)
 from crawl.core.gosrc import without_comments
 
 SKIP_DIRS = DEFAULT_SKIP_DIR | {'.storybook'}
@@ -80,9 +80,7 @@ def _is_manifest_name(base):
 
 
 def _walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        yield dirpath, dirnames, filenames
+    return walk(root, SKIP_DIRS)
 
 
 def is_route_file(rel):
@@ -253,8 +251,7 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
         if not os.path.isfile(full):
             if index is None:
                 index = []
-                for dp, dn, fn in _walk(repo):
-                    dn[:] = dn  # already filtered by _walk
+                for dp, _dn, fn in _walk(repo):
                     for f in fn:
                         index.append(os.path.relpath(os.path.join(dp, f), repo))
             key = rel.replace(os.sep, "/")

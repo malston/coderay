@@ -21,7 +21,7 @@ import re
 import subprocess
 import tomllib
 
-from crawl.core import DEFAULT_SKIP_DIR, readable
+from crawl.core import DEFAULT_SKIP_DIR, readable, walk
 from crawl.core.gosrc import module_path
 from crawl.core.redact import Counts, redact_config_and_secrets
 
@@ -101,9 +101,7 @@ def go_sdk_name(path):
 
 
 def _walk(root):
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        yield dirpath, dirnames, filenames
+    return walk(root, SKIP_DIRS)
 
 
 ENV_READ_LIMIT = 40_000        # shared with build_bundle's .env truncation check
@@ -717,7 +715,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
 
     # What left the machine (coderay-3eu): a section whose text starts past the
     # cut below never reaches the model, so its files are not listed. Sorted,
-    # since the walk order differs by platform.
+    # since sections are grouped by kind, not by path.
     #
     # Those paths are collected rather than counted: raising the budget brings
     # them back, which makes them dropped by it (coderay-05w.4). They are taken

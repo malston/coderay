@@ -254,25 +254,6 @@ def test_bundle_drop_line_points_to_estimate_token_usage_past_the_threshold(tmp_
     assert "before a real run" in out
 
 
-def test_list_files_walks_directories_in_sorted_order(tmp_path, monkeypatch):
-    """Which files fit under the budget must not depend on scandir order, so
-    the walk is fed a scrambled order and must still come out sorted."""
-    import os
-    from crawl.core import files, list_files
-    names = ["mid", "zeta", "alpha", "omega", "beta"]
-    repo = _tree(tmp_path, {f"{d}/f.py": "x\n" for d in names})
-    real_walk = os.walk
-
-    def scrambled(root, **kw):
-        for dirpath, dirnames, filenames in real_walk(root, **kw):
-            dirnames.sort(key=names.index) if set(dirnames) == set(names) else None
-            yield dirpath, dirnames, filenames
-
-    monkeypatch.setattr(files.os, "walk", scrambled)
-    rels = [pathlib.Path(p).relative_to(repo).parts[0] for p in list_files(repo)]
-    assert rels == sorted(names)
-
-
 @pytest.mark.parametrize("node", [n.PainScene, n.VariantSentence])
 def test_prose_nodes_reject_a_blank_reply(monkeypatch, node):
     """A whitespace reply passed .strip() and rendered an empty blockquote."""
