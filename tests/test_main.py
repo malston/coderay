@@ -320,6 +320,71 @@ def test_format_session_summary_sums_cost_across_records_for_a_priced_model():
     assert "Total duration (API):  3s" in out
 
 
+def _usage(label, **counts):
+    record = {
+        "provider": "anthropic", "model": "claude-sonnet-5",
+        "input_tokens": 0, "output_tokens": 0,
+        "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "duration_s": 0.0, "cached": False, "label": label,
+    }
+    record.update(counts)
+    return record
+
+
+def _call_line(out, label):
+    return next(line for line in out.splitlines() if line.strip().startswith(label))
+
+
+def test_format_session_summary_breaks_cost_down_by_call():
+    usage = [
+        _usage("select-files", input_tokens=1_000_000, duration_s=4.0),
+        _usage("write-chapter", output_tokens=500_000, duration_s=3.0),
+        _usage("write-chapter", output_tokens=500_000, duration_s=2.0),
+    ]
+    out = format_session_summary(usage, wall_seconds=12.0)
+
+    assert "Total cost:            $12.0000" in out
+    assert "By call:" in out
+
+    select = _call_line(out, "select-files")
+    assert "1 call" in select and "2 calls" not in select
+    assert "$2.0000" in select
+    assert "4s" in select
+    assert "1000000 input, 0 output, 0 cache read, 0 cache write" in select
+
+    chapters = _call_line(out, "write-chapter")
+    assert "2 calls" in chapters
+    assert "$10.0000" in chapters
+    assert "5s" in chapters
+    assert "0 input, 1000000 output, 0 cache read, 0 cache write" in chapters
+
+
+def test_format_session_summary_lists_calls_in_the_order_they_ran():
+    # Run order, not alphabetical: these two labels sort the other way round,
+    # so a sorted list would read as a pipeline that ran backwards.
+    usage = [_usage("write-chapter"), _usage("select-files"), _usage("write-chapter")]
+    out = format_session_summary(usage, wall_seconds=1.0)
+    labels = [line.split()[0] for line in out.splitlines()
+              if line.startswith("  ") and not line.startswith("   ")]
+    assert labels == ["write-chapter", "select-files"]
+
+
+def test_format_session_summary_names_an_unlabeled_call():
+    out = format_session_summary([_usage(None, input_tokens=10)], wall_seconds=1.0)
+    assert "1 call" in _call_line(out, "unlabeled")
+
+
+def test_format_session_summary_reports_an_unpriced_call_as_unknown():
+    usage = [
+        _usage("select-files", input_tokens=1_000_000),
+        dict(_usage("write-chapter", output_tokens=10), model="gpt-6-mystery", provider="openai"),
+    ]
+    out = format_session_summary(usage, wall_seconds=1.0)
+    assert "Total cost:            unknown" in out
+    assert "$2.0000" in _call_line(out, "select-files")
+    assert "unknown" in _call_line(out, "write-chapter")
+
+
 def test_format_session_summary_handles_empty_usage():
     out = format_session_summary([], wall_seconds=0.4)
     assert "Total cost:            $0.0000" in out

@@ -427,6 +427,23 @@ def test_cache_hit_records_a_zero_usage_entry(monkeypatch, tmp_path):
     assert hit_record["duration_s"] == 0.0
 
 
+def test_usage_record_carries_the_active_prompt_label(monkeypatch, tmp_path):
+    # The label the prompt log already names each call by is what the Session
+    # summary groups cost on, so it has to reach the usage record too, on the
+    # cached path as well as the live one (coderay-bz3).
+    call_llm_module.CACHE_DIR = str(tmp_path)
+    call_llm_module.reset_usage()
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+
+    with prompt_label("identify-abstractions"):
+        call_llm("prompt")  # live
+        call_llm("prompt")  # served from cache
+    call_llm("unlabeled prompt")
+
+    assert [r["label"] for r in call_llm_module.get_usage()] == [
+        "identify-abstractions", "identify-abstractions", None]
+
+
 def test_resolve_provider_and_model_matches_call_llm_defaults():
     from crawl.core.call_llm import resolve_provider_and_model
     assert resolve_provider_and_model() == ("anthropic", "claude-sonnet-5")

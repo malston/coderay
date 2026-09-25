@@ -48,7 +48,7 @@ The tour's codebase figure is modeled rather than measured. A run bundles the fi
 
 The estimate cannot account for prompt caching, since it never makes a real LLM call. A real run reuses the same codebase text across the Analyze, Relate, and WriteChapters calls, so part of what the estimate treats as full-price input ends up billed as cheaper cache reads. On a repo where caching kicks in heavily, the cost reported after a real run can come in below this estimate's low end.
 
-A real run prints a `Session` summary at the end with the actual token counts and cost, based on the usage each LLM call reported.
+A real run prints a `Session` summary at the end with the actual token counts and cost, based on the usage each LLM call reported. Under the totals it lists one line per call -- `select-files`, `identify-abstractions`, `analyze-relationships`, `write-chapter` -- with that call's share of the cost, so a run that came in over this estimate says which call spent the money. The names are the ones `prompt_log.jsonl` uses.
 
 ## What the crawl reads, in three steps
 
