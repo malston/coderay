@@ -170,22 +170,28 @@ class SmartCrawl(Node):
     """First filter by extension and size (prune the obvious),
     then ask the LLM to pick the ~0.1-2% of files that capture the architecture.
 
-    Two sizes govern that pick and neither has a command-line flag or an
-    environment variable: PREVIEW_BUDGET, the characters of manifest the
-    selection prompt may carry, and target_count(), how many files it asks
-    for. prep reads both off `shared` so a test can drive the crawl at a small
-    size, and nothing on the CLI path writes either key, so a run gets the
-    defaults (coderay-hr9). README.md and docs/estimate-token-usage.md say the
-    same, and tests/test_main.py pins it.
+    Two sizes govern that pick, and no flag or environment variable sets
+    either: PREVIEW_BUDGET, which prep divides by PREVIEW_CHARS_PER_FILE into a
+    cap on how many files the manifest may list, and target_count(), how many
+    of those the prompt asks the model for. Each entry carries an index and a
+    path on top of its capped preview, so the manifest runs a little past the
+    character figure the cap was derived from. prep reads both off `shared` so
+    a test can drive the crawl at a small size, and nothing on the CLI path
+    writes either key, so a run gets the defaults (coderay-hr9). README.md and
+    docs/estimate-token-usage.md say the same, and tests/test_main.py pins the
+    keys `shared` arrives with.
 
-    The manifest budget stays off the command line because the manifest goes
-    out as one prompt: at the 2.5 chars-per-token divisor call_llm's pre-flight
-    guard measures with, 1,000,000 characters already estimates around 400,000
-    input tokens against the 1,000,000-token input ceiling recorded for
-    claude-sonnet-5. When an estimate reports files dropped before the model
-    saw them, --include and --exclude are what move that count, by narrowing
-    the pool the manifest is cut from. --codebase-budget does not: it sizes
-    post's bundle, over files the model has already picked.
+    The manifest budget stays off the command line because the whole manifest
+    goes out as one prompt, and nothing downstream can split it: a flag would
+    let a user push that single call past the provider's input ceiling, where
+    the pre-flight guard refuses it and the run ends with nothing. At the 2.5
+    chars-per-token divisor call_llm measures with, the 1,000,000-char default
+    already estimates around 400,000 input tokens against the 1,000,000-token
+    ceiling recorded for claude-sonnet-5, and a smaller ceiling leaves less
+    room than that. When an estimate reports files dropped before the model saw
+    them, --include and --exclude are what move that count, by narrowing the
+    pool the manifest is cut from. --codebase-budget does not: it sizes post's
+    bundle, over files the model has already picked.
 
     The selection count is a request rather than a limit. prompts/select-files.md
     asks for target_count files "or fewer" and exec's normalize() checks only
