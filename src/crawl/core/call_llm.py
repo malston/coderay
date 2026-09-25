@@ -235,6 +235,7 @@ def max_output_tokens():
 def _record_usage(provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, duration_s, cached):
     _usage_log.append({
         "provider": provider, "model": model,
+        "label": _active_label["v"],
         "input_tokens": input_tokens, "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens, "cache_write_tokens": cache_write_tokens,
         "duration_s": duration_s, "cached": cached,
