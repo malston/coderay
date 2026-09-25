@@ -233,3 +233,75 @@ def test_run_says_nothing_when_the_directory_held_no_earlier_chapters(tmp_path, 
     out.mkdir()
     _tour_run(tmp_path, monkeypatch, out_flag=None, default_dir=out)
     assert "Removed" not in capsys.readouterr().out
+
+
+# ---- coderay-189: the plain-text run log
+
+def _tour_run_writing_a_log(tmp_path, monkeypatch, chapters, flow=None):
+    """Drive run() with the flow and the writers faked, as the tests above do,
+    and hand back the run.log it left."""
+    import crawl.analyses.tour as tour
+
+    def fake_run_flow(flow_, shared, out, dump):
+        shared.update(selected_files=["a.py"], previewed_files=["a.py"], selection_reasoning="",
+                      abstractions=[], relationships=[], order=[], chapters=chapters, summary="s")
+
+    monkeypatch.setattr(tour, "resolve_provider_and_model", lambda: ("anthropic", "claude-x"))
+    monkeypatch.setattr(tour, "ensure_priced", lambda p, m: None)
+    monkeypatch.setattr(tour, "run_flow", flow or fake_run_flow)
+    for w in ("write_chapter_files", "write_index_md", "write_index_html", "write_manifest"):
+        monkeypatch.setattr(tour, w, lambda *a, **k: None)
+    out = tmp_path / "o"
+    args = argparse.Namespace(repo_path=str(tmp_path), out=str(out), instructions="beginner-tutorial",
+                              dry_run=False, codebase_budget=1_000_000)
+    return out, args
+
+
+def test_run_writes_a_run_log_naming_the_target_the_output_and_the_chapters(tmp_path, monkeypatch):
+    out, args = _tour_run_writing_a_log(
+        tmp_path, monkeypatch, [{"name": "Engine"}, {"name": "Storage"}])
+    run(args)
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert "crawl tour" in log
+    assert str(tmp_path.resolve()) in log, "the target's full path, which manifest.json holds only the basename of"
+    assert str(out) in log
+    assert "beginner-tutorial" in log and "anthropic/claude-x" in log
+    assert "1. Engine" in log and "2. Storage" in log
+
+
+def test_run_log_carries_the_session_summary_the_run_printed(tmp_path, monkeypatch, capsys):
+    """The cost breakdown is printed and otherwise gone; nothing else on disk
+    records it."""
+    out, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [{"name": "Engine"}])
+    run(args)
+    printed = capsys.readouterr().out
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert "Total cost:" in log
+    summary = printed[printed.index("Session"):].rstrip("\n")
+    assert summary in log, "the log carries the same block the run printed, not a second wording"
+
+
+def test_run_log_keeps_its_header_when_the_first_node_fails(tmp_path, monkeypatch):
+    """run_state.json needs a result to write anything and manifest.json is
+    only written on success, so a run that dies in SmartCrawl otherwise leaves
+    an empty directory."""
+    def dies(flow_, shared, out, dump):
+        raise RuntimeError("no source files")
+
+    out, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [], flow=dies)
+    with pytest.raises(RuntimeError, match="no source files"):
+        run(args)
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert str(tmp_path.resolve()) in log and "beginner-tutorial" in log
+    assert "Total cost:" not in log
+
+
+def test_run_log_flattens_a_chapter_title_that_would_forge_a_line(tmp_path, monkeypatch):
+    """A chapter title is LLM output written over repository text. One holding
+    a newline would otherwise write its own line into the log."""
+    out, args = _tour_run_writing_a_log(
+        tmp_path, monkeypatch, [{"name": "Engine\nTotal cost:            $99.00"}])
+    run(args)
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert "1. Engine Total cost: $99.00" in log
+    assert sum(1 for line in log.splitlines() if line.startswith("Total cost:")) == 1

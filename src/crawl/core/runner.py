@@ -141,6 +141,46 @@ def write_manifest(analysis_name, repo_name, described, out_dir, usage):
     return _write_json(os.path.join(out_dir, "manifest.json"), manifest)
 
 
+def open_run_log(out_dir, header):
+    """Start run.log in out_dir with `header` and return its path, or None when
+    it cannot be written.
+
+    Opened before the first node runs, so a run that dies early still leaves a
+    record of what was attempted: write_run_state has nothing to write until a
+    node has produced a result, and manifest.json is only written once the
+    report is. Truncating, since the default out_dir is the same one run to
+    run and an earlier run's log would read as this one's. Appended to from
+    then on, not written atomically as manifest.json is: a rename swaps the
+    file out from under a reader following it (coderay-189)."""
+    path = os.path.join(out_dir, "run.log")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(header + "\n")
+    except OSError as e:
+        print(f"Could not open the run log at {path}: {type(e).__name__}: {e}",
+              file=sys.stderr, flush=True)
+        return None
+    return path
+
+
+def append_run_log(path, text):
+    """Add `text` to the run log at `path`, or do nothing when there is none.
+
+    A failure prints and the run carries on: everything appended is written
+    after the report is, so there is no paid result left to lose. It is not
+    swallowed the way _log_prompt swallows one, though -- the cost figure this
+    carries is recorded nowhere else, and a log that quietly stopped short
+    reads exactly like a run that did."""
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+    except OSError as e:
+        print(f"Could not write the run log at {path}: {type(e).__name__}: {e}",
+              file=sys.stderr, flush=True)
+
+
 def report_redactions(shared):
     """Print one line naming how many secrets were stripped before any prompt
     left the machine, or nothing when the tally is empty or absent."""

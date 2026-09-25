@@ -399,3 +399,56 @@ def test_an_interrupt_inside_the_dump_write_leaves_no_state_file_and_no_temporar
     assert not (out / "run_state.json").exists()
     assert list(out.iterdir()) == []
     assert "run state" not in capsys.readouterr().err
+
+
+# ---- coderay-189: the plain-text run log
+
+def test_open_run_log_writes_the_header_before_anything_else_runs(tmp_path):
+    from crawl.core.runner import open_run_log
+
+    path = open_run_log(str(tmp_path), "crawl tour\ntarget:  /somewhere")
+    assert path == str(tmp_path / "run.log")
+    assert (tmp_path / "run.log").read_text(encoding="utf-8") == "crawl tour\ntarget:  /somewhere\n"
+
+
+def test_open_run_log_replaces_the_log_an_earlier_run_left(tmp_path):
+    """The default output directory is the same run to run, so an earlier
+    run's log would sit beside this run's report and read as this one's."""
+    from crawl.core.runner import open_run_log
+
+    (tmp_path / "run.log").write_text("an earlier run\n", encoding="utf-8")
+    open_run_log(str(tmp_path), "crawl tour")
+    assert (tmp_path / "run.log").read_text(encoding="utf-8") == "crawl tour\n"
+
+
+def test_open_run_log_says_so_on_stderr_and_returns_none_when_it_cannot_write(tmp_path, capsys):
+    from crawl.core.runner import open_run_log
+
+    assert open_run_log(str(tmp_path / "missing"), "crawl tour") is None
+    assert "run log" in capsys.readouterr().err
+
+
+def test_append_run_log_adds_a_line_and_keeps_what_is_there(tmp_path):
+    from crawl.core.runner import append_run_log, open_run_log
+
+    path = open_run_log(str(tmp_path), "crawl tour")
+    append_run_log(path, "chapters:")
+    append_run_log(path, "  1. Engine")
+    assert (tmp_path / "run.log").read_text(encoding="utf-8") == "crawl tour\nchapters:\n  1. Engine\n"
+
+
+def test_append_run_log_does_nothing_without_a_log(tmp_path):
+    from crawl.core.runner import append_run_log
+
+    append_run_log(None, "chapters:")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_append_run_log_says_so_on_stderr_when_the_write_fails(tmp_path, capsys):
+    """The run's paid results are already on disk by the time anything is
+    appended, so the append cannot abort the run -- but losing the cost record
+    silently is the thing this log exists to prevent."""
+    from crawl.core.runner import append_run_log
+
+    append_run_log(str(tmp_path / "missing" / "run.log"), "Total cost: $1.00")
+    assert "run log" in capsys.readouterr().err

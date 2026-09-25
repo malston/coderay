@@ -2,15 +2,16 @@
 graph, identifies abstractions, relates them, and writes a multi-chapter tour."""
 import os
 import time
-from datetime import date
+from datetime import date, datetime
 
 from crawl.core import (Counts, ensure_priced, get_usage, open_prompt_log,
                         reset_usage, resolve_provider_and_model)
 from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, printable, unmatched_notes)
-from crawl.core.runner import (keeping_results, report_redactions, require_directory,
-                                run_flow, run_state_writer, write_manifest)
+from crawl.core.runner import (append_run_log, keeping_results, open_run_log,
+                                report_redactions, require_directory, run_flow,
+                                run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
 from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, ESTIMATING, NO_SOURCE,
                                        PREVIEW_CHARS_PER_FILE, PipelineState,
@@ -219,6 +220,14 @@ def run(args) -> None:
 
     reset_usage()
     open_prompt_log(out)
+    log = open_run_log(out, "\n".join([
+        f"crawl {NAME}",
+        f"started:  {datetime.now().astimezone().isoformat(timespec='seconds')}",
+        f"target:   {os.path.abspath(args.repo_path)}",
+        f"output:   {os.path.abspath(out)}",
+        f"lens:     {args.instructions}",
+        f"model:    {provider}/{model}",
+    ]))
     wall_start = time.perf_counter()
 
     shared = init_shared(args)
@@ -250,8 +259,14 @@ def run(args) -> None:
     keeping_results(write_tour, shared, out, dump_run_state)
     wall_seconds = time.perf_counter() - wall_start
 
+    append_run_log(log, "\n".join(
+        ["chapters:"] + [f"  {i}. {printable(ch['name'], PATH_LIMIT)}"
+                         for i, ch in enumerate(shared["chapters"], 1)]))
+
     report_redactions(shared)
     print(f"\nWrote tour to {out}/")
     print(f"  Open {out}/index.html in a browser")
     print()
-    print(format_session_summary(get_usage(), wall_seconds))
+    summary = format_session_summary(get_usage(), wall_seconds)
+    print(summary)
+    append_run_log(log, f"wrote:    {os.path.abspath(out)}/index.html\n\n{summary}")
