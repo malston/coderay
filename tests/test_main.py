@@ -566,6 +566,29 @@ def test_prep_records_the_target_it_settled_on(tmp_path):
     assert overridden["target_files_used"] == 3
 
 
+def test_the_two_manifest_knobs_are_reachable_only_from_code(tmp_path):
+    """SmartCrawl.prep reads preview_budget and target_files off `shared`, and
+    the test above drives both that way. Neither has a command-line flag, and
+    tour's init_shared sets neither key, so a run always gets the defaults.
+    SmartCrawl's docstring, README.md and docs/estimate-token-usage.md all say
+    so; if this fails because a flag landed, those three say the wrong thing
+    (coderay-hr9)."""
+    import argparse
+    from crawl.analyses import tour
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("repo_path")
+    tour.add_arguments(parser)
+    flags = {action.option_strings[0] for action in parser._actions if action.option_strings}
+    assert "--preview-budget" not in flags
+    assert "--target-files" not in flags
+
+    args = parser.parse_args([str(tmp_path)])
+    shared = tour.init_shared(args)
+    assert "preview_budget" not in shared
+    assert "target_files" not in shared
+
+
 # ---- coderay-46b.9: an earlier run's chapters do not survive beside this one's
 
 def test_clear_chapter_files_removes_chapters_an_earlier_run_left(tmp_path):

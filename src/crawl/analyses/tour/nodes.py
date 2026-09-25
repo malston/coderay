@@ -168,7 +168,31 @@ def slug(s):
 # Step 1. Smart crawl: pick the files that matter
 class SmartCrawl(Node):
     """First filter by extension and size (prune the obvious),
-    then ask the LLM to pick the ~0.1-2% of files that capture the architecture."""
+    then ask the LLM to pick the ~0.1-2% of files that capture the architecture.
+
+    Two sizes govern that pick and neither has a command-line flag or an
+    environment variable: PREVIEW_BUDGET, the characters of manifest the
+    selection prompt may carry, and target_count(), how many files it asks
+    for. prep reads both off `shared` so a test can drive the crawl at a small
+    size, and nothing on the CLI path writes either key, so a run gets the
+    defaults (coderay-hr9). README.md and docs/estimate-token-usage.md say the
+    same, and tests/test_main.py pins it.
+
+    The manifest budget stays off the command line because the manifest goes
+    out as one prompt: at the 2.5 chars-per-token divisor call_llm's pre-flight
+    guard measures with, 1,000,000 characters already estimates around 400,000
+    input tokens against the 1,000,000-token input ceiling recorded for
+    claude-sonnet-5. When an estimate reports files dropped before the model
+    saw them, --include and --exclude are what move that count, by narrowing
+    the pool the manifest is cut from. --codebase-budget does not: it sizes
+    post's bundle, over files the model has already picked.
+
+    The selection count is a request rather than a limit. prompts/select-files.md
+    asks for target_count files "or fewer" and exec's normalize() checks only
+    that the indices are in range. What bounds a longer answer is post's
+    codebase budget, which stops reading once its characters are spent, so
+    truncating the model's list here would be a second guard over one spend.
+    """
     def __init__(self):
         super().__init__(max_retries=1)
 
