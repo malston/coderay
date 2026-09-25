@@ -360,16 +360,22 @@ def _by_call(usage_records):
     groups = {}
     for r in usage_records:
         groups.setdefault(r.get("label") or UNLABELED, []).append(r)
-    width = max(len(label) for label in groups)
-    lines = ["By call:"]
-    for label, records in groups.items():
-        calls = f"{len(records)} call" + ("" if len(records) == 1 else "s")
-        seconds = f"{sum(r['duration_s'] for r in records):.0f}s"
-        lines.append(
-            f"  {label:<{width}}  {calls:<7}  {_cost_of(records):<8}  "
-            f"{seconds:>5}  {_token_counts(records)}"
-        )
-    return lines
+    rows = [(
+        label,
+        f"{len(records)} call" + ("" if len(records) == 1 else "s"),
+        _cost_of(records),
+        f"{sum(r['duration_s'] for r in records):.0f}s",
+        _token_counts(records),
+    ) for label, records in groups.items()]
+    # Each column is sized from what it holds, not from a guess at it: a tour
+    # of ten chapters prints "10 calls", and a fixed width for "9 calls" puts
+    # that row one character out of line with every other (PR 154 review).
+    widths = [max(len(row[i]) for row in rows) for i in range(4)]
+    return ["By call:"] + [
+        f"  {label:<{widths[0]}}  {calls:<{widths[1]}}  {cost:<{widths[2]}}  "
+        f"{seconds:>{widths[3]}}  {counts}"
+        for label, calls, cost, seconds, counts in rows
+    ]
 
 
 def format_session_summary(usage_records, wall_seconds):

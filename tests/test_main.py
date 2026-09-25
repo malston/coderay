@@ -369,6 +369,18 @@ def test_format_session_summary_lists_calls_in_the_order_they_ran():
     assert labels == ["write-chapter", "select-files"]
 
 
+def test_format_session_summary_keeps_its_columns_aligned_past_ten_calls():
+    # A tour of ten chapters makes ten write-chapter calls, so a column sized
+    # for "9 calls" is one a normal run walks straight past (PR 154 review).
+    usage = [_usage("select-files")] + [_usage("write-chapter") for _ in range(12)]
+    out = format_session_summary(usage, wall_seconds=1.0)
+
+    lines = [line for line in out.splitlines() if line.startswith("  ")]
+    assert len(lines) == 2
+    assert "12 calls" in _call_line(out, "write-chapter")
+    assert len({line.index("0 input,") for line in lines}) == 1
+
+
 def test_format_session_summary_names_an_unlabeled_call():
     out = format_session_summary([_usage(None, input_tokens=10)], wall_seconds=1.0)
     assert "1 call" in _call_line(out, "unlabeled")
