@@ -145,6 +145,8 @@ crawl estimate-token-usage tour path/to/repo
 
 Runs only an analysis's crawl step, then sizes the prompts that crawl would fill: no network call, no API key, nothing written to disk. It prints what the crawl found, the input and output token range, and the cost range for the model you have configured, with one line per prompt. Add `--verbose` and it also names every file behind each count, so you can see which files crossed the budget line rather than only how many. [docs/estimate-token-usage.md](docs/estimate-token-usage.md) shows the full report, explains the three steps that decide what a tour reads, and covers `--codebase-budget` and pricing overrides.
 
+On a `tour`, the file-selection manifest and the number of files it asks for are both fixed and have no flag of their own. When the estimate reports files dropped before the model saw them, `--include` and `--exclude` are the lever: they narrow the pool the manifest is cut from. `--codebase-budget` does not reach that step, and raising it will not bring those files back.
+
 ## Example output
 
 A tour run prints its progress, then where it wrote:

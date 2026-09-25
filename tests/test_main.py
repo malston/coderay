@@ -566,6 +566,30 @@ def test_prep_records_the_target_it_settled_on(tmp_path):
     assert overridden["target_files_used"] == 3
 
 
+def test_the_two_manifest_knobs_are_reachable_only_from_code(tmp_path):
+    """SmartCrawl.prep reads preview_budget and target_files off `shared`, with
+    a default for each. The test above drives target_files that way and
+    tests/test_nodes.py drives preview_budget, but nothing on the CLI path
+    writes either key, so a run gets the defaults. SmartCrawl's docstring,
+    README.md and docs/estimate-token-usage.md all say so (coderay-hr9).
+
+    Pinned as the whole key set rather than as two absent names, because a flag
+    only matters if its value reaches `shared`, and every CLI path builds
+    `shared` here: a flag named anything at all, or one whose dest is
+    preview_budget, shows up as a key (PR #153 review). A new key breaks this
+    on purpose. If that is what happened, add it here; if a knob became
+    settable, those three documents say the wrong thing."""
+    import argparse
+    from crawl.analyses import tour
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("repo_path")
+    tour.add_arguments(parser)
+    shared = tour.init_shared(parser.parse_args([str(tmp_path)]))
+    assert set(shared) == {"repo_path", "instructions", "codebase_budget",
+                           "include", "exclude", "redactions"}
+
+
 # ---- coderay-46b.9: an earlier run's chapters do not survive beside this one's
 
 def test_clear_chapter_files_removes_chapters_an_earlier_run_left(tmp_path):
