@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openai = ["openai>=3.14.0,<4"]
+openai = ["openai>=3.22.0,<4"]
 gemini = ["google-genai>=2.24.0,<3"]
 
 [dependency-groups]
