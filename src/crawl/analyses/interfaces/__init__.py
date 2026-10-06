@@ -235,6 +235,12 @@ def preview(args, crawled=None) -> Preview:
 
 
 
+def sample_text(crawled):
+    """The repository text a token count samples."""
+    routes, _found, _read, _budget_cut = crawled
+    return routes
+
+
 def prompt_plan(args, crawled):
     """Four prompts plus the overview. EndpointSequence sends two: an inline
     pick, then the diagram. The diagram prompt also carries the source files the

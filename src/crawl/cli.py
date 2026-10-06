@@ -5,13 +5,18 @@ import sys
 from importlib.metadata import version
 
 from crawl.analyses import ANALYSES
-from crawl.core.call_llm import max_output_tokens
+from crawl.core.call_llm import max_output_tokens, resolve_provider_and_model
 from crawl.core.env import env_defaults, load_dotenv
 from crawl.core.estimate import estimate, format_estimate, resolve_for_estimate
 from crawl.core.preview import aborted, format_preview
 from crawl.core.runner import require_directory
+from crawl.core.token_count import CountError, measure
 
 ESTIMATE = "estimate-token-usage"
+
+UNMEASURED_NOTE = (
+    "Token counts are not measured: this analysis has no repository text to "
+    "sample before a run, so --count-tokens fell back to chars/4.")
 
 # A flag a real run takes that has no meaning here: nothing is written, so
 # accepting it would promise the user an output that never appears.
@@ -34,6 +39,11 @@ def _add_analysis_parsers(subparsers, previewing):
             # Preview to print (coderay-05w.3).
             sub.add_argument("--verbose", action="store_true",
                              help="list the files behind each count, not just how many")
+            sub.add_argument("--count-tokens", action="store_true",
+                             help="measure tokens-per-char on a sample of the repository "
+                                  "text with the provider's own tokenizer, instead of "
+                                  "assuming 4 chars per token. Needs the provider's API key "
+                                  "(and network) for Anthropic and Gemini")
             _drop_arguments(sub, NOT_PREVIEWABLE)
 
 
@@ -48,6 +58,22 @@ def _drop_arguments(parser, flags):
                 group._group_actions.remove(action)
         for option in action.option_strings:
             parser._option_string_actions.pop(option, None)
+
+
+def _resolve_for_count():
+    """The provider and model a count is asked of. Without a key there is no
+    provider to ask, so unlike the default estimate this does not assume one."""
+    try:
+        return resolve_provider_and_model()
+    except RuntimeError as err:
+        sys.exit(f"crawl: --count-tokens needs a provider to ask. {err}")
+
+
+def _measure(provider, model, text):
+    try:
+        return measure(provider, model, text)
+    except CountError as err:
+        sys.exit(f"crawl: --count-tokens could not count. {err}")
 
 
 def main():
@@ -83,18 +109,29 @@ def main():
             crawled = analysis.crawl(args)
             result = analysis.preview(args, crawled)
             plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
-        print(format_preview(analysis.NAME, args.repo_path, result, verbose=args.verbose))
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.
+        measurement, assumed = None, False
         if plan is not None:
-            provider, model, assumed = resolve_for_estimate()
+            # Resolved before anything prints, so a count that fails leaves
+            # stdout empty rather than a preview with no estimate under it.
+            if args.count_tokens:
+                provider, model = _resolve_for_count()
+                if hasattr(analysis, "sample_text"):
+                    measurement = _measure(provider, model, analysis.sample_text(crawled))
+            else:
+                provider, model, assumed = resolve_for_estimate()
+        print(format_preview(analysis.NAME, args.repo_path, result, verbose=args.verbose))
+        if plan is not None:
             # The real run wraps its whole flow in these, so the estimate has to
             # see the same LLM_MAX_OUTPUT_TOKENS or its worst case is wrong for
             # the four analyses that raise it (coderay-5wu.26).
             with env_defaults(getattr(analysis, "ENV_DEFAULTS", {})):
                 cap = max_output_tokens()
-            print(format_estimate(estimate(plan, provider, model, cap, assumed),
-                                  getattr(args, "codebase_budget", None)))
+            result = estimate(plan, provider, model, cap, assumed, measurement)
+            if args.count_tokens and measurement is None:
+                result["notes"].append(UNMEASURED_NOTE)
+            print(format_estimate(result, getattr(args, "codebase_budget", None)))
         return
     ANALYSES[args.analysis].run(args)
 

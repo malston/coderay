@@ -183,6 +183,12 @@ def overview_spec(shared):
 
 
 
+def sample_text(crawled):
+    """The repository text a token count samples."""
+    schema, _migrations = crawled
+    return schema["text"]
+
+
 def prompt_plan(args, crawled):
     """Four prompts plus the overview. Two counts are not fixed: the deep dive
     batches the tables SchemaTour names, and the migration pass does not run at

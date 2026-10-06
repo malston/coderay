@@ -103,26 +103,35 @@ def resolve_for_estimate():
         return (*ASSUMED, True)
 
 
-def estimate(prompts, provider, model, max_output_tokens, assumed=False):
+def estimate(prompts, provider, model, max_output_tokens, assumed=False, measurement=None):
     """What a run of these prompts would send, cost, and whether it would be
     refused before its first call.
 
     `max_output_tokens` is passed in rather than read here, because four of the
     seven analyses raise LLM_MAX_OUTPUT_TOKENS through their own ENV_DEFAULTS.
     Reading the ambient value would report the wrong worst case for those four.
+
+    `measurement` is a token_count.Measurement. Given one, its ratio replaces
+    the chars/4 assumption for every input figure. The ceiling check counts at
+    the larger of that ratio and call_llm's own divisor.
     """
-    low = sum(p.chars_per_call * p.calls[0] for p in prompts) // PRICING_CHARS_PER_TOKEN
-    high = sum(p.chars_per_call * p.calls[1] for p in prompts) // PRICING_CHARS_PER_TOKEN
+    chars_per_token = (PRICING_CHARS_PER_TOKEN if measurement is None
+                       else measurement.chars_per_token)
+    low = int(sum(p.chars_per_call * p.calls[0] for p in prompts) / chars_per_token)
+    high = int(sum(p.chars_per_call * p.calls[1] for p in prompts) / chars_per_token)
     worst_case_output = max_output_tokens * sum(p.calls[1] for p in prompts)
 
     ceiling = input_ceiling(provider, model)
     largest = max((p.ceiling_chars for p in prompts), default=0)
-    largest_tokens = int(largest / CHARS_PER_TOKEN)
+    # The larger of the guard's figure and the measured one, so neither hides a refusal.
+    largest_tokens = max(int(largest / CHARS_PER_TOKEN), int(largest / chars_per_token))
 
     return {
         "provider": provider,
         "model": model,
         "assumed": assumed,
+        "measurement": measurement,
+        "chars_per_token": chars_per_token,
         "input_tokens": (low, high),
         "output_tokens_worst_case": worst_case_output,
         "cost": (_cost(provider, model, low, 0),
@@ -154,6 +163,10 @@ def format_estimate(e, codebase_budget=None):
     low, high = e["input_tokens"]
     assumed = " (assumed: no LLM key is set)" if e.get("assumed") else ""
     lines = ["", f"  Model:           {e['provider']}/{e['model']}{assumed}"]
+    m = e.get("measurement")
+    if m is not None:
+        lines.append(f"  Token counts:    measured with {m.source} on a "
+                     f"{m.sample_chars:,}-char sample ({m.chars_per_token:.2f} chars per token)")
     if codebase_budget is not None:
         # coderay-5wu.15: a user comparing budgets needs to see which one
         # produced the number in front of them.
@@ -171,7 +184,7 @@ def format_estimate(e, codebase_budget=None):
     lines.append("")
     lines.append("  Prompt                          calls     tokens each")
     for p in e["prompts"]:
-        tokens = p.chars_per_call // PRICING_CHARS_PER_TOKEN
+        tokens = int(p.chars_per_call / e["chars_per_token"])
         lines.append(f"    {p.template:<28}{_range(*p.calls):>9}{tokens:>14,}")
 
     for note in (*e["notes"], *_verdict(e)):
@@ -196,7 +209,13 @@ def _verdict(e):
                 "for it would be refused by the provider rather than caught before "
                 "the call."]
     if e["over_ceiling"]:
+        divisor = ""
+        m = e["measurement"]
+        if m is not None:
+            divisor = (f" This check counts at the larger of the pre-flight guard's "
+                       f"{CHARS_PER_TOKEN} chars per token and the measured "
+                       f"{m.chars_per_token:.2f}.")
         return [f"This run would be refused before its first call: its largest prompt "
                 f"is about {largest:,} tokens, over {e['model']}'s {ceiling:,}-token "
-                f"input ceiling. Lower --codebase-budget."]
+                f"input ceiling.{divisor} Lower --codebase-budget."]
     return []

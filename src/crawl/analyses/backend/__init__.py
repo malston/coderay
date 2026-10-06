@@ -196,6 +196,12 @@ def add_arguments(parser) -> None:
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
 
 
+def sample_text(crawled):
+    """The repository text a token count samples."""
+    bundle, _stats = crawled
+    return bundle
+
+
 def prompt_plan(args, crawled):
     """Three prompts, each carrying the whole bundle once, then the overview.
     Every count is fixed: no node here branches on what the model answered."""
