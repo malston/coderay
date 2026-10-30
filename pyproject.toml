@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 openai = ["openai>=3.14.0,<4"]
-gemini = ["google-genai>=2.24.0,<3"]
+gemini = ["google-genai>=2.33.0,<3"]
 
 [dependency-groups]
 dev = ["pytest>=9.1.1,<10", "packaging>=24"]  # packaging: tests parse the dependency ranges
