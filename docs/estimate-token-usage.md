@@ -74,11 +74,11 @@ How each provider counts:
 
 Three things behave differently from the default:
 
-- **No assumed model.** With no key set, the default estimate prices against an assumed model. A count has to ask a real provider, so `--count-tokens` exits with an error naming the key to set.
+- **No assumed model.** With no key set, the default estimate prices against an assumed model. A count has to ask a real provider, so `--count-tokens` exits with an error unless a key is set or `LLM_PROVIDER` names the provider. OpenAI counts locally and needs no key once it is named. Anthropic and Gemini exit naming the key to set.
 - **A failed count stops the command.** A missing SDK, a missing key, a network error, or a provider rejection exits with a message. It never prints a chars/4 figure that looks measured.
 - **Two analyses are not measured.** `tour` builds its bundle from files the model picks, and `git-history` reads commits rather than files, so neither has repository text to sample before a run. They print their usual chars/4 figures and a note saying so. They still need the key, because the command has to know which provider you run against, and without one they exit with the same error.
 
-The templates around the repository text and the prompts that carry none, such as the overview, are priced at the measured ratio without being counted. It is a closer figure than chars/4 and still an estimate. The input-ceiling check counts at the denser of its own conservative 2.5 chars per token and the measured ratio, which is the larger token count, because it predicts a guard that must not read low.
+The templates around the repository text and the prompts that carry none, such as the overview, are priced at the measured ratio without being counted. It is a closer figure than chars/4 and still an estimate. Whether a run would be refused before its first call stays the pre-flight guard's own verdict, at its conservative 2.5 chars per token. When the measured ratio is denser than that and puts the largest prompt over the model's input ceiling, the report says the provider may reject it, because the guard itself would let the run start.
 
 ## What the crawl reads, in three steps
 

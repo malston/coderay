@@ -113,8 +113,10 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
     Reading the ambient value would report the wrong worst case for those four.
 
     `measurement` is a token_count.Measurement. Given one, its ratio replaces
-    the chars/4 assumption for every input figure. The ceiling check counts at
-    the denser of that ratio and call_llm's own divisor.
+    the chars/4 assumption for every input figure. Whether the run would be
+    refused stays call_llm's own verdict at its own divisor; a measured ratio
+    that puts the largest prompt over the ceiling is reported apart from that,
+    as a risk the provider may reject.
     """
     chars_per_token = _chars_per_token(measurement)
     low = int(sum(p.chars_per_call * p.calls[0] for p in prompts) / chars_per_token)
@@ -123,7 +125,8 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
 
     ceiling = input_ceiling(provider, model)
     largest = max((p.ceiling_chars for p in prompts), default=0)
-    largest_tokens = max(int(largest / CHARS_PER_TOKEN), int(largest / chars_per_token))
+    largest_tokens = int(largest / CHARS_PER_TOKEN)
+    measured_tokens = int(largest / chars_per_token)
 
     return {
         "provider": provider,
@@ -139,6 +142,9 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
         # None, not False, when no ceiling is recorded: unchecked is not the
         # same answer as fits, and pricing.input_ceiling sets that rule.
         "over_ceiling": None if ceiling is None else largest_tokens > ceiling,
+        "measured_prompt_tokens": measured_tokens,
+        "measured_over_ceiling": (measurement is not None and ceiling is not None
+                                  and measured_tokens > ceiling),
         "notes": [p.note for p in prompts if p.note] + list(extra_notes),
         "prompts": list(prompts),
     }
@@ -211,13 +217,14 @@ def _verdict(e):
                 "for it would be refused by the provider rather than caught before "
                 "the call."]
     if e["over_ceiling"]:
-        divisor = ""
-        m = e["measurement"]
-        if m is not None:
-            divisor = (f" This check counts at the denser of the pre-flight guard's "
-                       f"{CHARS_PER_TOKEN} chars per token and the measured "
-                       f"{m.chars_per_token:.2f}.")
         return [f"This run would be refused before its first call: its largest prompt "
                 f"is about {largest:,} tokens, over {e['model']}'s {ceiling:,}-token "
-                f"input ceiling.{divisor} Lower --codebase-budget."]
+                f"input ceiling. Lower --codebase-budget."]
+    if e["measured_over_ceiling"]:
+        m = e["measurement"]
+        return [f"The pre-flight guard would let this run start, but measured at "
+                f"{m.chars_per_token:.2f} chars per token its largest prompt is about "
+                f"{e['measured_prompt_tokens']:,} tokens, over {e['model']}'s "
+                f"{ceiling:,}-token input ceiling, so the provider may reject it. "
+                f"Lower --codebase-budget."]
     return []

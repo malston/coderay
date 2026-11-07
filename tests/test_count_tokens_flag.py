@@ -203,33 +203,46 @@ def _plan_between_the_guards_divisor_and_a_dense_one():
     return [Prompt("t", 0, int(ceiling * 2), (1, 1))]
 
 
-def test_a_denser_measured_ratio_cannot_hide_a_refusal_the_guard_misses():
+def test_a_denser_measured_ratio_flags_provider_risk_without_claiming_a_refusal():
     """Measured at 1.5 chars per token the prompt is over the ceiling, though
-    the guard's 2.5 says it fits. The estimate must say so."""
+    the guard's 2.5 lets it through. The estimate says the provider may reject
+    it and does not say the run would be refused before its first call."""
     plan = _plan_between_the_guards_divisor_and_a_dense_one()
     assert estimate(plan, "anthropic", "claude-sonnet-5", 16384)["over_ceiling"] is False
     measured = Measurement("tiktoken fake", 100_000, 1.5)
     e = estimate(plan, "anthropic", "claude-sonnet-5", 16384, measurement=measured)
-    assert e["over_ceiling"] is True
-    assert "1.50 chars per token" in format_estimate(e)
+    assert e["over_ceiling"] is False
+    assert e["measured_over_ceiling"] is True
+    out = " ".join(format_estimate(e).split())
+    assert "may reject" in out and "1.50 chars per token" in out
+    assert "refused before its first call" not in out
 
 
-def test_a_sparser_measured_ratio_cannot_loosen_the_guard():
-    """The guard assumes 2.5, so a measurement above that never lowers the
-    figure the refusal check compares to the ceiling."""
+def test_a_sparser_measured_ratio_leaves_the_guards_verdict_alone():
     plan = _plan_between_the_guards_divisor_and_a_dense_one()
     without = estimate(plan, "anthropic", "claude-sonnet-5", 16384)
     measured = Measurement("tiktoken fake", 100_000, 3.8)
     e = estimate(plan, "anthropic", "claude-sonnet-5", 16384, measurement=measured)
     assert e["largest_prompt_tokens"] == without["largest_prompt_tokens"]
+    assert e["over_ceiling"] == without["over_ceiling"]
+    assert e["measured_over_ceiling"] is False
 
 
-def test_the_refusal_note_says_which_divisor_it_used():
-    plan = _plan_between_the_guards_divisor_and_a_dense_one()
-    measured = Measurement("tiktoken fake", 100_000, 1.5)
-    out = format_estimate(estimate(plan, "anthropic", "claude-sonnet-5", 16384,
-                                   measurement=measured))
-    assert "denser" in out and "2.5" in out and "1.50" in out
+def test_a_guard_refusal_stays_a_refusal_under_a_measurement():
+    ceiling = input_ceiling("anthropic", "claude-sonnet-5")
+    plan = [Prompt("t", 0, int(ceiling * 4), (1, 1))]
+    measured = Measurement("tiktoken fake", 100_000, 4.0)
+    e = estimate(plan, "anthropic", "claude-sonnet-5", 16384, measurement=measured)
+    assert e["over_ceiling"] is True
+    assert "refused before its first call" in " ".join(format_estimate(e).split())
+
+
+def test_openai_counts_with_no_key_once_the_provider_is_named(tmp_path, monkeypatch, capsys):
+    """tiktoken counts locally, so naming the provider is all it needs."""
+    _fake_tiktoken(monkeypatch, tokens_per_char=0.5)
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    out = _run(monkeypatch, capsys, "schema", str(_repo(tmp_path)), "--count-tokens").out
+    assert "Token counts:    measured with" in out
 
 
 @pytest.mark.parametrize("name", UNSAMPLED)
