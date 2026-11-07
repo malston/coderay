@@ -58,7 +58,7 @@ The default estimate assumes four characters to the token. Code often runs a lit
 crawl estimate-token-usage backend path/to/repo --count-tokens
 ```
 
-The command counts the first 100,000 characters of the repository text the analysis would send, using the tokenizer of the provider your key selects. It applies the resulting chars-per-token ratio to every input figure: the input range, the tokens in each prompt row, and the cost. The report says what it did on a `Token counts` line:
+The command counts 100,000 characters of the repository text the analysis would send, taken as ten evenly spaced pieces so that no one layer or file type dominates, using the tokenizer of the provider your key selects. It applies the resulting chars-per-token ratio to every input figure: the input range, the tokens in each prompt row, and the cost. The report says what it did on a `Token counts` line:
 
 ```text
   Token counts:    measured with tiktoken o200k_base on a 100,000-char sample (4.45 chars per token)
@@ -78,7 +78,7 @@ Three things behave differently from the default:
 - **A failed count stops the command.** A missing SDK, a missing key, a network error, or a provider rejection exits with a message. It never prints a chars/4 figure that looks measured.
 - **Two analyses are not measured.** `tour` builds its bundle from files the model picks, and `git-history` reads commits rather than files, so neither has repository text to sample before a run. They print their usual chars/4 figures and a note saying so. They still need the key, because the command has to know which provider you run against, and without one they exit with the same error.
 
-The ratio comes from one sample and covers the prompt templates as well as the repository text, so it is a closer figure than chars/4 and still an estimate. The input-ceiling check counts at the larger of its own conservative 2.5 chars per token and the measured ratio, because it predicts a guard that must not read low.
+The templates around the repository text and the prompts that carry none, such as the overview, are priced at the measured ratio without being counted. It is a closer figure than chars/4 and still an estimate. The input-ceiling check counts at the denser of its own conservative 2.5 chars per token and the measured ratio, which is the larger token count, because it predicts a guard that must not read low.
 
 ## What the crawl reads, in three steps
 

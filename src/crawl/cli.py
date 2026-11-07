@@ -61,8 +61,7 @@ def _drop_arguments(parser, flags):
 
 
 def _resolve_for_count():
-    """The provider and model a count is asked of. Without a key there is no
-    provider to ask, so unlike the default estimate this does not assume one."""
+    """The provider and model a count is asked of, exiting where none resolves."""
     try:
         return resolve_provider_and_model()
     except RuntimeError as err:
@@ -112,15 +111,12 @@ def main():
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.
         measurement, assumed = None, False
-        if plan is not None:
-            # Resolved before anything prints, so a count that fails leaves
-            # stdout empty rather than a preview with no estimate under it.
-            if args.count_tokens:
-                provider, model = _resolve_for_count()
-                if hasattr(analysis, "sample_text"):
-                    measurement = _measure(provider, model, analysis.sample_text(crawled))
-            else:
-                provider, model, assumed = resolve_for_estimate()
+        if args.count_tokens:
+            provider, model = _resolve_for_count()
+            if plan is not None and hasattr(analysis, "sample_text"):
+                measurement = _measure(provider, model, analysis.sample_text(crawled))
+        elif plan is not None:
+            provider, model, assumed = resolve_for_estimate()
         print(format_preview(analysis.NAME, args.repo_path, result, verbose=args.verbose))
         if plan is not None:
             # The real run wraps its whole flow in these, so the estimate has to
@@ -128,10 +124,10 @@ def main():
             # the four analyses that raise it (coderay-5wu.26).
             with env_defaults(getattr(analysis, "ENV_DEFAULTS", {})):
                 cap = max_output_tokens()
-            result = estimate(plan, provider, model, cap, assumed, measurement)
-            if args.count_tokens and measurement is None:
-                result["notes"].append(UNMEASURED_NOTE)
-            print(format_estimate(result, getattr(args, "codebase_budget", None)))
+            unmeasured = [UNMEASURED_NOTE] if args.count_tokens and measurement is None else []
+            print(format_estimate(estimate(plan, provider, model, cap, assumed, measurement,
+                                           unmeasured),
+                                  getattr(args, "codebase_budget", None)))
         return
     ANALYSES[args.analysis].run(args)
 

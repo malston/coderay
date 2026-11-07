@@ -103,7 +103,8 @@ def resolve_for_estimate():
         return (*ASSUMED, True)
 
 
-def estimate(prompts, provider, model, max_output_tokens, assumed=False, measurement=None):
+def estimate(prompts, provider, model, max_output_tokens, assumed=False, measurement=None,
+             extra_notes=()):
     """What a run of these prompts would send, cost, and whether it would be
     refused before its first call.
 
@@ -113,17 +114,15 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
 
     `measurement` is a token_count.Measurement. Given one, its ratio replaces
     the chars/4 assumption for every input figure. The ceiling check counts at
-    the larger of that ratio and call_llm's own divisor.
+    the denser of that ratio and call_llm's own divisor.
     """
-    chars_per_token = (PRICING_CHARS_PER_TOKEN if measurement is None
-                       else measurement.chars_per_token)
+    chars_per_token = _chars_per_token(measurement)
     low = int(sum(p.chars_per_call * p.calls[0] for p in prompts) / chars_per_token)
     high = int(sum(p.chars_per_call * p.calls[1] for p in prompts) / chars_per_token)
     worst_case_output = max_output_tokens * sum(p.calls[1] for p in prompts)
 
     ceiling = input_ceiling(provider, model)
     largest = max((p.ceiling_chars for p in prompts), default=0)
-    # The larger of the guard's figure and the measured one, so neither hides a refusal.
     largest_tokens = max(int(largest / CHARS_PER_TOKEN), int(largest / chars_per_token))
 
     return {
@@ -131,7 +130,6 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
         "model": model,
         "assumed": assumed,
         "measurement": measurement,
-        "chars_per_token": chars_per_token,
         "input_tokens": (low, high),
         "output_tokens_worst_case": worst_case_output,
         "cost": (_cost(provider, model, low, 0),
@@ -141,9 +139,13 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
         # None, not False, when no ceiling is recorded: unchecked is not the
         # same answer as fits, and pricing.input_ceiling sets that rule.
         "over_ceiling": None if ceiling is None else largest_tokens > ceiling,
-        "notes": [p.note for p in prompts if p.note],
+        "notes": [p.note for p in prompts if p.note] + list(extra_notes),
         "prompts": list(prompts),
     }
+
+
+def _chars_per_token(measurement):
+    return PRICING_CHARS_PER_TOKEN if measurement is None else measurement.chars_per_token
 
 
 def _cost(provider, model, input_tokens, output_tokens):
@@ -184,7 +186,7 @@ def format_estimate(e, codebase_budget=None):
     lines.append("")
     lines.append("  Prompt                          calls     tokens each")
     for p in e["prompts"]:
-        tokens = int(p.chars_per_call / e["chars_per_token"])
+        tokens = int(p.chars_per_call / _chars_per_token(m))
         lines.append(f"    {p.template:<28}{_range(*p.calls):>9}{tokens:>14,}")
 
     for note in (*e["notes"], *_verdict(e)):
@@ -212,7 +214,7 @@ def _verdict(e):
         divisor = ""
         m = e["measurement"]
         if m is not None:
-            divisor = (f" This check counts at the larger of the pre-flight guard's "
+            divisor = (f" This check counts at the denser of the pre-flight guard's "
                        f"{CHARS_PER_TOKEN} chars per token and the measured "
                        f"{m.chars_per_token:.2f}.")
         return [f"This run would be refused before its first call: its largest prompt "

@@ -56,6 +56,24 @@ def test_only_a_sample_reaches_the_tokenizer(monkeypatch):
     assert m.sample_chars == SAMPLE_CHARS
 
 
+def test_a_long_text_is_sampled_from_start_middle_and_end(monkeypatch):
+    """A bundle grouped by layer or file type has a head that is not
+    representative, so the sample is spread across the whole text."""
+    calls = _fake_tiktoken(monkeypatch)
+    third = SAMPLE_CHARS * 2
+    measure("openai", "gpt-5.6-terra", "a" * third + "b" * third + "c" * third)
+    sampled = calls[0][0]
+    assert {"a", "b", "c"} <= set(sampled)
+
+
+def test_a_text_within_the_sample_size_is_counted_whole(monkeypatch):
+    calls = _fake_tiktoken(monkeypatch)
+    text = "x" * (SAMPLE_CHARS - 5)
+    m = measure("openai", "gpt-5.6-terra", text)
+    assert calls[0][0] == text
+    assert m.sample_chars == len(text)
+
+
 def test_special_token_text_in_a_repository_does_not_raise(monkeypatch):
     """A repo can contain the literal text of a special token, which tiktoken
     refuses to encode unless told it is ordinary text."""
@@ -125,6 +143,13 @@ def test_anthropic_ratio_comes_from_count_tokens(monkeypatch):
     assert seen["model"] == "claude-sonnet-5"
     assert seen["messages"] == [{"role": "user", "content": "x" * 1000}]
     assert "count_tokens" in m.source
+
+
+def test_anthropic_without_its_sdk_is_a_count_error_not_a_traceback(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setitem(sys.modules, "anthropic", None)
+    with pytest.raises(CountError, match="Anthropic count_tokens failed"):
+        measure("anthropic", "claude-sonnet-5", "x" * 100)
 
 
 def test_anthropic_without_a_key_names_the_key(monkeypatch):

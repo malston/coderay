@@ -157,6 +157,19 @@ def test_a_failed_count_exits_and_prints_no_number(tmp_path, monkeypatch, capsys
     assert capsys.readouterr().out == ""
 
 
+def test_no_key_exits_even_when_the_crawl_found_nothing_to_size(tmp_path, monkeypatch, capsys):
+    """An aborted crawl has no run to size, but the flag still assumes no
+    model: it must not print a preview and exit 0 where a sizable repo exits 1."""
+    empty = tmp_path / "empty_repo"
+    empty.mkdir()
+    monkeypatch.setattr(sys, "argv", ["crawl", "estimate-token-usage", "backend",
+                                      str(empty), "--count-tokens"])
+    with pytest.raises(SystemExit) as exit_:
+        cli.main()
+    assert "--count-tokens needs a provider" in str(exit_.value)
+    assert capsys.readouterr().out == ""
+
+
 def test_a_real_run_does_not_take_the_flag(tmp_path, monkeypatch, capsys):
     """A real run counts nothing, so accepting the flag would promise a
     measurement that never happens."""
@@ -216,7 +229,7 @@ def test_the_refusal_note_says_which_divisor_it_used():
     measured = Measurement("tiktoken fake", 100_000, 1.5)
     out = format_estimate(estimate(plan, "anthropic", "claude-sonnet-5", 16384,
                                    measurement=measured))
-    assert "larger of" in out and "2.5" in out
+    assert "denser" in out and "2.5" in out and "1.50" in out
 
 
 @pytest.mark.parametrize("name", UNSAMPLED)

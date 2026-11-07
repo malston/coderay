@@ -9,6 +9,7 @@ import os
 from dataclasses import dataclass
 
 SAMPLE_CHARS = 100_000
+SAMPLE_CHUNKS = 10
 
 # What tiktoken is asked for when it does not know the model's name.
 FALLBACK_OPENAI_ENCODING = "o200k_base"
@@ -26,17 +27,26 @@ class Measurement:
 
 
 def measure(provider, model, text):
-    """The ratio the provider's tokenizer gives on the first SAMPLE_CHARS of `text`."""
+    """The ratio the provider's tokenizer gives on SAMPLE_CHARS of `text`, taken
+    in SAMPLE_CHUNKS evenly spaced pieces when the text is longer."""
     counter = COUNTERS.get(provider)
     if counter is None:
         raise CountError(f"No token counter for provider {provider!r}.")
-    sample = text[:SAMPLE_CHARS]
+    sample = _sample(text)
     if not sample:
         raise CountError("There is no text to sample.")
     source, tokens = counter(model, sample)
     if tokens <= 0:
         raise CountError(f"{source} counted zero tokens in a {len(sample):,}-char sample.")
     return Measurement(source, len(sample), len(sample) / tokens)
+
+
+def _sample(text):
+    if len(text) <= SAMPLE_CHARS:
+        return text
+    size = SAMPLE_CHARS // SAMPLE_CHUNKS
+    step = (len(text) - size) // (SAMPLE_CHUNKS - 1)
+    return "".join(text[i * step:i * step + size] for i in range(SAMPLE_CHUNKS))
 
 
 def _require_key(name, provider):
@@ -67,8 +77,8 @@ def _openai(model, sample):
 
 def _anthropic(model, sample):
     _require_key("ANTHROPIC_API_KEY", "Anthropic")
-    import anthropic
     try:
+        import anthropic
         response = anthropic.Anthropic().messages.count_tokens(
             model=model, messages=[{"role": "user", "content": sample}])
     except Exception as err:
