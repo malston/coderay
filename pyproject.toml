@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openai = ["openai>=3.14.0,<4"]
+openai = ["openai>=3.14.0,<4", "tiktoken>=0.14.0,<1"]
 gemini = ["google-genai>=2.34.0,<3"]
 
 [dependency-groups]

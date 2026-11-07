@@ -192,6 +192,12 @@ def preview(args, crawled=None) -> Preview:
 
 
 
+def sample_text(crawled):
+    """The repository text a token count samples."""
+    bundle, _stats = crawled
+    return bundle
+
+
 def prompt_plan(args, crawled):
     """Three prompts, each carrying the whole bundle once, then the overview.
     tech-stack and trace-request also carry Inventory's node list, which is that

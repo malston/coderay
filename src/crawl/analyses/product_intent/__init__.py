@@ -97,6 +97,12 @@ def build_flow():
 
 
 
+def sample_text(crawled):
+    """The repository text a token count samples."""
+    codebase, _stats = crawled
+    return codebase
+
+
 def prompt_plan(args, crawled):
     """Four prompts, each carrying the whole bundle once. No overview node here,
     and every count is fixed. None of these templates carries the house style

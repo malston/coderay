@@ -137,7 +137,7 @@ Each analysis accepts `--out` and, apart from `git-history`, `--codebase-budget`
 | `git-history`         | `--profile-max-commits <n>` | Cap on commits sampled into one era's profile prompt. Default 400.                                                                                                                                                                                                                                                                                                             |
 | `git-history`         | `--profile-diff-chars <n>`  | Cap on characters per landmark diff in a profile prompt. Default 2,500.                                                                                                                                                                                                                                                                                                        |
 
-`estimate-token-usage <analysis>` accepts the same flags as the analysis it sizes, except `--out`, and its estimate moves with them: a `git-history` run with `--profile-diff-chars 50000` sends twenty times the diff text, and the estimate says so. It adds one flag of its own, `--verbose`, which lists the files behind each count.
+`estimate-token-usage <analysis>` accepts the same flags as the analysis it sizes, except `--out`, and its estimate moves with them: a `git-history` run with `--profile-diff-chars 50000` sends twenty times the diff text, and the estimate says so. It adds two flags of its own: `--verbose`, which lists the files behind each count, and `--count-tokens`, which measures tokens-per-char with the provider's own tokenizer instead of assuming four characters to the token.
 
 ## Estimate cost before you run it
 
@@ -145,7 +145,7 @@ Each analysis accepts `--out` and, apart from `git-history`, `--codebase-budget`
 crawl estimate-token-usage tour path/to/repo
 ```
 
-Runs only an analysis's crawl step, then sizes the prompts that crawl would fill: no network call, no API key, nothing written to disk. It prints what the crawl found, the input and output token range, and the cost range for the model you have configured, with one line per prompt. Add `--verbose` and it also names every file behind each count, so you can see which files crossed the budget line rather than only how many. [docs/estimate-token-usage.md](docs/estimate-token-usage.md) shows the full report, explains the three steps that decide what a tour reads, and covers `--codebase-budget` and pricing overrides.
+Runs only an analysis's crawl step, then sizes the prompts that crawl would fill: by default no network call, no API key, nothing written to disk. It prints what the crawl found, the input and output token range, and the cost range for the model you have configured, with one line per prompt. Add `--verbose` and it also names every file behind each count, so you can see which files crossed the budget line rather than only how many. [docs/estimate-token-usage.md](docs/estimate-token-usage.md) shows the full report, explains the three steps that decide what a tour reads, and covers `--codebase-budget` and pricing overrides.
 
 On a `tour`, the file-selection manifest and the number of files it asks for are both fixed and have no flag of their own. When the estimate reports files dropped before the model saw them, `--include` and `--exclude` are the lever: they narrow the pool the manifest is cut from. `--codebase-budget` does not reach that step, and raising it will not bring those files back.
 

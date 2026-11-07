@@ -103,26 +103,36 @@ def resolve_for_estimate():
         return (*ASSUMED, True)
 
 
-def estimate(prompts, provider, model, max_output_tokens, assumed=False):
+def estimate(prompts, provider, model, max_output_tokens, assumed=False, measurement=None,
+             extra_notes=()):
     """What a run of these prompts would send, cost, and whether it would be
     refused before its first call.
 
     `max_output_tokens` is passed in rather than read here, because four of the
     seven analyses raise LLM_MAX_OUTPUT_TOKENS through their own ENV_DEFAULTS.
     Reading the ambient value would report the wrong worst case for those four.
+
+    `measurement` is a token_count.Measurement. Given one, its ratio replaces
+    the chars/4 assumption for every input figure. Whether the run would be
+    refused stays call_llm's own verdict at its own divisor; a measured ratio
+    that puts the largest prompt over the ceiling is reported apart from that,
+    as a risk the provider may reject.
     """
-    low = sum(p.chars_per_call * p.calls[0] for p in prompts) // PRICING_CHARS_PER_TOKEN
-    high = sum(p.chars_per_call * p.calls[1] for p in prompts) // PRICING_CHARS_PER_TOKEN
+    chars_per_token = _chars_per_token(measurement)
+    low = int(sum(p.chars_per_call * p.calls[0] for p in prompts) / chars_per_token)
+    high = int(sum(p.chars_per_call * p.calls[1] for p in prompts) / chars_per_token)
     worst_case_output = max_output_tokens * sum(p.calls[1] for p in prompts)
 
     ceiling = input_ceiling(provider, model)
     largest = max((p.ceiling_chars for p in prompts), default=0)
     largest_tokens = int(largest / CHARS_PER_TOKEN)
+    measured_tokens = int(largest / chars_per_token)
 
     return {
         "provider": provider,
         "model": model,
         "assumed": assumed,
+        "measurement": measurement,
         "input_tokens": (low, high),
         "output_tokens_worst_case": worst_case_output,
         "cost": (_cost(provider, model, low, 0),
@@ -132,9 +142,16 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False):
         # None, not False, when no ceiling is recorded: unchecked is not the
         # same answer as fits, and pricing.input_ceiling sets that rule.
         "over_ceiling": None if ceiling is None else largest_tokens > ceiling,
-        "notes": [p.note for p in prompts if p.note],
+        "measured_prompt_tokens": measured_tokens,
+        "measured_over_ceiling": (measurement is not None and ceiling is not None
+                                  and measured_tokens > ceiling),
+        "notes": [p.note for p in prompts if p.note] + list(extra_notes),
         "prompts": list(prompts),
     }
+
+
+def _chars_per_token(measurement):
+    return PRICING_CHARS_PER_TOKEN if measurement is None else measurement.chars_per_token
 
 
 def _cost(provider, model, input_tokens, output_tokens):
@@ -154,6 +171,10 @@ def format_estimate(e, codebase_budget=None):
     low, high = e["input_tokens"]
     assumed = " (assumed: no LLM key is set)" if e.get("assumed") else ""
     lines = ["", f"  Model:           {e['provider']}/{e['model']}{assumed}"]
+    m = e.get("measurement")
+    if m is not None:
+        lines.append(f"  Token counts:    measured with {m.source} on a "
+                     f"{m.sample_chars:,}-char sample ({m.chars_per_token:.2f} chars per token)")
     if codebase_budget is not None:
         # coderay-5wu.15: a user comparing budgets needs to see which one
         # produced the number in front of them.
@@ -171,7 +192,7 @@ def format_estimate(e, codebase_budget=None):
     lines.append("")
     lines.append("  Prompt                          calls     tokens each")
     for p in e["prompts"]:
-        tokens = p.chars_per_call // PRICING_CHARS_PER_TOKEN
+        tokens = int(p.chars_per_call / _chars_per_token(m))
         lines.append(f"    {p.template:<28}{_range(*p.calls):>9}{tokens:>14,}")
 
     for note in (*e["notes"], *_verdict(e)):
@@ -199,4 +220,11 @@ def _verdict(e):
         return [f"This run would be refused before its first call: its largest prompt "
                 f"is about {largest:,} tokens, over {e['model']}'s {ceiling:,}-token "
                 f"input ceiling. Lower --codebase-budget."]
+    if e["measured_over_ceiling"]:
+        m = e["measurement"]
+        return [f"The pre-flight guard would let this run start, but measured at "
+                f"{m.chars_per_token:.2f} chars per token its largest prompt is about "
+                f"{e['measured_prompt_tokens']:,} tokens, over {e['model']}'s "
+                f"{ceiling:,}-token input ceiling, so the provider may reject it. "
+                f"Lower --codebase-budget."]
     return []

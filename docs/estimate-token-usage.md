@@ -4,7 +4,7 @@
 crawl estimate-token-usage tour path/to/repo
 ```
 
-Runs only an analysis's crawl step, the filesystem walk that decides what a real run would send, then sizes the prompts that crawl would fill. No network call, no API key, nothing written to disk. It works for every analysis:
+Runs only an analysis's crawl step, the filesystem walk that decides what a real run would send, then sizes the prompts that crawl would fill. By default there is no network call, no API key, and nothing written to disk. (`--count-tokens`, described below, is the opt-in exception.) It works for every analysis:
 
 ```text
 tour: /Users/you/code/beads
@@ -49,6 +49,36 @@ The tour's codebase figure is modeled rather than measured. A run bundles the fi
 The estimate cannot account for prompt caching, since it never makes a real LLM call. A real run reuses the same codebase text across the Analyze, Relate, and WriteChapters calls, so part of what the estimate treats as full-price input ends up billed as cheaper cache reads. On a repo where caching kicks in heavily, the cost reported after a real run can come in below this estimate's low end.
 
 A real run prints a `Session` summary at the end with the actual token counts and cost, based on the usage each LLM call reported. Under the totals it lists one line per kind of call -- `select-files`, `identify-abstractions`, `analyze-relationships`, `write-chapter` -- with that kind's share of the cost, so a run that came in over this estimate says which call spent the money. The names are the ones `prompt_log.jsonl` uses.
+
+## Measure the tokens instead of assuming them
+
+The default estimate assumes four characters to the token. Code often runs a little above that, and other text runs below it. To replace the assumption with a measurement, add `--count-tokens`:
+
+```bash
+crawl estimate-token-usage backend path/to/repo --count-tokens
+```
+
+The command counts 100,000 characters of the repository text the analysis would send, taken as ten evenly spaced pieces so that no one layer or file type dominates, using the tokenizer of the provider your key selects. It applies the resulting chars-per-token ratio to every input figure: the input range, the tokens in each prompt row, and the cost. The report says what it did on a `Token counts` line:
+
+```text
+  Token counts:    measured with tiktoken o200k_base on a 100,000-char sample (4.45 chars per token)
+```
+
+How each provider counts:
+
+| Provider  | Counted by                  | Needs                                                                           |
+| --------- | --------------------------- | ------------------------------------------------------------------------------- |
+| OpenAI    | `tiktoken`, on your machine | `pip install 'crawl[openai]'`; network on first use, to download the vocabulary |
+| Anthropic | the `count_tokens` endpoint | `ANTHROPIC_API_KEY` and network                                                 |
+| Gemini    | the `count_tokens` endpoint | `GEMINI_API_KEY`, `pip install 'crawl[gemini]'`, and network                    |
+
+Three things behave differently from the default:
+
+- **No assumed model.** With no key set, the default estimate prices against an assumed model. A count has to ask a real provider, so `--count-tokens` exits with an error unless a key is set or `LLM_PROVIDER` names the provider. OpenAI counts locally and needs no key once it is named. Anthropic and Gemini exit naming the key to set.
+- **A failed count stops the command.** A missing SDK, a missing key, a network error, or a provider rejection exits with a message. It never prints a chars/4 figure that looks measured.
+- **Two analyses are not measured.** `tour` builds its bundle from files the model picks, and `git-history` reads commits rather than files, so neither has repository text to sample before a run. They print their usual chars/4 figures and a note saying so. They still need the key, because the command has to know which provider you run against, and without one they exit with the same error.
+
+The templates around the repository text and the prompts that carry none, such as the overview, are priced at the measured ratio without being counted. It is a closer figure than chars/4 and still an estimate. Whether a run would be refused before its first call stays the pre-flight guard's own verdict, at its conservative 2.5 chars per token. When the measured ratio is denser than that and puts the largest prompt over the model's input ceiling, the report says the provider may reject it, because the guard itself would let the run start.
 
 ## What the crawl reads, in three steps
 
