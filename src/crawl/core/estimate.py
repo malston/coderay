@@ -11,7 +11,7 @@ contract has this shape.
 import textwrap
 from dataclasses import dataclass
 
-from .call_llm import CHARS_PER_TOKEN
+from .call_llm import CHARS_PER_TOKEN, DEFAULT_ANTHROPIC_MODEL
 from .pricing import cost_for, input_ceiling
 
 # Input tokens for pricing use a plain chars/4 heuristic. The ceiling check
@@ -91,7 +91,7 @@ def overview_prompt():
 # What to price against when no key is set. A user sizing a run before paying
 # for it has not necessarily paid yet, so the command answers anyway and says
 # which model it assumed rather than quietly picking one.
-ASSUMED = ("anthropic", "claude-sonnet-5")
+ASSUMED = ("anthropic", DEFAULT_ANTHROPIC_MODEL)
 
 
 def resolve_for_estimate():

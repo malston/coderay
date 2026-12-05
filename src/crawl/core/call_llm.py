@@ -1,7 +1,7 @@
 """Shared LLM wrapper used by every node in the pipeline.
 
 Picks the provider based on which env var is set:
-  ANTHROPIC_API_KEY  -> Claude (claude-sonnet-5)
+  ANTHROPIC_API_KEY  -> Claude (claude-sonnet-5-5)
   OPENAI_API_KEY     -> OpenAI (gpt-5.6-terra)
   GEMINI_API_KEY     -> Gemini (gemini-3.8-flash)
 
@@ -45,6 +45,7 @@ CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser(
 CACHE_BREAKPOINT = "<<CODERAY_CACHE_BREAKPOINT>>"
 
 DEFAULT_MAX_OUTPUT_TOKENS = 16384
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 
 # Chars per token for the pre-flight size estimate. One refused run measured
 # 2,999,828 characters at 1,385,407 tokens, a density of 2.1653 (coderay-cvi);
@@ -266,7 +267,7 @@ def _model_for(provider):
     #
     # Override per call with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL.
     models = {
-        "anthropic": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5"),
+        "anthropic": os.environ.get("ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL),
         "openai":    os.environ.get("OPENAI_MODEL", "gpt-5.6-terra"),
         "gemini":    os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
     }

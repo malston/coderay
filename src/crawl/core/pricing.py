@@ -2,9 +2,9 @@
 most input each one accepts.
 
 Prices are $/token (not $/1M) since usage records store raw token counts.
-Anthropic publishes a cache read and cache write rate per model; the one
-Anthropic model below happens to equal 0.1x and 1.25x of its input rate, and
-not every model does (claude-fable-5-1 reads cache at 0.025x of input). Take
+Anthropic publishes a cache read and cache write rate per model; claude-sonnet-5
+happens to equal 0.1x and 1.25x of its input rate, and not every model does
+(claude-sonnet-5-5 reads cache at 0.05x of input). Take
 the rate the page publishes rather than computing one.
 See docs/superpowers/specs/2026-08-28-token-cost-reporting-design.md
 for sourcing and promotional-pricing expiry dates.
@@ -23,6 +23,19 @@ _PER_MILLION = {
     # follow that ratio is priced wrong by anyone who assumes it does.
     ("anthropic", "claude-sonnet-5"): {
         "input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_write": 2.50,
+    },
+    # platform.claude.com/docs/en/about-claude/pricing, read 2026-11-16. These
+    # break the 0.1x cache-read ratio: 0.05x on Sonnet 5.5, 0.025x on Fable
+    # 5.2. Haiku 5.5 is left out on purpose: its rates rise 5x past a
+    # 100,000-token prompt, and one flat price would misreport one side.
+    ("anthropic", "claude-sonnet-5-5"): {
+        "input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50,
+    },
+    ("anthropic", "claude-opus-5-5"): {
+        "input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00,
+    },
+    ("anthropic", "claude-fable-5-2"): {
+        "input": 8.00, "output": 40.00, "cache_read": 0.20, "cache_write": 10.00,
     },
     ("openai", "gpt-5.6-terra"): {
         "input": 2.00, "output": 12.00, "cache_read": 0.20, "cache_write": 0.0,
@@ -58,6 +71,10 @@ INPUT_CEILINGS = {
     # Anthropic's window spans the response as well, but a prompt over this on
     # its own is refused outright, so it is the input ceiling too.
     ("anthropic", "claude-sonnet-5"): 1_000_000,
+    # max_input_tokens from GET /v1/models/{id}, read 2026-11-16.
+    ("anthropic", "claude-sonnet-5-5"): 1_000_000,
+    ("anthropic", "claude-opus-5-5"): 1_000_000,
+    ("anthropic", "claude-fable-5-2"): 1_000_000,
     # "Maximum input tokens: 922,000", beside "1,050,000 context window" and
     # "128,000 max output tokens" --
     # developers.openai.com/api/docs/models/gpt-5.6-terra.md. Only the .md

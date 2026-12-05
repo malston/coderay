@@ -162,7 +162,7 @@ def test_anthropic_call_records_usage(monkeypatch):
     assert len(usage) == 1
     record = usage[0]
     assert record["provider"] == "anthropic"
-    assert record["model"] == "claude-sonnet-5"
+    assert record["model"] == "claude-sonnet-5-5"
     assert record["input_tokens"] == 100
     assert record["output_tokens"] == 50
     assert record["cache_read_tokens"] == 10
@@ -446,7 +446,7 @@ def test_usage_record_carries_the_active_prompt_label(monkeypatch, tmp_path):
 
 def test_resolve_provider_and_model_matches_call_llm_defaults():
     from crawl.core.call_llm import resolve_provider_and_model
-    assert resolve_provider_and_model() == ("anthropic", "claude-sonnet-5")
+    assert resolve_provider_and_model() == ("anthropic", "claude-sonnet-5-5")
 
 
 # --- prompt log (coderay-cwi.1) ---------------------------------------------
@@ -483,7 +483,7 @@ def test_prompt_log_writes_one_line_per_call_when_enabled(monkeypatch, tmp_path)
     rows = _read_log(out / "prompt_log.jsonl")
     assert [r["label"] for r in rows] == ["pipeline", "trace"]
     assert rows[0]["provider"] == "anthropic"
-    assert rows[0]["model"] == "claude-sonnet-5"
+    assert rows[0]["model"] == "claude-sonnet-5-5"
     assert rows[0]["chars"] == len("first prompt")
     assert rows[0]["cached"] is False
     assert rows[0]["ts"]  # a timestamp is present
@@ -869,9 +869,9 @@ def test_disk_cache_key_matches_the_marker_stripped_text_actually_sent(monkeypat
 
     call_llm(prompt)
 
-    expected_path = _cache_path("anthropic", "claude-sonnet-5", 16384, "stable stuffvolatile stuff")
+    expected_path = _cache_path("anthropic", "claude-sonnet-5-5", 16384, "stable stuffvolatile stuff")
     assert os.path.exists(expected_path)
-    assert not os.path.exists(_cache_path("anthropic", "claude-sonnet-5", 16384, prompt))
+    assert not os.path.exists(_cache_path("anthropic", "claude-sonnet-5-5", 16384, prompt))
 
 
 def _fake_anthropic_module_stream_only(input_tokens, output_tokens, cache_read, cache_write, text="ok"):
@@ -1050,7 +1050,7 @@ def test_oversized_prompt_is_refused_before_any_sdk_call(monkeypatch):
 
     assert fake.stream_calls == []
     message = str(excinfo.value)
-    assert "claude-sonnet-5" in message
+    assert "claude-sonnet-5-5" in message
     assert "1,000,000" in message
     assert "--codebase-budget" in message
 
@@ -1078,7 +1078,7 @@ def test_cached_oversized_prompt_is_served_rather_than_refused(monkeypatch):
     # and reaches no provider -- the guard must not stand in front of it.
     fake = _fake_anthropic_module_that_records_calls()
     monkeypatch.setitem(sys.modules, "anthropic", fake)
-    _cache_put("anthropic", "claude-sonnet-5",
+    _cache_put("anthropic", "claude-sonnet-5-5",
                call_llm_module.DEFAULT_MAX_OUTPUT_TOKENS,
                OVERSIZED_PROMPT, "from cache")
 

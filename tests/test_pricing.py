@@ -353,3 +353,34 @@ def test_removing_the_last_override_uncovers_the_builtin_price():
     remove_override("anthropic", "claude-sonnet-5")
 
     assert get_price("anthropic", "claude-sonnet-5")["input"] == 2.00 / 1_000_000
+
+
+@pytest.mark.parametrize("model, per_million", [
+    # platform.claude.com/docs/en/about-claude/pricing, read 2026-11-16:
+    # base input, output, cache hits, 5m cache writes.
+    ("claude-sonnet-5-5", (2.00, 10.00, 0.10, 2.50)),
+    ("claude-opus-5-5", (4.00, 20.00, 0.20, 5.00)),
+    ("claude-fable-5-2", (8.00, 40.00, 0.20, 10.00)),
+])
+def test_the_claude_5_5_generation_is_priced_at_the_published_rates(model, per_million):
+    """Cache reads on these do not follow the 0.1x-of-input ratio: Sonnet 5.5
+    reads at 0.05x and Fable 5.2 at 0.025x, so each rate is the published one."""
+    price = get_price("anthropic", model)
+    assert price is not None
+    assert [price[f] * 1_000_000 for f in ("input", "output", "cache_read", "cache_write")] \
+        == pytest.approx(list(per_million))
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
+def test_the_claude_5_5_generation_has_its_api_reported_ceiling(model):
+    """max_input_tokens from GET /v1/models/{id}, read 2026-11-16."""
+    from crawl.core.pricing import input_ceiling
+
+    assert input_ceiling("anthropic", model) == 1_000_000
+
+
+def test_haiku_5_5_is_left_unpriced_rather_than_priced_flat():
+    """Its rates rise 5x for prompts over 100,000 tokens. The table holds one
+    price per model, so either flat figure would misreport every call on the
+    other side of the threshold; unpriced makes the run ask instead."""
+    assert get_price("anthropic", "claude-haiku-5-5") is None
