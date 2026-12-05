@@ -187,7 +187,7 @@ class SmartCrawl(Node):
     the pre-flight guard refuses it and the run ends with nothing. At the 2.5
     chars-per-token divisor call_llm measures with, the 1,000,000-char default
     already estimates around 400,000 input tokens against the 1,000,000-token
-    ceiling recorded for claude-sonnet-5, and a smaller ceiling leaves less
+    ceiling recorded for claude-sonnet-5-5, and a smaller ceiling leaves less
     room than that. When an estimate reports files dropped before the model saw
     them, --include and --exclude are what move that count, by narrowing the
     pool the manifest is cut from. --codebase-budget does not: it sizes post's

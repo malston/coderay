@@ -17,7 +17,7 @@ tour: /Users/you/code/beads
         it holds 1,250 at 800 chars each. The model cannot pick a file it
         never saw.
 
-  Model:           anthropic/claude-sonnet-5
+  Model:           anthropic/claude-sonnet-5-5
   Codebase budget: 650,000 chars
   Input tokens:    1,483,080 to 2,357,727
   Output tokens:   up to 425,984 (worst case: every call hits the cap)
@@ -102,7 +102,7 @@ A large drop can still be fine. If those 2,039 files are fixtures and generated 
 
 Step 3 asks for a number of files and does not enforce it. The prompt requests `min(50, max(20, manifest_files // 20))` files "or fewer", which is 5% of the manifest, floored at 20 and capped at 50. Nothing checks how many come back. `--codebase-budget` is what bounds this step: it reads the chosen files whole until its character budget is spent and drops the rest. Truncating the reply to the requested count would put a second guard over that same spend, so the count stays a request.
 
-`--codebase-budget` leaves the first two numbers alone. It caps step 3. The manifest budget behind step 2 has no command-line flag, and neither does the selection target. Neither is an oversight: the whole manifest goes out as one prompt and nothing downstream splits it, so a flag would let you push that single call past the provider's input ceiling, where the pre-flight guard refuses it and the run ends having read nothing. At the 2.5 chars-per-token divisor `call_llm` measures with, the 1,000,000-character default already estimates around 400,000 input tokens, against a 1,000,000-token ceiling on `claude-sonnet-5` and less on a smaller model. `--include` and `--exclude` act on step 1: they filter what `list_files` returns, so the manifest in step 2 is cut from what is left. They do not reach step 3, which reads files the model already picked. On an oversized repo, exclude what the tour does not need, or point the command at a subdirectory.
+`--codebase-budget` leaves the first two numbers alone. It caps step 3. The manifest budget behind step 2 has no command-line flag, and neither does the selection target. Neither is an oversight: the whole manifest goes out as one prompt and nothing downstream splits it, so a flag would let you push that single call past the provider's input ceiling, where the pre-flight guard refuses it and the run ends having read nothing. At the 2.5 chars-per-token divisor `call_llm` measures with, the 1,000,000-character default already estimates around 400,000 input tokens, against a 1,000,000-token ceiling on `claude-sonnet-5-5` and less on a smaller model. `--include` and `--exclude` act on step 1: they filter what `list_files` returns, so the manifest in step 2 is cut from what is left. They do not reach step 3, which reads files the model already picked. On an oversized repo, exclude what the tour does not need, or point the command at a subdirectory.
 
 #### Each analysis reports what its own crawler counted
 
@@ -144,7 +144,7 @@ interfaces: /Users/you/code/beads
 
   Did not reach the bundle (none)
 
-  Model:           anthropic/claude-sonnet-5 (assumed: no LLM key is set)
+  Model:           anthropic/claude-sonnet-5-5 (assumed: no LLM key is set)
   Codebase budget: 900,000 chars
   Input tokens:    86,715
   Output tokens:   up to 640,000 (worst case: every call hits the cap)
