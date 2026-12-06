@@ -29,7 +29,7 @@ Don't reach for generic Stack Overflow patterns. Don't reach for `--force` or `-
 
 ## Output shape
 
-```
+````
 ## Build timeline
 
 | Step | Command | Duration | Result |
@@ -59,7 +59,7 @@ Don't reach for generic Stack Overflow patterns. Don't reach for `--force` or `-
 
 Gotchas to remember:
 - [Each version trap, native module fix, or undocumented step. One bullet each.]
-```
+````
 
 ## Calibration
 

@@ -29,7 +29,7 @@ If you find several candidates, pick the one whose answer would change how someo
 
 ## Output shape
 
-```
+````
 ## The claim
 
 [One specific sentence. Quote the file or doc it came from if it's anchored somewhere.]
@@ -58,7 +58,7 @@ If you find several candidates, pick the one whose answer would change how someo
 ## For CLAUDE.md
 
 [One-line gotcha to add to my skill file. Only if the test surfaced a surprise. If everything matched expectations, write "none".]
-```
+````
 
 ## Calibration
 
