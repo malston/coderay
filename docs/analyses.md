@@ -123,6 +123,15 @@ A five-stage pipeline ([FetchRepo](../src/crawl/analyses/product_intent/nodes.py
 - `--include` and `--exclude` take `.gitignore`-style patterns to narrow the crawl. The crawl keeps whole files until a fixed budget is spent and says how many it dropped.
 - Ships its own renderer, like git-history. Text-only: the port source's generated illustration is not included.
 
+## Interactive deep-dives
+
+Three skills have no `crawl` subcommand. Each runs in conversation inside a coding agent and checks what reading the code alone cannot, by tracing, testing or building it. They came from the book's chapter 4 agent experiments.
+
+- [`skill/FLOW-TRACE.md`](../skill/FLOW-TRACE.md) -- traces one user-visible action end to end, hop by hop, and names the gateway function where entry points converge.
+- [`skill/UNDERSTANDING-TEST.md`](../skill/UNDERSTANDING-TEST.md) -- picks one belief about the code that might be wrong, writes a small test for it and runs it.
+- [`skill/BUILD-AND-RUN.md`](../skill/BUILD-AND-RUN.md) -- builds the project from source and launches it, fixing each failure at its root cause.
+- [`skill/CLAUDE.md.template`](../skill/CLAUDE.md.template) -- a skeleton `CLAUDE.md` for the repository you ran them on, where their findings go. It is not coderay's own `CLAUDE.md`.
+
 ## A note on what leaves your machine
 
 Every analysis sends repository content to an LLM provider. Three rules hold across all of them:
