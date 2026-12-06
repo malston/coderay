@@ -71,6 +71,7 @@ A five-stage pipeline ([BuildBundle](../src/crawl/analyses/backend/nodes.py), [P
 - Expects a server-side backend (Django, Express, Rails, FastAPI, Go `net/http` services, and similar frameworks). Works best on backends with clear separation of concerns. Pointed at a repository with none, the run stops before it spends an LLM call.
 - Known limitation, worth reading before you spend a run:
   - Layers are found by file and directory names, not by reading code, so a backend that keeps handlers and data access in files named for neither reports zero for those layers. Go services are read by the names a `net/http` service usually gives its files (`server.go`, `*_api.go`, `db.go`).
+- [`skill/BACKEND.md`](../skill/BACKEND.md) -- the analysis packaged as an agent skill.
 
 ## Architecture
 
@@ -83,6 +84,7 @@ A five-stage pipeline ([BuildBundle](../src/crawl/analyses/architecture/nodes.py
   - Infrastructure written in a general-purpose language is invisible. AWS CDK and Pulumi stacks are ordinary `.ts`/`.py` programs, and SAM `template.yaml` is an ordinary YAML file, so none of them are classified. A CDK repository reports `0 config files` while its stacks sit in `infra/lib/`. Tracked as `coderay-q2r.10`.
   - Credential values are stripped from the bundle before it is sent, by key name (`password`, `token`, `secret`, and similar), by connection-string position (`postgres://user:pw@host`), and for every value under a Kubernetes `Secret`. Names, service topology, images, and ports survive. This is a redactor, not a secret scanner: a credential under an unguessable key name in a file that is not a `Secret` can still get through, so treat the bundle as sensitive.
   - SDK import evidence comes from `git grep`, so it needs the target to be its own git checkout. Outside one (a tarball export, a directory inside some other repository, no git binary) the bundle, the run's stats line, and the report footer say the evidence was unavailable and that every connection is configured, not proven live.
+- [`skill/ARCHITECTURE.md`](../skill/ARCHITECTURE.md) -- the analysis packaged as an agent skill.
 
 ## Interfaces
 
@@ -93,6 +95,7 @@ A five-stage pipeline ([FindRoutes](../src/crawl/analyses/interfaces/nodes.py), 
 - Expects a web API. Pointed at a repository with no surface files, the run stops before it spends an LLM call.
 - Known limitation, worth reading before you spend a run:
   - When the model's endpoint pick cannot be read, the sequence diagram falls back to the largest route file, preferring a Next.js `pages/api/` handler where there is one, and the card names the file it was drawn from and the named files that went unread. If nothing readable is left, the diagram is written from the route list alone and its `file:line` references are the model's inference; the card says so rather than reading like a grounded one.
+- [`skill/INTERFACES.md`](../skill/INTERFACES.md) -- the analysis packaged as an agent skill.
 
 ## Schema
 
@@ -103,6 +106,7 @@ A six-stage pipeline ([FindSchema](../src/crawl/analyses/schema/nodes.py), [Sche
 - The deep dive reviews four tables per LLM call rather than all at once, which is why this analysis does not raise the output-token ceiling the way the others do.
 - The migration section is skipped, with a note saying so, when fewer than four migrations are found. That is a real finding about the repository rather than a gap in the report, so it stays on the page.
 - Expects a schema. Pointed at a repository with none, the run stops before it spends an LLM call and tells you to try `--schema`.
+- [`skill/SCHEMA.md`](../skill/SCHEMA.md) -- the analysis packaged as an agent skill.
 
 ## Git history
 
@@ -112,6 +116,7 @@ A five-stage pipeline ([FetchHistory](../src/crawl/analyses/git_history/nodes.py
 - The graveyard reads the biggest deletions: the features the team built and later removed. It skips vendored and build churn so `node_modules/` does not bury the real ones. `--max-graves` and `--grave-min-files` tune it.
 - Builds its page from structured data rather than markdown blobs, so it ships its own renderer instead of the shared card engine.
 - Needs a git checkout. Pointed at a directory that is not one, `git log` fails and the run stops with git's own message.
+- [`skill/GIT-HISTORY.md`](../skill/GIT-HISTORY.md) -- the analysis packaged as an agent skill.
 
 ## Product intent
 
@@ -122,6 +127,7 @@ A five-stage pipeline ([FetchRepo](../src/crawl/analyses/product_intent/nodes.py
 - Lists what is surprisingly present in the code and what is missing on purpose, each read as a bet.
 - `--include` and `--exclude` take `.gitignore`-style patterns to narrow the crawl. The crawl keeps whole files until a fixed budget is spent and says how many it dropped.
 - Ships its own renderer, like git-history. Text-only: the port source's generated illustration is not included.
+- [`skill/PRODUCT-INTENT.md`](../skill/PRODUCT-INTENT.md) -- the analysis packaged as an agent skill.
 
 ## Interactive deep-dives
 
