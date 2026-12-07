@@ -59,7 +59,15 @@ def _source_note(shared):
         return (f"**Drawn from {_code(fallback)}, not the files the model named** "
                 f"({', '.join(dropped)}), none of which could be read.")
     if fallback:
-        return (f"**The model named no source files.** The diagram is drawn from "
+        # A pick that RAISED named nothing because it never returned, and with
+        # a PromptTooLarge the model was never called, so "named no source
+        # files" would be a claim about an answer that does not exist. The
+        # class name comes from DETERMINISTIC_FAILURES or AssertionError, never
+        # from repository text (PR #187 review).
+        pick_error = shared.get("sequence_pick_error")
+        why = (f"**The endpoint pick failed ({pick_error}).**" if pick_error
+               else "**The model named no source files.**")
+        return (f"{why} The diagram is drawn from "
                 f"{_code(fallback)}, the largest route file.")
     if dropped:
         n = len(dropped)

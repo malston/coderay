@@ -192,12 +192,13 @@ def test_endpoint_sequence_falls_back_when_the_pick_hits_a_deterministic_failure
     """A truncated or size-refused pick must reach the fallback, not end the run.
 
     DETERMINISTIC_FAILURES derive from SystemExit, so they pass straight
-    through the node's retry loop (which catches Exception) and take
-    exec_fallback with them. The docstring promises the diagram is drawn from
-    the largest route file whenever the pick is unusable, and a reply that
+    through the node's retry loop, which catches Exception, and the default
+    exec_fallback only re-raises. The docstring promises the diagram is drawn
+    from the largest route file whenever the pick is unusable, and a reply that
     overran the output cap is exactly that -- but catching AssertionError alone
-    let it kill the run before write_report, losing every paid result
-    (coderay-mvy).
+    let it end the run before write_report, costing the diagram, the overview
+    and the report itself. keeping_results still dumps what shared holds, so
+    the earlier sections survive in run_state.json (coderay-mvy).
     """
     repo = _repo(tmp_path, {
         "pages/api/aaa.ts": "small\n",
@@ -216,10 +217,17 @@ def test_endpoint_sequence_falls_back_when_the_pick_hits_a_deterministic_failure
     assert shared["sequence_files"] == ["pages/api/zzz.ts"]
     assert shared["sequence_endpoint"] == "pages/api/zzz.ts"
     assert shared["sequence_grounded"] is True
+    assert shared["sequence_fallback"] == "pages/api/zzz.ts"
+    # The reason travels to post so the card can say it. "The model named no
+    # source files" would be false here: with PromptTooLarge the model was
+    # never called at all (PR #187 review).
+    assert shared["sequence_pick_error"] == failure.__name__
     out = capsys.readouterr().out
     # Named, not just "unusable": a cap overrun and a ragged reply are
     # different problems and the console is the only place that says which.
     assert failure.__name__ in out and "falling back" in out
+    assert "the endpoint pick failed" in out
+    assert "named no source files" not in out
 
 
 def test_endpoint_sequence_retries_a_reply_with_no_diagram(tmp_path, monkeypatch):
