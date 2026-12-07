@@ -1,6 +1,7 @@
 import pytest
 
 import crawl.core.llm as llm_module
+from crawl.core.call_llm import DETERMINISTIC_FAILURES
 from crawl.analyses.interfaces import nodes as n
 
 CARDS = "### Booking (12)\nbody\n\n### Auth (3)\nbody\n"
@@ -183,6 +184,42 @@ def test_endpoint_sequence_falls_back_to_the_largest_handler_when_the_pick_is_un
     assert shared["sequence_files"] == ["pages/api/zzz.ts"]
     assert shared["sequence_endpoint"] == "pages/api/zzz.ts"
     assert "falling back" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failure", list(DETERMINISTIC_FAILURES))
+def test_endpoint_sequence_falls_back_when_the_pick_hits_a_deterministic_failure(
+        tmp_path, monkeypatch, capsys, failure):
+    """A truncated or size-refused pick must reach the fallback, not end the run.
+
+    DETERMINISTIC_FAILURES derive from SystemExit, so they pass straight
+    through the node's retry loop (which catches Exception) and take
+    exec_fallback with them. The docstring promises the diagram is drawn from
+    the largest route file whenever the pick is unusable, and a reply that
+    overran the output cap is exactly that -- but catching AssertionError alone
+    let it kill the run before write_report, losing every paid result
+    (coderay-mvy).
+    """
+    repo = _repo(tmp_path, {
+        "pages/api/aaa.ts": "small\n",
+        "pages/api/zzz.ts": "much longer handler body\n" * 20,
+    })
+
+    def reply(prompt):
+        if "sequence diagram" in prompt:      # the pick
+            raise failure("the model hit the cap")
+        return "```mermaid\nsequenceDiagram\n  a->>b: hi\n```"
+
+    _fake_llm(monkeypatch, reply)
+    shared = {"repo_path": repo, "routes": "r", "menu_md": "m", "flows_md": "",
+              "route_files": ["pages/api/aaa.ts", "pages/api/zzz.ts"]}
+    _sequence_node().run(shared)
+    assert shared["sequence_files"] == ["pages/api/zzz.ts"]
+    assert shared["sequence_endpoint"] == "pages/api/zzz.ts"
+    assert shared["sequence_grounded"] is True
+    out = capsys.readouterr().out
+    # Named, not just "unusable": a cap overrun and a ragged reply are
+    # different problems and the console is the only place that says which.
+    assert failure.__name__ in out and "falling back" in out
 
 
 def test_endpoint_sequence_retries_a_reply_with_no_diagram(tmp_path, monkeypatch):

@@ -1,11 +1,15 @@
+import ast
 import importlib
 import json
+import pathlib
 import os
 import stat
 import sys
 import types
 
 import pytest
+
+import crawl
 
 # crawl.core/__init__.py re-exports call_llm the function under the same name as the
 # call_llm module, shadowing `crawl.core.call_llm` as an attribute -- fetch the
@@ -1335,6 +1339,50 @@ def test_every_deterministic_failure_stays_out_of_a_retry_loop():
 
     assert set(call_llm_module.DETERMINISTIC_FAILURES) == {
         call_llm_module.ResponseTruncated, call_llm_module.PromptTooLarge}
+
+
+def _except_handlers_naming(tree, name):
+    """Every `except` clause in `tree` that names `name`, with the full set of
+    names each one catches."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler) or node.type is None:
+            continue
+        caught = {n.id for n in ast.walk(node.type) if isinstance(n, ast.Name)}
+        if name in caught:
+            yield node, caught
+
+
+def test_a_node_that_degrades_on_a_bad_reply_also_survives_a_deterministic_one():
+    """The sweep coderay-mvy asked for, as a rule rather than a snapshot.
+
+    A node degrades on a bad reply by catching AssertionError: that is what
+    yaml_call and json_call raise once their retries are spent. The same prompt
+    overrunning the output cap, or being refused for its size, arrives instead
+    as a DETERMINISTIC_FAILURE, which derives from SystemExit and so slips past
+    both that handler and the node's own retry loop -- taking exec_fallback
+    with it and ending the run before write_report. So a handler that catches
+    one must catch the other, or the degrade promise has a hole in exactly the
+    case that costs the most: EndpointSequence had that hole (coderay-mvy) and
+    OverviewNode is the node the contract was first written against.
+
+    Scoped to the node modules because that is where the LLM calls live. A new
+    analysis that catches AssertionError around its own call fails here until
+    it names DETERMINISTIC_FAILURES too.
+    """
+    roots = [pathlib.Path(crawl.__file__).parent]
+    modules = sorted(p for root in roots for p in root.rglob("nodes.py"))
+    assert modules, "no node modules found to sweep"
+
+    holes = []
+    for path in modules:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for handler, caught in _except_handlers_naming(tree, "AssertionError"):
+            if "DETERMINISTIC_FAILURES" not in caught:
+                holes.append(f"{path.parent.name}/{path.name}:{handler.lineno} "
+                             f"catches {sorted(caught)}")
+    assert not holes, (
+        "these handlers degrade on a bad reply but not on a deterministic one: "
+        + "; ".join(holes))
 
 
 def _install_fake_gemini_finishing(monkeypatch, finish_reason, text="partial"):

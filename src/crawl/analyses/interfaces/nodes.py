@@ -17,7 +17,8 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, yaml_call
+from crawl.core import (DETERMINISTIC_FAILURES, Counts, call_llm, prompt_label,
+                        read_prompt, fill, yaml_call)
 from crawl.core.render import printable
 from . import routes_find as rf
 
@@ -231,11 +232,21 @@ class EndpointSequence(Node):
         # Step 1 — pick the endpoint and the files that show its flow.
         try:
             endpoint, paths = _pick_endpoint(ctx["menu"], ctx["routes"])
-        except AssertionError as e:
+        except (AssertionError,) + DETERMINISTIC_FAILURES as e:
             # yaml_call has already retried with a varied tail. Only the pick is
             # lost, and the fallback below still draws a diagram, so say what
             # happened rather than letting the section look like a clean run.
-            print(f"  Sequence: endpoint pick unusable, falling back ({e})")
+            #
+            # DETERMINISTIC_FAILURES are here because they derive from
+            # SystemExit: they pass through this node's retry loop, which
+            # catches Exception, and take exec_fallback with them. A pick that
+            # overran the output cap or was refused for size is as unusable as
+            # a ragged one, and the docstring above promises to survive it, so
+            # the promise is kept here or the run ends before write_report with
+            # every paid result lost (coderay-mvy). The second call is a
+            # different, smaller prompt, so it still has a chance.
+            print(f"  Sequence: endpoint pick unusable, falling back "
+                  f"({type(e).__name__}: {e})")
             endpoint, paths = "", []
         handler_source, resolved, dropped = rf.read_files(
             ctx["repo"], paths, tally=redactions)
