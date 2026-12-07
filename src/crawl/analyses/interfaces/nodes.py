@@ -17,7 +17,8 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, yaml_call
+from crawl.core import (DETERMINISTIC_FAILURES, Counts, call_llm, prompt_label,
+                        read_prompt, fill, yaml_call)
 from crawl.core.render import printable
 from . import routes_find as rf
 
@@ -229,13 +230,31 @@ class EndpointSequence(Node):
         # keeps. post() merges this once.
         redactions = Counts()
         # Step 1 — pick the endpoint and the files that show its flow.
+        pick_error = None
         try:
             endpoint, paths = _pick_endpoint(ctx["menu"], ctx["routes"])
-        except AssertionError as e:
-            # yaml_call has already retried with a varied tail. Only the pick is
-            # lost, and the fallback below still draws a diagram, so say what
-            # happened rather than letting the section look like a clean run.
-            print(f"  Sequence: endpoint pick unusable, falling back ({e})")
+        except (AssertionError,) + DETERMINISTIC_FAILURES as e:
+            # An AssertionError arrives with yaml_call's four retries already
+            # spent on a reply it could not use. A DETERMINISTIC_FAILURE
+            # arrives on the first attempt instead: yaml_call calls call_llm
+            # outside its try, so neither class was ever a candidate for those
+            # retries. They are named here because they derive from SystemExit
+            # and so pass through this node's own retry loop, which catches
+            # Exception -- and the default exec_fallback only re-raises, so
+            # nothing downstream would catch them either. A pick that overran
+            # the output cap or was refused for its size is as unusable as a
+            # ragged one, and the docstring above promises to survive it, so
+            # the promise is kept here or the run ends before write_report,
+            # losing the diagram, the overview and the report itself
+            # (keeping_results still dumps what shared holds -- coderay-mvy).
+            #
+            # Only the pick is lost: the fallback below still draws a diagram.
+            # Step 2 is a separate call that may well succeed, since its routes
+            # are capped at ROUTES_CAP, though its handler_source is not, and a
+            # diagram is a longer reply than the pick's YAML.
+            pick_error = type(e).__name__
+            print(f"  Sequence: endpoint pick unusable, falling back "
+                  f"({pick_error}: {e})")
             endpoint, paths = "", []
         handler_source, resolved, dropped = rf.read_files(
             ctx["repo"], paths, tally=redactions)
@@ -256,8 +275,17 @@ class EndpointSequence(Node):
                 big = max(candidates, key=lambda f: os.path.getsize(os.path.join(ctx["repo"], f)))
                 # Announced here, whatever emptied handler_source, so the run's
                 # own output agrees with the card (coderay-5wu.1).
-                why = (f"none of the model-named files could be read ({', '.join(dropped)})" if dropped
-                       else "the model named no source files")
+                # Three reasons, three sentences. "The model named no source
+                # files" is only true when the pick came back clean and empty:
+                # a pick that RAISED named nothing because it never returned,
+                # and with a PromptTooLarge the model was not called at all
+                # (PR #187 review).
+                if dropped:
+                    why = f"none of the model-named files could be read ({', '.join(dropped)})"
+                elif pick_error:
+                    why = f"the endpoint pick failed ({pick_error})"
+                else:
+                    why = "the model named no source files"
                 print(f"  Sequence: {why}, falling back to {big}")
                 handler_source, resolved, _ = rf.read_files(
                     ctx["repo"], [big], tally=redactions)
@@ -276,7 +304,8 @@ class EndpointSequence(Node):
         # (coderay-5wu.1).
         return {"md": md, "endpoint": endpoint, "files": resolved,
                 "grounded": bool(handler_source.strip()),
-                "fallback": fallback, "dropped": dropped, "redactions": redactions}
+                "fallback": fallback, "dropped": dropped,
+                "pick_error": pick_error, "redactions": redactions}
 
     def post(self, shared, prep_res, exec_res):
         shared.setdefault("redactions", Counts()).merge(exec_res["redactions"])
@@ -286,6 +315,7 @@ class EndpointSequence(Node):
         shared["sequence_grounded"] = exec_res["grounded"]
         shared["sequence_fallback"] = exec_res["fallback"]
         shared["sequence_dropped"] = exec_res["dropped"]
+        shared["sequence_pick_error"] = exec_res["pick_error"]
         dropped = exec_res["dropped"]
         print(f"  Sequence: {printable(exec_res['endpoint'], 80) or 'endpoint'} "
               f"(from {len(exec_res['files'])} source files)"

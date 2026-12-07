@@ -323,6 +323,31 @@ def test_the_sequence_card_says_when_the_diagram_came_from_the_fallback_file():
     assert "none of which could be read" in html and "do not exist" not in html
 
 
+def test_the_sequence_card_says_the_pick_failed_rather_than_naming_no_files():
+    """PR #187 review. A pick that RAISED named nothing because it never
+    returned, and with PromptTooLarge the model was never called at all, so
+    "the model named no source files" is a claim about an answer that does not
+    exist. The note says which failure it was instead."""
+    shared = {"sequence_endpoint": "pages/api/zzz.ts", "sequence_grounded": True,
+              "sequence_fallback": "pages/api/zzz.ts", "sequence_dropped": [],
+              "sequence_pick_error": "PromptTooLarge"}
+    html = interfaces._sequence_cards(shared, "Body.")
+    assert "The endpoint pick failed (PromptTooLarge)." in html
+    assert "named no source files" not in html
+    assert "<code>pages/api/zzz.ts</code>" in html
+
+
+def test_the_sequence_card_still_names_an_empty_pick_when_nothing_raised():
+    """The other arm: the pick came back clean and simply listed no files, so
+    the original wording is the true one and must survive the fix above."""
+    shared = {"sequence_endpoint": "POST /api/a", "sequence_grounded": True,
+              "sequence_fallback": "app/urls.py", "sequence_dropped": [],
+              "sequence_pick_error": None}
+    html = interfaces._sequence_cards(shared, "Body.")
+    assert "The model named no source files." in html
+    assert "pick failed" not in html
+
+
 def test_the_sequence_card_says_when_some_named_files_were_not_read():
     """`read_files` leaves a path out for five reasons (missing, empty, past
     the file cap, over the size budget, refused), so the card says "not read",

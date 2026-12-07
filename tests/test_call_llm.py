@@ -1,11 +1,15 @@
+import ast
 import importlib
 import json
 import os
+import pathlib
 import stat
 import sys
 import types
 
 import pytest
+
+import crawl
 
 # crawl.core/__init__.py re-exports call_llm the function under the same name as the
 # call_llm module, shadowing `crawl.core.call_llm` as an attribute -- fetch the
@@ -1335,6 +1339,109 @@ def test_every_deterministic_failure_stays_out_of_a_retry_loop():
 
     assert set(call_llm_module.DETERMINISTIC_FAILURES) == {
         call_llm_module.ResponseTruncated, call_llm_module.PromptTooLarge}
+
+
+def _caught_names(handler):
+    """Every name an `except` clause catches, bare or dotted.
+
+    `ast.Attribute` is read as well as `ast.Name` so that
+    `core.DETERMINISTIC_FAILURES` counts as naming the tuple. Without it a
+    correct handler written through a module alias reads as a hole, and a
+    warning that fires on correct code is worse than none (PR #187 review).
+    """
+    names = set()
+    for n in ast.walk(handler.type):
+        if isinstance(n, ast.Name):
+            names.add(n.id)
+        elif isinstance(n, ast.Attribute):
+            names.add(n.attr)
+    return names
+
+
+def _handlers(tree):
+    """Every `except` clause in `tree` that names something, with what it catches."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler) and node.type is not None:
+            yield node, _caught_names(node)
+
+
+def test_the_handler_sweep_reads_both_bare_and_dotted_names():
+    """The sweep below is only worth its assert if this reads real clauses.
+
+    A silent regression here (a walk that stops matching, an attribute form it
+    drops) turns the sweep into a test that passes because it inspected
+    nothing. These four snippets are the shapes the rule has to tell apart.
+    """
+    tree = ast.parse(
+        "try: pass\n"
+        "except AssertionError: pass\n"
+        "try: pass\n"
+        "except (AssertionError,) + DETERMINISTIC_FAILURES: pass\n"
+        "try: pass\n"
+        "except (AssertionError,) + core.DETERMINISTIC_FAILURES: pass\n"
+        "try: pass\n"
+        "except ValueError: pass\n")
+    caught = [names for _h, names in _handlers(tree)]
+    assert caught == [
+        {"AssertionError"},
+        {"AssertionError", "DETERMINISTIC_FAILURES"},
+        {"AssertionError", "core", "DETERMINISTIC_FAILURES"},
+        {"ValueError"},
+    ]
+
+
+def test_a_node_that_degrades_on_a_bad_reply_also_survives_a_deterministic_one():
+    """The sweep coderay-mvy asked for, as a rule rather than a snapshot.
+
+    Two ways a node promises to degrade, and both are checked:
+
+    - It catches AssertionError around its own call. That is what yaml_call
+      and json_call raise once their retries are spent, so it is how a node
+      says "a reply I cannot use costs the section, not the run".
+    - It overrides exec_fallback, which is PocketFlow's own hook for the same
+      promise and the one OverviewNode keeps (coderay-n9j).
+
+    A prompt that overruns the output cap, or is refused for its size, arrives
+    instead as a DETERMINISTIC_FAILURE. Those derive from SystemExit, so they
+    slip past an `except AssertionError`, past the node's retry loop (which
+    catches Exception), and past exec_fallback, which the loop is what calls.
+    Either promise therefore needs the tuple named in exec, or it has a hole in
+    exactly the case that costs the most. EndpointSequence had that hole
+    (coderay-mvy).
+
+    What this does NOT cover, so the next reader does not over-trust it: a
+    handler outside a file named nodes.py, and a node that degrades by catching
+    `Exception` or `_REPLY_ERRORS` instead, which miss SystemExit the same way.
+    Neither shape exists today (PR #187 review).
+    """
+    modules = sorted(pathlib.Path(crawl.__file__).parent.rglob("nodes.py"))
+    assert modules, "no node modules found to sweep"
+
+    holes = []
+    for path in modules:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        where = f"{path.parent.name}/{path.name}"
+        for handler, names in _handlers(tree):
+            if "AssertionError" in names and "DETERMINISTIC_FAILURES" not in names:
+                holes.append(f"{where}:{handler.lineno} catches {sorted(names)}")
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            methods = {m.name for m in node.body if isinstance(m, ast.FunctionDef)}
+            if "exec_fallback" not in methods:
+                continue
+            exec_body = next((m for m in node.body
+                              if isinstance(m, ast.FunctionDef) and m.name == "exec"), None)
+            names = set()
+            if exec_body is not None:
+                names = {n for _h, caught in _handlers(exec_body) for n in caught}
+            if "DETERMINISTIC_FAILURES" not in names:
+                holes.append(f"{where}:{node.lineno} {node.name} overrides "
+                             f"exec_fallback but exec does not reach it for a "
+                             f"deterministic failure")
+    assert not holes, (
+        "these promise to degrade on a bad reply but not on a deterministic one: "
+        + "; ".join(holes))
 
 
 def _install_fake_gemini_finishing(monkeypatch, finish_reason, text="partial"):
