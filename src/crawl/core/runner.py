@@ -2,12 +2,14 @@
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
 from .call_llm import get_usage, open_prompt_log
 from .env import env_defaults
 from .files import write_text_atomic
 from .preview import PATH_LIMIT
+from .pricing import cost_for
 from .render import render_html, render_markdown
 from .text import printable
 
@@ -187,6 +189,69 @@ def append_run_log(path, text):
               file=sys.stderr, flush=True)
 
 
+#: What a call made outside any prompt_label block is listed as. The record
+#: carries None there; the summary needs a name to print.
+UNLABELED = "unlabeled"
+
+
+def _cost_of(records):
+    """Dollar cost of these records, or 'unknown' when any record's
+    (provider, model) has no pricing entry."""
+    costs = [cost_for(r["provider"], r["model"], r) for r in records]
+    return "unknown" if any(c is None for c in costs) else f"${sum(costs):.4f}"
+
+
+def _token_counts(records):
+    return (f"{sum(r['input_tokens'] for r in records)} input, "
+            f"{sum(r['output_tokens'] for r in records)} output, "
+            f"{sum(r['cache_read_tokens'] for r in records)} cache read, "
+            f"{sum(r['cache_write_tokens'] for r in records)} cache write")
+
+
+def _by_call(usage_records):
+    """One line per prompt label, in the order the labels first ran, so the
+    list reads as the pipeline's own order (coderay-bz3). Grouped on the label
+    call_llm already names each call by, which is the name prompt_log.jsonl
+    uses, rather than a second vocabulary for the same calls."""
+    groups = {}
+    for r in usage_records:
+        groups.setdefault(r.get("label") or UNLABELED, []).append(r)
+    rows = [(
+        label,
+        f"{len(records)} call" + ("" if len(records) == 1 else "s"),
+        _cost_of(records),
+        f"{sum(r['duration_s'] for r in records):.0f}s",
+        _token_counts(records),
+    ) for label, records in groups.items()]
+    # Each column is sized from what it holds, not from a guess at it: a tour
+    # of ten chapters prints "10 calls", and a fixed width for "9 calls" puts
+    # that row one character out of line with every other (PR 154 review).
+    widths = [max(len(row[i]) for row in rows) for i in range(4)]
+    return ["By call:"] + [
+        f"  {label:<{widths[0]}}  {calls:<{widths[1]}}  {cost:<{widths[2]}}  "
+        f"{seconds:>{widths[3]}}  {counts}"
+        for label, calls, cost, seconds, counts in rows
+    ]
+
+
+def format_session_summary(usage_records, wall_seconds):
+    """Render the actual-run Session summary from call_llm.get_usage() records
+    and total wall-clock seconds. Cost prints as 'unknown' if any record's
+    (provider, model) has no pricing entry."""
+    total_api_duration = sum(r["duration_s"] for r in usage_records)
+
+    lines = [
+        "Session",
+        f"Total cost:            {_cost_of(usage_records)}",
+        f"Total duration (API):  {total_api_duration:.0f}s",
+        f"Total duration (wall): {wall_seconds:.0f}s",
+        f"Usage:                 {_token_counts(usage_records)}",
+    ]
+    if usage_records:
+        lines += _by_call(usage_records)
+    return "\n".join(lines)
+
+
 def report_redactions(shared):
     """Print one line naming how many secrets were stripped before any prompt
     left the machine, or nothing when the tally is empty or absent."""
@@ -198,8 +263,8 @@ def report_redactions(shared):
 
 
 def run_analysis(analysis, args):
-    """Run one analysis and write its index.md, index.html and manifest.json.
-    Returns out_dir.
+    """Run one analysis, write its index.md, index.html and manifest.json, and
+    print the Session summary of the calls it made. Returns out_dir.
 
     The output directory is created before the flow runs, because an analysis
     may write extra files into it during the run. If the flow or the report
@@ -213,6 +278,7 @@ def run_analysis(analysis, args):
     shared = analysis.init_shared(args)
     dump = run_state_writer(out_dir, shared, getattr(analysis, "INPUT_KEYS", frozenset()))
     first_call = len(get_usage())  # the manifest records this run's calls, not an embedder's
+    wall_start = time.perf_counter()
 
     def run_and_report():
         with env_defaults(getattr(analysis, "ENV_DEFAULTS", {})):
@@ -225,4 +291,6 @@ def run_analysis(analysis, args):
     report_redactions(shared)
     print(f"\nWrote {analysis.NAME} to {out_dir}/")
     print(f"  Open {out_dir}/index.html in a browser")
+    print()
+    print(format_session_summary(get_usage()[first_call:], time.perf_counter() - wall_start))
     return out_dir

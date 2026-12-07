@@ -107,6 +107,34 @@ def test_run_analysis_defaults_the_output_dir_to_cwd_output(tmp_path, monkeypatc
     assert os.path.isfile(os.path.join(out, "index.html"))
 
 
+def _usage_record(label):
+    return {"provider": "anthropic", "model": "claude-sonnet-5",
+            "input_tokens": 100, "output_tokens": 10,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "duration_s": 1.0, "cached": False, "label": label}
+
+
+def test_run_analysis_prints_a_session_summary_of_its_own_calls(tmp_path, monkeypatch, capsys):
+    """run_analysis does not reset the usage list, so a call made before it
+    started must stay out of its summary, as it stays out of its manifest."""
+    call_llm = sys.modules["crawl.core.call_llm"]  # the package re-exports a function by this name
+    monkeypatch.setattr(call_llm, "_usage_log", [_usage_record("an-earlier-run")])
+
+    class Flow:
+        def run(self, shared):
+            call_llm._usage_log.append(_usage_record("this-run"))
+            shared["body_md"] = "### A\ntext"
+
+    analysis = _fake_analysis()
+    analysis.build_flow = staticmethod(Flow)
+    run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / "o")))
+
+    out = capsys.readouterr().out
+    assert "Session\nTotal cost:            $0.0003" in out
+    assert "this-run" in out
+    assert "an-earlier-run" not in out
+
+
 def test_run_analysis_applies_env_defaults_during_the_flow(tmp_path, monkeypatch):
     monkeypatch.delenv("LLM_MAX_OUTPUT_TOKENS", raising=False)
     before = os.environ.get("LLM_MAX_OUTPUT_TOKENS")
