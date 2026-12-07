@@ -13,7 +13,7 @@ Do one step at a time. Show output between steps so the user can correct course.
 
 ### Step 1. Read the repo
 
-Read the repository's source files, skipping vendored, generated and lock files. Each of the next four steps reads this same code as `{codebase}` and stands on its own.
+Read the repository's source files, skipping vendored and generated files. Each of the next four steps reads this same code as `{codebase}` and stands on its own.
 
 ### Step 2. The pain scene
 

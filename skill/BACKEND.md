@@ -21,11 +21,11 @@ Follow [`../src/crawl/analyses/backend/prompts/pipeline.md`](../src/crawl/analys
 
 ### Step 3. Show the code at each layer
 
-Follow [`../src/crawl/analyses/backend/prompts/layer-code.md`](../src/crawl/analyses/backend/prompts/layer-code.md). Quote real snippets at the layer boundaries and say which layers the team built in an unusual way and which follow the framework.
+Follow [`../src/crawl/analyses/backend/prompts/layer-code.md`](../src/crawl/analyses/backend/prompts/layer-code.md), with the same sampled files as `{codebase}`. Quote real snippets at the layer boundaries and say which layers the team built in an unusual way and which follow the framework.
 
 ### Step 4. Trace one request
 
-Follow [`../src/crawl/analyses/backend/prompts/trace.md`](../src/crawl/analyses/backend/prompts/trace.md). Pick the most central endpoint and trace it through all six layers, with a file for each hop.
+Follow [`../src/crawl/analyses/backend/prompts/trace.md`](../src/crawl/analyses/backend/prompts/trace.md), again with the same `{codebase}`. Pick the most central endpoint and trace it through all six layers, with a file for each hop.
 
 ## When to fall back to the CLI
 

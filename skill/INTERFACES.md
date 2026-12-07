@@ -21,11 +21,11 @@ Follow [`../src/crawl/analyses/interfaces/prompts/api-menu.md`](../src/crawl/ana
 
 ### Step 3. Trace one user action
 
-Follow [`../src/crawl/analyses/interfaces/prompts/trace-action.md`](../src/crawl/analyses/interfaces/prompts/trace-action.md). Pass the step 2 feature groups as `{groups}`. Pick one gesture and list the endpoints it fires, in order.
+Follow [`../src/crawl/analyses/interfaces/prompts/trace-action.md`](../src/crawl/analyses/interfaces/prompts/trace-action.md). Pass the step 1 route files as `{routes}` and the names of the step 2 feature groups, one per line, as `{groups}`. Pick one gesture and list the endpoints it fires, in order.
 
 ### Step 4. Draw one endpoint's sequence
 
-Pick one endpoint and open the source files that implement it. Then follow [`../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md`](../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md) to draw the messages between services as a sequence diagram. Draw only from source you actually read. If you could not open the files behind the endpoint, say the diagram is inferred.
+Pick the endpoint that fans out to the most services, such as a database write plus external calls, rather than a simple read. Open its handler and the main functions it calls, up to six files. Then follow [`../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md`](../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md) with the route files as `{routes}`, the first flow from step 3 as `{flow}`, and the files you opened as `{handler_source}`. Draw the messages between services as a sequence diagram. Draw only from source you actually read. If you could not open the files behind the endpoint, say the diagram is inferred.
 
 ## When to fall back to the CLI
 

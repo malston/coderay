@@ -17,10 +17,10 @@ Read four sources, by convention:
 
 1. Process declarations, meaning compose files, Kubernetes manifests, `Procfile`, platform config.
 2. Environment variable NAMES from `.env` files. Never copy a value into the conversation.
-3. Declared dependencies: `package.json`, `go.mod`, `pyproject.toml`, `requirements.txt`, and any Terraform.
-4. SDK import lines, found with `git grep`, as proof a connection is live rather than only declared.
+3. Declared dependencies: `package.json`, `go.mod`, `requirements.txt`, and `pyproject.toml` (its `[project.dependencies]` and `[project.optional-dependencies]` only).
+4. Terraform files.
 
-If the repo is not a git checkout, say the import evidence is unavailable rather than treating it as "no SDKs."
+Then find SDK import lines with `git grep`, as proof a connection is live rather than only declared. If the repo is not a git checkout, say the import evidence is unavailable rather than treating it as "no SDKs."
 
 ### Step 2. Inventory the nodes
 
@@ -28,11 +28,11 @@ Follow [`../src/crawl/analyses/architecture/prompts/inventory.md`](../src/crawl/
 
 ### Step 3. Name the tech stack
 
-Follow [`../src/crawl/analyses/architecture/prompts/tech-stack.md`](../src/crawl/analyses/architecture/prompts/tech-stack.md), passing the step 2 list as `{inventory}`. Turn each generic label into the technology behind it.
+Follow [`../src/crawl/analyses/architecture/prompts/tech-stack.md`](../src/crawl/analyses/architecture/prompts/tech-stack.md), passing the step 1 evidence as `{codebase}` and the step 2 list as `{inventory}`. Turn each generic label into the technology behind it.
 
 ### Step 4. Trace one request
 
-Follow [`../src/crawl/analyses/architecture/prompts/trace-request.md`](../src/crawl/analyses/architecture/prompts/trace-request.md). Trace the product's core action hop by hop across the nodes, with a file name for each hop.
+Follow [`../src/crawl/analyses/architecture/prompts/trace-request.md`](../src/crawl/analyses/architecture/prompts/trace-request.md), with the same `{codebase}` and `{inventory}` as step 3. Trace the product's core action hop by hop across the nodes, with a file name for each hop.
 
 ## When to fall back to the CLI
 
