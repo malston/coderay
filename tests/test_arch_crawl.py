@@ -85,24 +85,36 @@ def test_read_truncates_at_the_limit_without_lying_about_it(tmp_path):
     assert (text, ok) == ("xxxxx", True)   # ok is about the read succeeding, not completeness
 
 
-@pytest.mark.parametrize("rel", [
-    "infra/lib/api-stack.ts",     # AWS CDK
-    "infrastructure/index.ts",    # Pulumi
-    "template.yaml",              # AWS SAM
-    "Pulumi.yaml",                # Pulumi project file
+@pytest.mark.parametrize("rel,framework", [
+    ("cdk.json", "AWS CDK"),
+    ("infra/cdk.json", "AWS CDK"),
+    ("Pulumi.yaml", "Pulumi"),
+    ("infrastructure/Pulumi.yml", "Pulumi"),
+    ("serverless.yml", "Serverless Framework"),
+    ("serverless.yaml", "Serverless Framework"),
+    ("samconfig.toml", "AWS SAM"),
 ])
-def test_classify_is_blind_to_infrastructure_written_in_a_general_purpose_language(rel):
-    """Known limitation, tracked as coderay-q2r.10.
+def test_classify_reads_the_marker_file_of_an_iac_framework(rel, framework):
+    """coderay-q2r.10. Infrastructure written in a general-purpose language
+    has no filename or extension that marks the PROGRAM, which is what left a
+    CDK repo reporting `0 config files`. The marker file beside it does have a
+    fixed name, so that is the part _classify can see, and finding it is what
+    tells the crawl which framework to go looking for a program from."""
+    assert ac._classify(rel) == "iac"
+    assert ac.IAC_MARKERS[os.path.basename(rel).lower()] == framework
 
-    _classify keys off extension or exact filename, so CDK and Pulumi stacks
-    (ordinary .ts/.py programs) and SAM/Pulumi templates (ordinary .yaml outside
-    a k8s directory) match nothing. A CDK repo reports `0 config files` while
-    its stacks sit in infra/lib/. Inherited from the port source and
-    deliberately not fixed here: _classify is part of the verbatim copy (only
-    _redact and its call site are coderay's). When
-    upstream fixes it this test fails, which is the signal to re-port and
-    invert it.
-    """
+
+@pytest.mark.parametrize("rel", [
+    "infra/lib/api-stack.ts",     # AWS CDK stack
+    "infrastructure/index.ts",    # Pulumi program
+])
+def test_classify_alone_cannot_see_an_iac_program(rel):
+    """The other half of coderay-q2r.10, and why the fix is not one more
+    _classify branch. A CDK stack and a Pulumi program are ordinary .ts
+    modules: nothing about the path separates `infra/lib/api-stack.ts` from
+    any other TypeScript file, and a rule that claimed otherwise would pull
+    the whole application into an architecture bundle. They are found instead
+    from the marker file's directory, by _iac_program_files."""
     assert ac._classify(rel) is None
 
 
@@ -523,7 +535,9 @@ def test_build_bundle_overlays_the_four_sources_and_counts_them(tmp_path):
                      "env_files_unreadable": 0, "env_files_truncated": 0,
                      "config_files_unreadable": 0, "config_files_truncated": 0,
                      "truncated": False,
-                     "env_vars": 2, "deps": 2, "integrations": 0, "sdk_lines": 0,
+                     "env_vars": 2, "deps": 2, "integrations": 0,
+                     "iac_frameworks": ["Terraform"], "iac_declared": ["Terraform"],
+                     "iac_candidates_unreadable": 0, "iac_capped": False, "sdk_lines": 0,
                      "sdk_unavailable": "not a git repository", "sdk_capped": False,
                      "files": [".env.example", "Procfile", "deploy/k8s/api.yaml", "docker-compose.yml",
                                "infra/main.tf", "package.json"],
@@ -1445,3 +1459,388 @@ def test_build_bundle_counts_credential_key_once(tmp_path):
     bundle, stats = ac.build_bundle(repo)
     assert "AKIAIOSFODNN7EXAMPLE" not in bundle
     assert stats["redactions"].total() == 1
+
+
+# --- coderay-q2r.10: infrastructure written in a general-purpose language ---
+
+CDK_REPO = {
+    "infra/cdk.json": json.dumps({"app": "npx ts-node --prefer-ts-exts bin/app.ts"}),
+    "infra/bin/app.ts": "new ApiStack(app, 'ApiStack');\n",
+    "infra/lib/api-stack.ts": "export class ApiStack extends Stack { /* ecs fargate */ }\n",
+    "infra/lib/data-stack.ts": "export class DataStack extends Stack { /* rds */ }\n",
+    "infra/lib/ops-stack.ts": "export class OpsStack extends Stack { /* alarms */ }\n",
+    "src/app/page.tsx": "export default function Page() { return null }\n",
+}
+
+
+def test_build_bundle_finds_a_cdk_topology(tmp_path):
+    """coderay-q2r.10, the repo shape the bead records: infra/bin/app.ts plus
+    three stacks in infra/lib and a cdk.json. Three services, none of them visible,
+    on an analysis whose whole job is mapping a multi-service architecture."""
+    repo = _repo(tmp_path, CDK_REPO)
+    bundle, stats = ac.build_bundle(repo)
+
+    assert stats["config_files"] > 0
+    assert stats["iac_frameworks"] == ["AWS CDK"]
+    for stack in ("api-stack.ts", "data-stack.ts", "ops-stack.ts"):
+        assert f"INFRASTRUCTURE-AS-CODE (AWS CDK): infra/lib/{stack}" in bundle
+    assert "INFRASTRUCTURE-AS-CODE (AWS CDK): infra/bin/app.ts" in bundle
+    assert "ecs fargate" in bundle and "rds" in bundle
+    # The application is not infrastructure: a rule that swept up every .ts
+    # would put the whole front end in an architecture bundle.
+    assert "page.tsx" not in bundle
+
+
+def test_build_bundle_finds_a_pulumi_program_beside_its_project_file(tmp_path):
+    repo = _repo(tmp_path, {
+        "infrastructure/Pulumi.yaml": "name: acme\nruntime: nodejs\n",
+        "infrastructure/index.ts": "const bucket = new aws.s3.Bucket('uploads');\n",
+        "infrastructure/db.ts": "const db = new aws.rds.Instance('main');\n",
+        "infrastructure/deep/helper.ts": "export const x = 1;\n",
+    })
+    bundle, stats = ac.build_bundle(repo)
+
+    assert stats["iac_frameworks"] == ["Pulumi"]
+    assert "INFRASTRUCTURE-AS-CODE (Pulumi): infrastructure/index.ts" in bundle
+    assert "INFRASTRUCTURE-AS-CODE (Pulumi): infrastructure/db.ts" in bundle
+    assert "aws.s3.Bucket" in bundle and "aws.rds.Instance" in bundle
+    # A Pulumi program is the files beside Pulumi.yaml, not the subtree under
+    # it: recursing would swallow a repo that keeps its app there too.
+    assert "deep/helper.ts" not in bundle
+
+
+def test_build_bundle_reads_a_sam_template_by_its_transform(tmp_path):
+    """A SAM template is ordinary YAML outside any manifest directory. The
+    Transform line is the only thing that marks it."""
+    repo = _repo(tmp_path, {
+        "template.yaml": ("AWSTemplateFormatVersion: '2010-09-09'\n"
+                          "Transform: AWS::Serverless-2016-10-31\n"
+                          "Resources:\n  Api:\n    Type: AWS::Serverless::Function\n"),
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["AWS SAM"]
+    assert "INFRASTRUCTURE-AS-CODE (AWS SAM): template.yaml" in bundle
+    assert "AWS::Serverless::Function" in bundle
+
+
+def test_build_bundle_reads_a_plain_cloudformation_template(tmp_path):
+    """The fourth format: a CloudFormation template with no SAM transform. It
+    classified as None the same way a SAM one did."""
+    repo = _repo(tmp_path, {
+        "cfn/stack.yml": ("AWSTemplateFormatVersion: '2010-09-09'\n"
+                          "Resources:\n  Queue:\n    Type: AWS::SQS::Queue\n"),
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["CloudFormation"]
+    assert "INFRASTRUCTURE-AS-CODE (CloudFormation): cfn/stack.yml" in bundle
+
+
+def test_build_bundle_does_not_mistake_an_ordinary_yaml_for_a_template(tmp_path):
+    """The sniff reads content, so it has to be specific. A CI config and a
+    lockfile are the two shapes most likely to be swept up by a loose rule."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services:\n  api:\n    image: api\n",
+        ".github/workflows/ci.yml": "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
+        "tsconfig.json": json.dumps({"compilerOptions": {"strict": True}}),
+    })
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == []
+
+
+def test_build_bundle_names_terraform_among_the_frameworks_it_found(tmp_path):
+    """The format that always worked keeps its label, and sorts beside the new
+    ones rather than being reported some other way."""
+    repo = _repo(tmp_path, {"infra/main.tf": 'resource "aws_s3_bucket" "u" {}\n',
+                            "infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+                            "infra/bin/app.ts": "new App();\n"})
+    bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["AWS CDK", "Terraform"]
+    assert "INFRASTRUCTURE-AS-CODE (Terraform): infra/main.tf" in bundle
+
+
+def test_an_iac_program_file_goes_through_the_same_read_refusal(tmp_path):
+    """A CDK stack that is a symlink to a credential file must be refused by
+    its target's name, like every other file this crawler reads
+    (coderay-q2r.56). The program pass must not be a way around _read."""
+    repo = _repo(tmp_path, {"infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+                            "infra/lib/stack.ts": "new ApiStack();\n",
+                            ".env.secret": "AWS_SECRET_ACCESS_KEY=real\n"})
+    os.symlink(os.path.join(repo, ".env.secret"),
+               os.path.join(repo, "infra", "lib", "leak.ts"))
+    _bundle, stats = ac.build_bundle(repo)
+    # Refusal, not redaction: a value the shape pass would have stripped anyway
+    # proves nothing about whether _read opened the file. The path's absence
+    # from `files` and the unreadable count are what show it was refused.
+    assert "infra/lib/leak.ts" not in stats["files"]
+    assert stats["config_files_unreadable"] == 1
+    assert "infra/lib/stack.ts" in stats["files"]
+
+
+def test_the_iac_program_pass_is_capped(tmp_path):
+    """A marker directory holding hundreds of modules must not take the whole
+    bundle budget before compose, k8s and the manifests get a turn."""
+    files = {"infra/cdk.json": json.dumps({"app": "bin/app.ts"})}
+    for i in range(ac.IAC_PROGRAM_CAP + 20):
+        files[f"infra/lib/stack{i:03d}.ts"] = f"export class S{i} extends Stack {{}}\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = ac.build_bundle(repo)
+    programs = [f for f in stats["files"] if f.startswith("infra/lib/")]
+    assert len(programs) == ac.IAC_PROGRAM_CAP
+
+
+@pytest.mark.parametrize("frameworks,expected", [
+    (["AWS CDK"], "Infrastructure-as-code found: AWS CDK."),
+    (["AWS CDK", "Terraform"], "Infrastructure-as-code found: AWS CDK, Terraform."),
+])
+def test_the_iac_note_names_what_was_found(frameworks, expected):
+    assert ac.iac_note(frameworks) == expected
+
+
+def test_the_iac_note_names_what_was_looked_for_when_nothing_was_found():
+    """coderay-q2r.10's sharper point. The absence of IaC is a signal in its
+    own right -- a repository with no Terraform and no CloudFormation almost
+    certainly deploys to a managed platform outside its own control -- so a
+    repository whose topology this crawl could not SEE must not read as that
+    repository. The empty note names the formats it looked for, which is the
+    difference between a scoped absence and a silent one."""
+    note = ac.iac_note([])
+    assert note.startswith("No infrastructure-as-code was found (looked for ")
+    for fmt in ac.IAC_FORMATS:
+        assert fmt in note
+
+
+def test_a_secret_straddling_the_read_limit_is_redacted_in_an_iac_program(tmp_path):
+    """coderay-l1f.1, re-found by the PR #188 review.
+
+    The order is the whole point: read whole, redact, THEN cut. Cutting first
+    leaves a fragment too short for the shape regexes to match, and the rest of
+    the credential travels into the prompt. The walk branch has had this right
+    since l1f.1; the program pass grew a second copy of the logic and inverted
+    it, so both now go through one helper and the order cannot drift again.
+    """
+    token = "ghp_" + "A1b2C3d4E5f6" * 3
+    head = "const t = '"
+    # 12 of the token's characters sit before the cut and the rest after it,
+    # which is the only arrangement that tells the two orders apart: a token
+    # wholly past the cut is removed by either one.
+    keep = 12
+    filler = "x" * (ac.CONFIG_READ_LIMIT - len(head) - keep)
+    body = filler + head + token + "';\n"
+    assert len(filler + head) < ac.CONFIG_READ_LIMIT < len(filler + head + token)
+    repo = _repo(tmp_path, {"infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+                            "infra/lib/big-stack.ts": body})
+    bundle, stats = ac.build_bundle(repo, max_chars=10_000_000)
+    assert token not in bundle
+    for n in range(8, len(token)):
+        assert token[:n] not in bundle, f"{n} chars of the token survived the cut"
+    assert stats["config_files_truncated"] >= 1
+
+
+def test_a_template_in_a_manifest_directory_is_iac_not_kubernetes(tmp_path):
+    """PR #188 review. _classify files a .yaml under deploy/ as 'k8s' before
+    the sniff ever runs, so gating the sniff on an unclassified file filed a
+    SAM template as a Kubernetes manifest AND then reported no
+    infrastructure-as-code at all -- the exact false absence this work exists
+    to prevent."""
+    repo = _repo(tmp_path, {
+        "deploy/template.yaml": ("Transform: AWS::Serverless-2016-10-31\n"
+                                 "Resources:\n  Fn:\n    Type: AWS::Serverless::Function\n"),
+        "deploy/k8s/api.yaml": "kind: Deployment\n",
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["AWS SAM"]
+    assert "INFRASTRUCTURE-AS-CODE (AWS SAM): deploy/template.yaml" in bundle
+    # The real manifest beside it is untouched.
+    assert "KUBERNETES MANIFESTS: deploy/k8s/api.yaml" in bundle
+
+
+def test_the_sniff_reads_a_block_list_transform(tmp_path):
+    """YAML takes the Transform value as a scalar or as a block list, and a
+    regex that demanded it on the key's own line missed the list form."""
+    repo = _repo(tmp_path, {"template.yml": ("Transform:\n"
+                                             "  - AWS::Serverless-2016-10-31\n"
+                                             "Resources: {}\n")})
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["AWS SAM"]
+
+
+def test_the_sniff_reads_a_minified_json_template(tmp_path):
+    """A one-line JSON template never starts a line with its key, so an
+    anchored regex could not see it."""
+    repo = _repo(tmp_path, {"cfn.json": '{"AWSTemplateFormatVersion":"2010-09-09","Resources":{}}'})
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["CloudFormation"]
+
+
+def test_a_sam_template_needs_no_template_format_version(tmp_path):
+    """AWSTemplateFormatVersion is optional in SAM; the Transform is what marks it."""
+    repo = _repo(tmp_path, {"template.yaml": ("Transform: AWS::Serverless-2016-10-31\n"
+                                              "Resources: {}\n")})
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == ["AWS SAM"]
+
+
+def test_an_unreadable_template_candidate_does_not_pass_for_absence(tmp_path):
+    """A candidate the crawl could not open is not evidence there is no IaC,
+    and this analysis's whole failure mode is a silence the model reads as a
+    fact. The count makes the note say so."""
+    repo = _repo(tmp_path, {"README.md": "# app\n"})
+    os.symlink("/etc/hosts", os.path.join(repo, "maybe-template.yaml"))
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_candidates_unreadable"] == 1
+    note = ac.iac_note(stats["iac_frameworks"], stats["iac_declared"],
+                       stats["iac_candidates_unreadable"], stats["iac_capped"])
+    assert "could not be read, so this is not a complete picture" in note
+
+
+def test_an_unreadable_marker_still_declares_its_framework(tmp_path):
+    """A cdk.json proves CDK is there by its NAME. Reporting only what reached
+    the bundle would turn a read failure into a clean 'no IaC found'."""
+    repo = _repo(tmp_path, {"README.md": "# app\n"})
+    os.symlink("/etc/hosts", os.path.join(repo, "cdk.json"))
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_declared"] == ["AWS CDK"]
+    assert stats["iac_frameworks"] == []
+    note = ac.iac_note(stats["iac_frameworks"], stats["iac_declared"], 0, False)
+    assert note == ("Infrastructure-as-code is present (AWS CDK) "
+                    "but none of it reached the bundle.")
+
+
+def test_a_framework_the_budget_dropped_is_not_reported_as_received(tmp_path):
+    """iac_frameworks is what the MODEL saw. Computing it from the buckets
+    claimed a framework whose every section the budget slice had cut."""
+    repo = _repo(tmp_path, {"infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+                            "infra/bin/app.ts": "new App();\n" * 200})
+    _bundle, stats = ac.build_bundle(repo, max_chars=1)
+    assert stats["iac_frameworks"] == []
+    assert stats["iac_declared"] == ["AWS CDK"]
+    assert ac.iac_note(stats["iac_frameworks"], stats["iac_declared"], 0, False) == (
+        "Infrastructure-as-code is present (AWS CDK) but none of it reached the bundle.")
+
+
+def test_a_root_cdk_json_does_not_bundle_the_application(tmp_path):
+    """PR #188 review. src/ holds the stacks in a dedicated infra directory and
+    the application in a repository root, so a monorepo with cdk.json at the
+    top put forty app modules into the bundle labeled as infrastructure."""
+    files = {"cdk.json": json.dumps({"app": "bin/app.ts"}),
+             "bin/app.ts": "new App();\n",
+             "lib/api-stack.ts": "export class ApiStack extends Stack {}\n"}
+    for i in range(5):
+        files[f"src/routes/handler{i}.ts"] = f"export const h{i} = () => null;\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = ac.build_bundle(repo)
+    assert "lib/api-stack.ts" in stats["files"] and "bin/app.ts" in stats["files"]
+    assert not [f for f in stats["files"] if f.startswith("src/")]
+
+
+def test_a_root_pulumi_yaml_takes_only_its_entry_point(tmp_path):
+    """Every other top-level script at a repository root is a config file for
+    something else, and labeling jest.config.js as infrastructure would have
+    the model read tooling as a topology."""
+    repo = _repo(tmp_path, {"Pulumi.yaml": "name: acme\nruntime: nodejs\n",
+                            "index.ts": "new aws.s3.Bucket('uploads');\n",
+                            "jest.config.js": "module.exports = {};\n",
+                            "vite.config.ts": "export default {};\n"})
+    _bundle, stats = ac.build_bundle(repo)
+    assert "index.ts" in stats["files"]
+    assert "jest.config.js" not in stats["files"]
+    assert "vite.config.ts" not in stats["files"]
+
+
+def test_a_compiled_stack_is_not_bundled_beside_its_source(tmp_path):
+    """The default `cdk init` tsconfig writes no outDir, so tsc leaves
+    lib/foo.js next to lib/foo.ts. Bundling both spends the cap and the budget
+    on one stack twice."""
+    repo = _repo(tmp_path, {"infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+                            "infra/lib/api-stack.ts": "export class ApiStack {}\n",
+                            "infra/lib/api-stack.js": "class ApiStack {}\n",
+                            "infra/lib/standalone.js": "module.exports = {};\n"})
+    _bundle, stats = ac.build_bundle(repo)
+    assert "infra/lib/api-stack.ts" in stats["files"]
+    assert "infra/lib/api-stack.js" not in stats["files"]
+    # A .js with no .ts sibling is somebody's real program and stays.
+    assert "infra/lib/standalone.js" in stats["files"]
+
+
+@pytest.mark.parametrize("name", ["props.d.ts", "api-stack.test.ts", "api-stack.spec.ts"])
+def test_a_declaration_or_test_module_is_not_infrastructure(tmp_path, name):
+    repo = _repo(tmp_path, {"infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+                            "infra/lib/api-stack.ts": "export class ApiStack {}\n",
+                            f"infra/lib/{name}": "export const x = 1;\n"})
+    _bundle, stats = ac.build_bundle(repo)
+    assert f"infra/lib/{name}" not in stats["files"]
+
+
+def test_iac_build_output_is_not_bundled_twice(tmp_path):
+    """`sam build` writes .aws-sam/build/template.yaml, which still carries the
+    Transform, so the sniff found the same topology twice."""
+    body = "Transform: AWS::Serverless-2016-10-31\nResources: {}\n"
+    repo = _repo(tmp_path, {"template.yaml": body,
+                            ".aws-sam/build/template.yaml": body,
+                            "cdk.out/MyStack.template.json":
+                                '{"AWSTemplateFormatVersion":"2010-09-09"}'})
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["files"] == ["template.yaml"]
+
+
+def test_the_cap_is_reported_rather_than_left_to_be_inferred(tmp_path):
+    files = {"infra/cdk.json": json.dumps({"app": "bin/app.ts"})}
+    for i in range(ac.IAC_PROGRAM_CAP + 5):
+        files[f"infra/lib/stack{i:03d}.ts"] = f"export class S{i} {{}}\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_capped"] is True
+    note = ac.iac_note(stats["iac_frameworks"], stats["iac_declared"], 0, stats["iac_capped"])
+    assert f"cap of {ac.IAC_PROGRAM_CAP} program files was reached" in note
+
+
+def test_the_cap_cuts_the_least_specific_directory_first(tmp_path):
+    """Sorting by path alone let lib/ crowd out stacks/ for no reason but the
+    alphabet. The rank is the program directory's own order."""
+    files = {"infra/cdk.json": json.dumps({"app": "bin/app.ts"}),
+             "infra/bin/app.ts": "new App();\n"}
+    for i in range(ac.IAC_PROGRAM_CAP):
+        files[f"infra/lib/stack{i:03d}.ts"] = f"export class L{i} {{}}\n"
+    files["infra/stacks/extra.ts"] = "export class Extra {}\n"
+    repo = _repo(tmp_path, files)
+    _bundle, stats = ac.build_bundle(repo)
+    assert "infra/bin/app.ts" in stats["files"]          # rank 0, never cut
+    assert "infra/stacks/extra.ts" not in stats["files"]  # rank 2, cut first
+    assert stats["iac_capped"] is True
+
+
+@pytest.mark.parametrize("marker,framework", [
+    ("serverless.yml", "Serverless Framework"),
+    ("samconfig.toml", "AWS SAM"),
+])
+def test_a_marker_with_no_program_contributes_only_itself(tmp_path, marker, framework):
+    """serverless.yml IS the topology and samconfig.toml holds deploy settings;
+    neither points at a program, and their handlers are application code."""
+    repo = _repo(tmp_path, {marker: "service: acme\n",
+                            "index.ts": "export const handler = () => null;\n",
+                            "lib/thing.ts": "export const t = 1;\n"})
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["iac_frameworks"] == [framework]
+    assert stats["files"] == [marker]
+
+
+def test_a_pulumi_program_file_that_is_truncated_is_counted(tmp_path):
+    repo = _repo(tmp_path, {"infra/Pulumi.yaml": "name: acme\nruntime: nodejs\n",
+                            "infra/index.ts": "x" * (ac.CONFIG_READ_LIMIT + 10)})
+    _bundle, stats = ac.build_bundle(repo)
+    assert stats["config_files_truncated"] == 1
+
+
+def test_a_file_another_bucket_already_holds_is_not_bundled_twice(tmp_path):
+    """PR #188 review. next.config.js beside a Pulumi.yaml is already a gateway
+    file, and a duplicate check that looked only at iac paths bundled it a
+    second time as infrastructure and counted it twice in config_files."""
+    repo = _repo(tmp_path, {"infra/Pulumi.yaml": "name: acme\nruntime: nodejs\n",
+                            "infra/next.config.js": "module.exports = {};\n",
+                            "infra/index.ts": "new aws.s3.Bucket('u');\n"})
+    bundle, stats = ac.build_bundle(repo)
+    assert stats["files"].count("infra/next.config.js") == 1
+    assert bundle.count("infra/next.config.js") == 1
+    assert "GATEWAY / PLATFORM CONFIG: infra/next.config.js" in bundle
+    assert "INFRASTRUCTURE-AS-CODE (Pulumi): infra/next.config.js" not in bundle
+    assert stats["config_files"] == 3

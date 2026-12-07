@@ -35,8 +35,9 @@ def empty_bundle_reason(sdk_unavailable):
 
 class BuildBundle(Node):
     """The crawl step, and the only node here that reads the repository. Overlays
-    process declarations, env var names, declared dependencies, Terraform and SDK
-    import lines into one text bundle, credential values redacted (arch_crawl).
+    process declarations, env var names, declared dependencies,
+    infrastructure-as-code and SDK import lines into one text bundle, credential
+    values redacted (arch_crawl).
     Stops the run before any paid call when the bundle is empty. Writes
     `codebase`, `arch_stats`, `bundle_files`, `sdk_import_files` and
     `integration_dirs`."""
@@ -79,6 +80,13 @@ class BuildBundle(Node):
               + (f" ({truncated_config})" if truncated_config else "")
               + (" (capped, more exist)" if stats.get("sdk_capped") else "")
               + (f" (SDK imports unavailable: {stats['sdk_unavailable']})" if stats.get("sdk_unavailable") else ""))
+        # Found or not, on its own line: the Bundle line above counts config
+        # files without saying whether any of them described a topology, and a
+        # repo whose IaC this crawl cannot see must not read as a repo with
+        # none (coderay-q2r.10).
+        print("  " + ac.iac_note(stats["iac_frameworks"], stats["iac_declared"],
+                                 stats["iac_candidates_unreadable"],
+                                 stats["iac_capped"]), flush=True)
         if stats["truncated"]:
             # preview()'s other half of the same fact: this crawler caps the
             # assembled bundle mid-line as well as dropping whole files, and the

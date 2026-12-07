@@ -335,3 +335,25 @@ def test_build_bundle_names_the_truncation_a_single_file_drop_note_misses(tmp_pa
     assert "truncated at the 1,000-char budget" in out
     assert "estimate-token-usage" not in out, "a single file has nothing an --exclude could free"
     assert "sections" not in out
+
+
+def test_the_bundle_line_says_what_infrastructure_was_found(tmp_path, capsys):
+    """One sentence, three places (console, footer, preview). The console is
+    where a user watching a paid run finds out the topology was invisible."""
+    import json as _json
+    for rel, text in {"infra/cdk.json": _json.dumps({"app": "bin/app.ts"}),
+                      "infra/lib/api-stack.ts": "export class ApiStack {}\n"}.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    n.BuildBundle().run({"repo_path": str(tmp_path)})
+    assert "Infrastructure-as-code found: AWS CDK." in capsys.readouterr().out
+
+
+def test_the_bundle_line_says_when_no_infrastructure_was_found(tmp_path, capsys):
+    (tmp_path / "docker-compose.yml").write_text("services:\n  api:\n    image: api\n",
+                                                 encoding="utf-8")
+    n.BuildBundle().run({"repo_path": str(tmp_path)})
+    out = capsys.readouterr().out
+    assert "No infrastructure-as-code was found (looked for " in out
+    assert "CloudFormation" in out
