@@ -15,7 +15,7 @@ Do one step at a time. Show output between steps so the user can correct course.
 
 ### Step 1. Read the log
 
-Check three things first. `git rev-parse --show-toplevel` must print the folder you were asked to read, since git walks up to an enclosing repository otherwise. `git rev-parse --verify --quiet HEAD` exits 1 when the repository has no commits, so stop and say so; any other failure is an error to report. Then run these, from the repository root:
+Check two more things. `git rev-parse --show-toplevel` must print the folder you were asked to read, since git walks up to an enclosing repository otherwise. `git rev-parse --verify --quiet HEAD` exits 1 when the repository has no commits, so stop and say so; any other failure is an error to report. Then run these, from the repository root:
 
 ```bash
 git log --pretty=format:'%x00%H|%at|%an|%s' --name-only
