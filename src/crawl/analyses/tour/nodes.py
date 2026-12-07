@@ -31,6 +31,7 @@ from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_
                         list_files, prompt_label, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
+from crawl.core.preview import PATH_LIMIT
 from crawl.core.render import printable
 from crawl.analyses.tour.graph.languages import REGISTRY, UnparsableSource
 
@@ -347,6 +348,7 @@ class ExtractGraph(Node):
         covered = 0
         unparsable = 0
         failures = []       # (ext, rel_path, exception) -- extractor bugs, not hard files
+        reported_exts = set()   # one full BUG line per extension; post carries the rest
         for rel_path in selected:
             ext = os.path.splitext(rel_path)[1].lower()
             extractor = REGISTRY.get(ext)
@@ -366,13 +368,21 @@ class ExtractGraph(Node):
                 # A bug in the extractor. Named here, counted in post, and
                 # worded so it cannot be mistaken for a file that would not
                 # parse: a regression that broke one language entirely used to
-                # read as a slightly lower coverage number (coderay-b9w). The
-                # path and the message carry repository text, so both go
-                # through printable() as the chapter titles do.
+                # read as a slightly lower coverage number (coderay-b9w).
+                #
+                # ONCE per extension, because the bead's own scenario is a
+                # whole language broken, and sixty identical lines bury the
+                # summary they are meant to lead to. post() carries the count.
+                # The path and the message are repository text, so both go
+                # through printable(); the path at PATH_LIMIT, since a deep
+                # monorepo path truncated at 80 loses the filename, which is
+                # the one part the reader needs (PR #189 review).
+                if ext not in reported_exts:
+                    reported_exts.add(ext)
+                    print(f"  BUG: the import extractor for {ext} failed on "
+                          f"{printable(rel_path, PATH_LIMIT)}: {type(e).__name__}: "
+                          f"{printable(str(e), 200)}")
                 failures.append((ext, rel_path, e))
-                print(f"  BUG: the import extractor for {ext} failed on "
-                      f"{printable(rel_path, 80)}: {type(e).__name__}: "
-                      f"{printable(str(e), 200)}")
                 continue
             covered += 1
             for target in targets:

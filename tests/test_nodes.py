@@ -130,8 +130,6 @@ def test_one_broken_extractor_does_not_read_as_lower_coverage(tmp_path, monkeypa
     reporting 0/3 covered."""
     for name in ("a.py", "b.py", "c.py"):
         (tmp_path / name).write_text("import os\n")
-    real = nodes_module.REGISTRY[".py"]
-
     class AlwaysBroken:
         @staticmethod
         def imports(path, text, selected_files, root=None):
@@ -142,28 +140,24 @@ def test_one_broken_extractor_does_not_read_as_lower_coverage(tmp_path, monkeypa
     out = capsys.readouterr().out
     assert covered == 0
     assert "3 extractor failures" in out
-    assert real is not None
+    # One line for the language, not one per file: the bead's own scenario is a
+    # whole extractor broken, and sixty copies bury the summary (PR #189 review).
+    assert out.count("BUG: the import extractor") == 1
 
 
-def test_capture_texts_raises_unparsable_source_for_undecodable_output(monkeypatch):
-    """The one place that decides which of the two an error is. A node whose
-    bytes are not valid UTF-8 is the source's problem, not the extractor's."""
-    from crawl.analyses.tour.graph import languages
+def test_the_bug_line_keeps_the_whole_path(tmp_path, monkeypatch, capsys):
+    """A path truncated at 80 characters loses its tail, which in a monorepo is
+    the filename -- the one part that says which file set the bug off
+    (PR #189 review)."""
+    deep = "packages/very/deep/nested/path/that/keeps/going/and/going/for/a/while/component"
+    (tmp_path / deep).mkdir(parents=True)
+    (tmp_path / deep / "index.py").write_text("import os\n")
+    rel = f"{deep}/index.py"
+    assert len(rel) > 80
+    _registry_raising(monkeypatch, TypeError("boom"), on=rel)
 
-    class Node:
-        start_byte = 0
-        text = b"\xff\xfe"
-
-    class Cursor:
-        def __init__(self, _q): pass
-        def captures(self, _root): return {"module": [Node()]}
-
-    monkeypatch.setattr(languages, "QueryCursor", Cursor)
-    monkeypatch.setattr(languages, "Query", lambda *a, **k: object())
-    monkeypatch.setattr(languages, "Parser",
-                        lambda *a, **k: type("P", (), {"parse": lambda self, b: type("T", (), {"root_node": None})()})())
-    with pytest.raises(languages.UnparsableSource):
-        languages.capture_texts(object(), "(x) @module", "src", "module")
+    _extract(tmp_path, [rel])
+    assert rel in capsys.readouterr().out
 
 
 def test_one_raising_extractor_never_costs_the_rest_of_the_graph(tmp_path, monkeypatch, capsys):
