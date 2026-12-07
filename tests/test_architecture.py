@@ -342,3 +342,28 @@ def test_the_footer_says_when_no_iac_was_found_and_what_it_looked_for():
         "config_files": 1, "deps": 0, "integrations": 0, "iac_frameworks": []}})
     assert "No infrastructure-as-code was found (looked for " in footer
     assert "AWS CDK" in footer and "CloudFormation" in footer
+
+
+def test_the_footer_says_when_declared_iac_did_not_reach_the_bundle():
+    """PR #188 review. A marker the crawl could not read still proves its
+    framework is there, so reporting only what the model received would turn a
+    read failure into a clean 'no IaC found'."""
+    footer = architecture._footer({"arch_stats": {
+        "config_files": 1, "deps": 0, "integrations": 0,
+        "iac_frameworks": [], "iac_declared": ["AWS CDK"]}})
+    assert "Infrastructure-as-code is present (AWS CDK) but none of it reached the bundle." in footer
+
+
+def test_the_footer_says_when_template_candidates_were_unreadable():
+    footer = architecture._footer({"arch_stats": {
+        "config_files": 1, "deps": 0, "integrations": 0,
+        "iac_frameworks": [], "iac_declared": [], "iac_candidates_unreadable": 2}})
+    assert "No infrastructure-as-code was found" in footer
+    assert "2 template candidates could not be read, so this is not a complete picture." in footer
+
+
+def test_the_footer_says_when_the_program_cap_was_reached():
+    footer = architecture._footer({"arch_stats": {
+        "config_files": 40, "deps": 0, "integrations": 0,
+        "iac_frameworks": ["AWS CDK"], "iac_declared": ["AWS CDK"], "iac_capped": True}})
+    assert "program files was reached" in footer
