@@ -31,8 +31,9 @@ from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_
                         list_files, prompt_label, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
+from crawl.core.preview import PATH_LIMIT
 from crawl.core.render import printable
-from crawl.analyses.tour.graph.languages import REGISTRY
+from crawl.analyses.tour.graph.languages import REGISTRY, UnparsableSource
 
 PROMPTS_DIR = resources.files("crawl.analyses.tour") / "prompts"
 INSTRUCTIONS_DIR = resources.files("crawl.analyses.tour") / "instructions"
@@ -345,8 +346,12 @@ class ExtractGraph(Node):
         selected_set = set(selected)
         edges = []
         covered = 0
+        unparsable = 0
+        failures = []       # (ext, rel_path, exception) -- extractor bugs, not hard files
+        reported_exts = set()   # one full BUG line per extension; post carries the rest
         for rel_path in selected:
-            extractor = REGISTRY.get(os.path.splitext(rel_path)[1].lower())
+            ext = os.path.splitext(rel_path)[1].lower()
+            extractor = REGISTRY.get(ext)
             if extractor is None:
                 continue
             text = safe_read(os.path.join(root, rel_path), tally=tally, repo=root)
@@ -354,19 +359,52 @@ class ExtractGraph(Node):
                 continue
             try:
                 targets = extractor.imports(rel_path, text, selected_set, root)
+            except UnparsableSource:
+                # A property of the file. Nothing to act on, so nothing to say
+                # per file -- post's count is the whole report (coderay-b9w).
+                unparsable += 1
+                continue
             except Exception as e:
-                print(f"  Skipping {rel_path} for import graph: {e}")
+                # A bug in the extractor. Named here, counted in post, and
+                # worded so it cannot be mistaken for a file that would not
+                # parse: a regression that broke one language entirely used to
+                # read as a slightly lower coverage number (coderay-b9w).
+                #
+                # ONCE per extension, because the bead's own scenario is a
+                # whole language broken, and sixty identical lines bury the
+                # summary they are meant to lead to. post() carries the count.
+                # The path and the message are repository text, so both go
+                # through printable(); the path at PATH_LIMIT, since a deep
+                # monorepo path truncated at 80 loses the filename, which is
+                # the one part the reader needs (PR #189 review).
+                if ext not in reported_exts:
+                    reported_exts.add(ext)
+                    print(f"  BUG: the import extractor for {ext} failed on "
+                          f"{printable(rel_path, PATH_LIMIT)}: {type(e).__name__}: "
+                          f"{printable(str(e), 200)}")
+                failures.append((ext, rel_path, e))
                 continue
             covered += 1
             for target in targets:
                 edges.append({"from": rel_path, "to": target, "kind": "imports"})
-        return edges, covered
+        return edges, covered, unparsable, failures
 
     def post(self, shared: PipelineState, prep_res, exec_res):
-        edges, covered = exec_res
+        edges, covered, unparsable, failures = exec_res
         shared["symbol_graph"] = edges
         total = len(prep_res[1])
-        print(f"  {covered}/{total} selected files covered by a deterministic import graph")
+        # The two reasons a selected file is missing from the graph, reported
+        # apart. Without the second half the coverage figure alone carried a
+        # broken extractor and a repo full of hard files identically.
+        line = f"  {covered}/{total} selected files covered by a deterministic import graph"
+        if unparsable:
+            line += f" ({unparsable} unparsable)"
+        if failures:
+            exts = ", ".join(sorted({ext for ext, _rel, _e in failures}))
+            line += (f" -- {len(failures)} extractor failure"
+                     f"{'' if len(failures) == 1 else 's'} in {exts}; "
+                     "this is a bug in crawl, not in the repository")
+        print(line)
 
 
 # Step 2. Identify the abstractions
