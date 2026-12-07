@@ -35,6 +35,43 @@ GATEWAY_NAMES = frozenset({
     'render.yaml', 'railway.json', 'Procfile',
 })
 
+# Infrastructure written in a general-purpose language (coderay-q2r.10). CDK
+# and Pulumi stacks are ordinary .ts/.py modules and a SAM or CloudFormation
+# template is ordinary YAML, so none of them has a name or an extension that
+# marks the TOPOLOGY -- which is why a CDK repo reported `0 config files` on an
+# analysis whose whole job is mapping a multi-service architecture. Two
+# mechanisms replace the branch that cannot exist: a marker file, whose name IS
+# fixed, and a bounded content sniff for the templates that have no marker.
+IAC_MARKERS = {
+    'cdk.json': 'AWS CDK',
+    'pulumi.yaml': 'Pulumi',
+    'pulumi.yml': 'Pulumi',
+    'serverless.yml': 'Serverless Framework',
+    'serverless.yaml': 'Serverless Framework',
+    'samconfig.toml': 'AWS SAM',
+}
+
+# Every format this crawler can recognize, for the note that says so. Naming
+# them matters because the absence of IaC is itself a signal the model is asked
+# to read: a repository with no Terraform and no CloudFormation almost
+# certainly deploys to a managed platform outside its own control, so a repo
+# whose topology the crawl simply could not see must not read as that repo.
+IAC_FORMATS = ('Terraform',) + tuple(sorted(set(IAC_MARKERS.values()) | {'CloudFormation'}))
+
+# Where a CDK app keeps its entry point and its stacks, relative to cdk.json.
+# `cdk init` writes bin/ and lib/; `stacks/` and `src/` are the two renames
+# seen often enough to be worth naming. A layout outside these contributes its
+# marker file alone, which the framework note then reports as found.
+CDK_PROGRAM_DIRS = ('bin', 'lib', 'stacks', 'src')
+IAC_PROGRAM_EXTS = ('.ts', '.js', '.mjs', '.py', '.go', '.java', '.cs', '.fs')
+IAC_PROGRAM_CAP = 40       # per marker, so one infra directory cannot take the whole budget
+IAC_SNIFF_CHARS = 4_000    # head read for the template sniff; both markers are top-level keys
+
+# Both are top-level keys, so they are unindented in YAML and indented once in
+# JSON -- hence the leading \s*, and the optional quotes JSON always writes.
+_CFN_VERSION_RE = re.compile(r'^\s*["\']?AWSTemplateFormatVersion["\']?\s*:', re.M)
+_SAM_TRANSFORM_RE = re.compile(r'^\s*["\']?Transform["\']?\s*:.*AWS::Serverless', re.M | re.I)
+
 SDK_GREP_MAX_LINES = 400   # _sdk_grep's line cap; referenced again where a cap note is written
 SDK_GREP_TIMEOUT = 30      # seconds; a slow network mount must not hang the run with no message
 
@@ -147,6 +184,85 @@ def _env_names(text):
     return names
 
 
+def _iac_template_framework(path, repo=None):
+    """'AWS SAM', 'CloudFormation' or None for a file, read from its head.
+
+    A SAM or CloudFormation template is ordinary YAML or JSON sitting anywhere
+    in the repo. No filename or extension separates one from a CI config, so
+    content is the only thing that can, and a path rule claiming otherwise
+    would either miss them or sweep up every .yaml in the tree.
+
+    Reads a bounded head rather than the whole file: both markers are top-level
+    keys, and the candidates include every unclassified .json in the repo, some
+    of which are lockfiles megabytes long. Goes through `readable` like every
+    other read here, so a symlink out of the repo or onto a credential file is
+    refused before the sniff rather than after it (coderay-q2r.56).
+    """
+    if repo is not None and not readable(repo, path):
+        return None
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            head = fh.read(IAC_SNIFF_CHARS)
+    except OSError:
+        return None
+    if _SAM_TRANSFORM_RE.search(head):
+        return 'AWS SAM'
+    if _CFN_VERSION_RE.search(head):
+        return 'CloudFormation'
+    return None
+
+
+def _iac_program_files(repo, marker_rel, framework):
+    """The source files an IaC program keeps beside its marker, by convention.
+
+    Nothing about `infra/lib/api-stack.ts` separates it from any other
+    TypeScript module, so the marker file's DIRECTORY is what stands in for the
+    missing name rule: `cdk init` puts the entry point in bin/ and the stacks
+    in lib/ next to cdk.json, and a Pulumi program sits beside Pulumi.yaml.
+
+    Convention, so it is reported as convention rather than relied on: the
+    bundle names the framework beside every file it found, and a layout that
+    does not follow it contributes its marker alone instead of silently
+    contributing nothing.
+
+    Pulumi reads one directory level and CDK reads named subtrees, both
+    deliberately: a Pulumi project often shares its directory with the
+    application, and recursing there would pull the whole repo into an
+    architecture bundle. Returns repo-relative paths, sorted, capped at
+    IAC_PROGRAM_CAP so one infra directory cannot spend the whole budget
+    before compose, k8s and the manifests get a turn.
+    """
+    base_dir = os.path.dirname(os.path.join(repo, marker_rel))
+    if framework == 'Pulumi':
+        try:
+            names = sorted(os.listdir(base_dir))
+        except OSError:
+            return []
+        roots = [(base_dir, names)]
+    elif framework == 'AWS CDK':
+        roots = []
+        for sub in CDK_PROGRAM_DIRS:
+            for dirpath, _dn, filenames in _walk(os.path.join(base_dir, sub)):
+                roots.append((dirpath, filenames))
+    else:
+        # Serverless Framework and SAM declare their topology in the marker
+        # file itself; their handlers are application code, not architecture.
+        return []
+
+    found = []
+    for dirpath, names in roots:
+        for name in names:
+            full = os.path.join(dirpath, name)
+            if not name.endswith(IAC_PROGRAM_EXTS) or not os.path.isfile(full):
+                continue
+            # A declared source is still a source: d.ts stubs and test modules
+            # describe no infrastructure and would crowd out stacks at the cap.
+            if name.endswith('.d.ts') or '.test.' in name or '.spec.' in name:
+                continue
+            found.append(os.path.relpath(full, repo).replace(os.sep, '/'))
+    return sorted(found)[:IAC_PROGRAM_CAP]
+
+
 def _classify(rel):
     # The manifest directories below are matched with their surrounding
     # slashes, so the path carries a leading one: `k8s/` and `deploy/` sit at
@@ -160,6 +276,12 @@ def _classify(rel):
     if base.startswith('.env'):
         return 'env'
     if base.endswith('.tf') or base.endswith('.tfvars'):
+        return 'iac'
+    # The marker file of a framework whose topology is a program. Its own
+    # contents are worth bundling too (cdk.json names the entry point,
+    # serverless.yml IS the topology), and finding it is what tells the crawl
+    # which directory to look for a program in (coderay-q2r.10).
+    if base in IAC_MARKERS:
         return 'iac'
     if os.path.basename(p) in GATEWAY_NAMES:
         return 'gateway'
@@ -538,6 +660,27 @@ def _read_manifest(full, repo, kind):
         return None, False, True, False
 
 
+def iac_note(frameworks):
+    """What this crawl's infrastructure coverage amounted to, in one sentence.
+
+    Shared by the console line, the page footer and the pre-flight preview, so
+    all three say the same thing about the same run.
+
+    The empty case names the formats that were looked for rather than saying
+    nothing, because the absence of IaC is a signal the model is asked to read:
+    a repository with no Terraform and no CloudFormation almost certainly
+    deploys to a managed platform outside its own control. Before
+    coderay-q2r.10 a CDK repository produced exactly that reading, which is a
+    specific wrong conclusion about how the system deploys rather than merely
+    an absent one. The found case names the formats so a reader can tell a
+    partial match from a complete one.
+    """
+    if frameworks:
+        return f"Infrastructure-as-code found: {', '.join(frameworks)}."
+    return ("No infrastructure-as-code was found (looked for "
+            + ", ".join(IAC_FORMATS) + ").")
+
+
 def _count_note(n, noun, verb):
     """'<n> <noun>(s) <verb>', pluralizing `noun` and, if `verb` carries a
     `{be}` placeholder, agreeing was/were too; '' when `n` is falsy.
@@ -603,13 +746,30 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
     config_files_unreadable = 0   # compose / k8s / gateway / iac buckets
     config_files_truncated = 0
     redactions = Counts()
+    # Which framework each iac file belongs to, so the section header can name
+    # it; .tf is Terraform by extension and needs no entry (coderay-q2r.10).
+    iac_labels = {}
+    iac_markers = []    # (rel, framework) -- resolved into program files after the walk
     for dirpath, _dn, filenames in _walk(repo):
         for f in filenames:
             rel = os.path.relpath(os.path.join(dirpath, f), repo)
-            kind = _classify(rel)
-            if kind is None:
-                continue
             full = os.path.join(dirpath, f)
+            kind = _classify(rel)
+            if kind == 'iac':
+                marker = IAC_MARKERS.get(f.lower())
+                if marker:
+                    iac_labels[rel] = marker
+                    iac_markers.append((rel, marker))
+            elif kind is None:
+                # No name rule can see a SAM or CloudFormation template, so the
+                # unclassified YAML and JSON are sniffed. Last, and only here,
+                # because every other kind is already settled by name.
+                if not f.lower().endswith(('.yaml', '.yml', '.json')):
+                    continue
+                framework = _iac_template_framework(full, repo)
+                if framework is None:
+                    continue
+                kind, iac_labels[rel] = 'iac', framework
             if kind == 'env':
                 # Probe one char past the limit, not `>=`: a `.env` that
                 # happens to be exactly ENV_READ_LIMIT long is not a
@@ -671,15 +831,40 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 redactions.merge(c)
                 buckets[kind].append((rel, cleaned))
 
+    # The programs the markers point at, read after the walk so the whole tree
+    # has been seen first: a marker found late would otherwise send the crawl
+    # back over directories it had already passed. Already-bundled paths are
+    # skipped so a marker directory holding its own .tf is not read twice.
+    seen_iac = {rel for rel, _text in buckets['iac']}
+    for marker_rel, framework in iac_markers:
+        for rel in _iac_program_files(repo, marker_rel, framework):
+            if rel in seen_iac:
+                continue
+            text, ok = _read(os.path.join(repo, rel), None, repo)
+            if not ok:
+                config_files_unreadable += 1
+                continue
+            if len(text) > CONFIG_READ_LIMIT:
+                config_files_truncated += 1
+                text = text[:CONFIG_READ_LIMIT]
+            cleaned, c = redact_config_and_secrets(text)
+            redactions.merge(c)
+            buckets['iac'].append((rel, cleaned))
+            iac_labels[rel] = framework
+            seen_iac.add(rel)
+
     parts = []          # (files this section discloses, text)
     included = 0        # files whose text actually reached the bundle
     for kind, label in (('compose', 'PROCESS DECLARATION (compose / k8s)'),
                         ('k8s', 'KUBERNETES MANIFESTS'),
                         ('gateway', 'GATEWAY / PLATFORM CONFIG'),
-                        ('iac', 'INFRASTRUCTURE-AS-CODE (Terraform)')):
+                        ('iac', 'INFRASTRUCTURE-AS-CODE')):
         for rel, text in buckets[kind]:
             if text.strip():
-                parts.append(([rel], f"===== {label}: {rel} =====\n{text}\n"))
+                # The iac bucket now holds six formats, so the header names
+                # which one rather than saying Terraform over a CDK stack.
+                head = f"{label} ({iac_labels.get(rel, 'Terraform')})" if kind == 'iac' else label
+                parts.append(([rel], f"===== {head}: {rel} =====\n{text}\n"))
                 included += 1
 
     if env_names:
@@ -772,6 +957,10 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
         "env_vars": len(env_names),
         "deps": len(deps),
         "integrations": len(isubs),
+        # Which IaC formats were actually found, for the note that says so.
+        # Sorted and de-duplicated: three CDK stacks are one framework.
+        "iac_frameworks": sorted({iac_labels.get(rel, 'Terraform')
+                                  for rel, text in buckets['iac'] if text.strip()}),
         "sdk_lines": sdk_in_bundle.count("\n") + 1 if sdk_in_bundle else 0,
         "sdk_unavailable": sdk_unavailable,
         # False when the budget slice cut every surviving SDK line before the

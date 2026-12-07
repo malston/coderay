@@ -10,7 +10,7 @@ from crawl.core.render import Section, Theme, esc, md
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
 from .arch_crawl import (DEFAULT_MAX_CHARS, _count_note, build_bundle,
-                         manifest_problem_notes)
+                         iac_note, manifest_problem_notes)
 from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, overview_prompt, shell_chars
@@ -75,6 +75,10 @@ def _footer(shared):
             + "".join(f" {manifest_note}." for manifest_note in manifest_notes)
             + (f" {unreadable_env}." if unreadable_env else "")
             + (f" {truncated_env}." if truncated_env else "")
+            # Always, found or not: the absence of IaC is a reading the model
+            # is given, so a crawl that saw none says which formats it looked
+            # for rather than leaving the page silent (coderay-q2r.10).
+            + f" {esc(iac_note(stats.get('iac_frameworks') or []))}"
             + (f" SDK import evidence unavailable ({esc(note)}); connections are configured, not proven live." if note else "")
             + (" SDK import evidence was capped; more imports may exist than are shown."
                if stats.get("sdk_capped") else ""))
@@ -174,6 +178,9 @@ def preview(args, crawled=None) -> Preview:
         # installed" are different problems and only one is the user's to fix.
         notes.append(f"SDK import evidence unavailable ({stats['sdk_unavailable']}); "
                      "connections are configured, not proven live.")
+    # Found or not: a run that would map no topology at all is exactly what
+    # the reader needs told before paying for it (coderay-q2r.10).
+    notes.append(iac_note(stats["iac_frameworks"]))
     if stats["sdk_capped"]:
         notes.append("SDK import evidence was capped; more imports may exist than are counted.")
     if not bundle.strip():

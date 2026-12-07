@@ -79,6 +79,11 @@ class BuildBundle(Node):
               + (f" ({truncated_config})" if truncated_config else "")
               + (" (capped, more exist)" if stats.get("sdk_capped") else "")
               + (f" (SDK imports unavailable: {stats['sdk_unavailable']})" if stats.get("sdk_unavailable") else ""))
+        # Found or not, on its own line: the Bundle line above counts config
+        # files without saying whether any of them described a topology, and a
+        # repo whose IaC this crawl cannot see must not read as a repo with
+        # none (coderay-q2r.10).
+        print(f"  {ac.iac_note(stats['iac_frameworks'])}", flush=True)
         if stats["truncated"]:
             # preview()'s other half of the same fact: this crawler caps the
             # assembled bundle mid-line as well as dropping whole files, and the

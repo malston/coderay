@@ -326,3 +326,19 @@ def test_the_footer_escapes_the_unavailable_note():
     footer escapes what it is handed anyway, since it lands in HTML."""
     footer = architecture._footer({"arch_stats": {"sdk_unavailable": "<script>x</script>"}})
     assert "<script>" not in footer and "&lt;script&gt;" in footer
+
+
+def test_the_footer_says_which_iac_formats_were_found():
+    """coderay-q2r.10. The footer names the formats so a reader can tell a
+    CDK repo the crawl mapped from one it saw nothing of."""
+    footer = architecture._footer({"arch_stats": {
+        "config_files": 4, "deps": 0, "integrations": 0,
+        "iac_frameworks": ["AWS CDK"]}})
+    assert "Infrastructure-as-code found: AWS CDK." in footer
+
+
+def test_the_footer_says_when_no_iac_was_found_and_what_it_looked_for():
+    footer = architecture._footer({"arch_stats": {
+        "config_files": 1, "deps": 0, "integrations": 0, "iac_frameworks": []}})
+    assert "No infrastructure-as-code was found (looked for " in footer
+    assert "AWS CDK" in footer and "CloudFormation" in footer
