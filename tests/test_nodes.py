@@ -51,34 +51,139 @@ def test_extract_graph_hands_the_repo_root_to_the_extractor_so_go_resolves_by_go
     assert shared["symbol_graph"] == [{"from": "main.go", "to": "pkg/types/t.go", "kind": "imports"}]
 
 
-def test_extract_graph_skips_file_whose_extractor_raises(tmp_path, monkeypatch, capsys):
+def _extract(tmp_path, selected):
+    shared = {"repo_path": str(tmp_path), "selected_files": selected}
+    prep_res = ExtractGraph().prep(shared)
+    exec_res = ExtractGraph().exec(prep_res)   # must not raise
+    ExtractGraph().post(shared, prep_res, exec_res)
+    return shared, exec_res
+
+
+def _registry_raising(monkeypatch, exc, on="broken.py"):
+    """Swap the .py extractor for one that raises `exc` on a single file and
+    delegates every other file to the real one."""
+    real = nodes_module.REGISTRY[".py"]
+
+    class Raising:
+        @staticmethod
+        def imports(path, text, selected_files, root=None):
+            if path == on:
+                raise exc
+            return real.imports(path, text, selected_files)
+
+    monkeypatch.setitem(nodes_module.REGISTRY, ".py", Raising)
+
+
+def test_an_unparsable_file_is_skipped_quietly(tmp_path, monkeypatch, capsys):
+    """coderay-b9w, the half that stays quiet.
+
+    UnparsableSource means the file defeated the parser and no user action
+    would change that. There is nothing to do about it, so there is nothing to
+    say per file -- the count in the summary line is the whole report.
+    """
+    # Readable on disk -- safe_read's own decode skip is a different gate, and
+    # a file it drops never reaches an extractor at all. What is pinned here is
+    # the extractor itself reporting that it could not parse what it was given.
+    (tmp_path / "broken.py").write_text("import os\n")
+    (tmp_path / "main.py").write_text("from pkg.helper import go\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "helper.py").write_text("def go(): pass\n")
+    _registry_raising(monkeypatch, nodes_module.UnparsableSource("not valid utf-8"))
+
+    shared, (_edges, covered, _un, _fail) = _extract(tmp_path, ["broken.py", "main.py", "pkg/helper.py"])
+    out = capsys.readouterr().out
+    assert covered == 2, "an unparsable file must not count toward coverage"
+    assert shared["symbol_graph"] == [{"from": "main.py", "to": "pkg/helper.py", "kind": "imports"}]
+    # Quiet per file, visible in aggregate.
+    assert "broken.py" not in out
+    assert "1 unparsable" in out
+
+
+def test_an_extractor_bug_is_reported_as_a_bug(tmp_path, monkeypatch, capsys):
+    """coderay-b9w, the half that is loud.
+
+    An extractor raising anything but UnparsableSource is broken, not fed a
+    hard file. Before this, both printed the same 'Skipping ...' line, so a
+    regression that broke one language entirely showed up as a slightly lower
+    coverage number and nothing else.
+    """
+    (tmp_path / "broken.py").write_text("import os\n")
+    (tmp_path / "main.py").write_text("from pkg.helper import go\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "helper.py").write_text("def go(): pass\n")
+    _registry_raising(monkeypatch, AttributeError("'NoneType' object has no attribute 'text'"))
+
+    shared, (_edges, covered, _un, _fail) = _extract(tmp_path, ["broken.py", "main.py", "pkg/helper.py"])
+    out = capsys.readouterr().out
+    assert covered == 2
+    # Named, with its class, its file and its extension, and called a bug.
+    assert "broken.py" in out and "AttributeError" in out
+    assert "import extractor for .py" in out.lower()
+    assert "1 extractor failure" in out
+    # The two outcomes must not read alike.
+    assert "unparsable" not in out
+
+
+def test_one_broken_extractor_does_not_read_as_lower_coverage(tmp_path, monkeypatch, capsys):
+    """The bead's own scenario: a regression that breaks ONE language entirely.
+    Every .py file fails, and the summary has to say that rather than quietly
+    reporting 0/3 covered."""
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("import os\n")
+    real = nodes_module.REGISTRY[".py"]
+
+    class AlwaysBroken:
+        @staticmethod
+        def imports(path, text, selected_files, root=None):
+            raise TypeError("argument of type 'NoneType' is not iterable")
+
+    monkeypatch.setitem(nodes_module.REGISTRY, ".py", AlwaysBroken)
+    _shared, (_edges, covered, _un, _fail) = _extract(tmp_path, ["a.py", "b.py", "c.py"])
+    out = capsys.readouterr().out
+    assert covered == 0
+    assert "3 extractor failures" in out
+    assert real is not None
+
+
+def test_capture_texts_raises_unparsable_source_for_undecodable_output(monkeypatch):
+    """The one place that decides which of the two an error is. A node whose
+    bytes are not valid UTF-8 is the source's problem, not the extractor's."""
+    from crawl.analyses.tour.graph import languages
+
+    class Node:
+        start_byte = 0
+        text = b"\xff\xfe"
+
+    class Cursor:
+        def __init__(self, _q): pass
+        def captures(self, _root): return {"module": [Node()]}
+
+    monkeypatch.setattr(languages, "QueryCursor", Cursor)
+    monkeypatch.setattr(languages, "Query", lambda *a, **k: object())
+    monkeypatch.setattr(languages, "Parser",
+                        lambda *a, **k: type("P", (), {"parse": lambda self, b: type("T", (), {"root_node": None})()})())
+    with pytest.raises(languages.UnparsableSource):
+        languages.capture_texts(object(), "(x) @module", "src", "module")
+
+
+def test_one_raising_extractor_never_costs_the_rest_of_the_graph(tmp_path, monkeypatch, capsys):
+    """Whatever an extractor throws, exec returns and the other files' edges
+    survive. The WORDING of the two outcomes is pinned by the two tests above;
+    this pins the invariant underneath both, which is that a single bad file
+    cannot take the import graph down with it.
+    """
     (tmp_path / "broken.py").write_text("this won't actually parse but that's fine\n")
     (tmp_path / "main.py").write_text("from pkg.helper import go\n")
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "helper.py").write_text("def go(): pass\n")
+    _registry_raising(monkeypatch, ValueError("simulated parse failure"))
 
-    real_python_extractor = nodes_module.REGISTRY[".py"]
-
-    class RaisingExtractor:
-        @staticmethod
-        def imports(path, text, selected_files, root=None):
-            if path == "broken.py":
-                raise ValueError("simulated parse failure")
-            return real_python_extractor.imports(path, text, selected_files)
-
-    monkeypatch.setitem(nodes_module.REGISTRY, ".py", RaisingExtractor)
-
-    shared = {
-        "repo_path": str(tmp_path),
-        "selected_files": ["broken.py", "main.py", "pkg/helper.py"],
-    }
-    prep_res = ExtractGraph().prep(shared)
-    exec_res = ExtractGraph().exec(prep_res)  # must not raise
-    ExtractGraph().post(shared, prep_res, exec_res)
+    shared, (_edges, covered, _un, failures) = _extract(
+        tmp_path, ["broken.py", "main.py", "pkg/helper.py"])
     assert shared["symbol_graph"] == [{"from": "main.py", "to": "pkg/helper.py", "kind": "imports"}]
-    _, covered = exec_res
-    assert covered == 2, "broken.py's parse failure must not count toward coverage"
-    assert "Skipping broken.py for import graph: simulated parse failure" in capsys.readouterr().out
+    assert covered == 2, "a failed file must not count toward coverage"
+    assert [rel for _ext, rel, _e in failures] == ["broken.py"]
+    assert "simulated parse failure" in capsys.readouterr().out
 
 
 def test_extract_graph_skips_files_with_no_registered_extractor(tmp_path):
