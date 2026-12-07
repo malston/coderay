@@ -13,7 +13,7 @@ Do one step at a time. Show output between steps so the user can correct course.
 
 ### Step 1. Find the routes
 
-Find the files that register entry points, by the framework's convention, such as route files, controllers and router modules. Read aggregators first, the files that mount other routers. In Go, look for files that register handlers, since Go has no route-file name.
+Find the files that register entry points, by the framework's convention, such as route files, controllers and router modules. Read aggregators first, the files that mount other routers. In Go, look for files that register handlers, since Go has no route-file name. Skip `.env*`, key and certificate files, and never paste a credential value into the conversation.
 
 ### Step 2. Build the API menu
 
@@ -25,7 +25,9 @@ Follow [`../src/crawl/analyses/interfaces/prompts/trace-action.md`](../src/crawl
 
 ### Step 4. Draw one endpoint's sequence
 
-Pick the endpoint that fans out to the most services, such as a database write plus external calls, rather than a simple read. Open its handler and the main functions it calls, up to six files. Then follow [`../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md`](../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md) with the route files as `{routes}`, the first flow from step 3 as `{flow}`, and the files you opened as `{handler_source}`. Draw the messages between services as a sequence diagram. Draw only from source you actually read. If you could not open the files behind the endpoint, say the diagram is inferred.
+Using the step 2 menu and the route files, pick the endpoint that fans out to the most services, such as a database write plus external calls, rather than a simple read. Open its handler and the main functions it calls, up to six files. Then follow [`../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md`](../src/crawl/analyses/interfaces/prompts/endpoint-sequence.md) with the route files as `{routes}`, the first flow from step 3 as `{flow}`, and the files you opened as `{handler_source}`. Draw the messages between services as a sequence diagram. Draw only from source you actually read. If you could not open the files behind the endpoint, draw from the largest route file instead and name that file in the result.
+
+The CLI also writes a short page overview from these results. The by-hand version leaves it out.
 
 ## When to fall back to the CLI
 

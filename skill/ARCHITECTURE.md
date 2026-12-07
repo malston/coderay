@@ -16,11 +16,11 @@ Do one step at a time. Show output between steps so the user can correct course.
 Read four sources, by convention:
 
 1. Process declarations, meaning compose files, Kubernetes manifests, `Procfile`, platform config.
-2. Environment variable NAMES from `.env` files. Never copy a value into the conversation.
+2. Environment variable NAMES from `.env` files. Never copy a value into the conversation, from these or from any other source, including compose `environment:` blocks, Kubernetes `Secret` manifests and `.tfvars` files.
 3. Declared dependencies: `package.json`, `go.mod`, `requirements.txt`, and `pyproject.toml` (its `[project.dependencies]` and `[project.optional-dependencies]` only).
 4. Terraform files.
 
-Then find SDK import lines with `git grep`, as proof a connection is live rather than only declared. If the repo is not a git checkout, say the import evidence is unavailable rather than treating it as "no SDKs."
+Then find SDK import lines with `git grep -nE '<pattern>'`, as proof a connection is live rather than only declared. Use `SDK_RE` and `GO_SDK_RE` in [`../src/crawl/analyses/architecture/arch_crawl.py`](../src/crawl/analyses/architecture/arch_crawl.py) as the pattern. If `git grep` cannot run here, because the folder is not a git checkout, sits inside another repository, or has no git binary, say the import evidence is unavailable rather than treating it as "no SDKs."
 
 ### Step 2. Inventory the nodes
 
@@ -33,6 +33,8 @@ Follow [`../src/crawl/analyses/architecture/prompts/tech-stack.md`](../src/crawl
 ### Step 4. Trace one request
 
 Follow [`../src/crawl/analyses/architecture/prompts/trace-request.md`](../src/crawl/analyses/architecture/prompts/trace-request.md), with the same `{codebase}` and `{inventory}` as step 3. Trace the product's core action hop by hop across the nodes, with a file name for each hop.
+
+The CLI also writes a short page overview from these results. The by-hand version leaves it out.
 
 ## When to fall back to the CLI
 

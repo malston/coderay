@@ -13,11 +13,11 @@ Do one step at a time. Show output between steps so the user can correct course.
 
 ### Step 1. Sort the server-side files into layers
 
-Walk the repo, skipping vendored, generated and test directories. Put each source file in one of six layers by its path and name. The layers are route, middleware, handler, service, database and response. Count the files per layer, then read a sample from each layer so no single large file crowds the others out.
+Walk the repo, skipping vendored, generated, test, migration and static directories. Skip `.env*`, key and certificate files, and never paste a credential value into the conversation. Sort server-side source files (`.py .ts .tsx .js .rb .go .java .php`) into six layers by path and name. The layers are route, middleware, handler, service, database and response. Leave out files that match no layer. Count the files per layer. Then read every route, middleware and response file, and up to about 18 of the most central handler, service and database files each, so no single large file crowds the others out.
 
 ### Step 2. Map the pipeline
 
-Follow [`../src/crawl/analyses/backend/prompts/pipeline.md`](../src/crawl/analyses/backend/prompts/pipeline.md), with the sampled files as `{codebase}`. Output the six layers in request order, each with its file count and what it does in this codebase.
+Follow [`../src/crawl/analyses/backend/prompts/pipeline.md`](../src/crawl/analyses/backend/prompts/pipeline.md), with the step 1 per-layer file counts, followed by the files you read grouped by layer, as `{codebase}`. Output the six layers in request order, each with its file count and what it does in this codebase.
 
 ### Step 3. Show the code at each layer
 
@@ -26,6 +26,8 @@ Follow [`../src/crawl/analyses/backend/prompts/layer-code.md`](../src/crawl/anal
 ### Step 4. Trace one request
 
 Follow [`../src/crawl/analyses/backend/prompts/trace.md`](../src/crawl/analyses/backend/prompts/trace.md), again with the same `{codebase}`. Pick the most central endpoint and trace it through all six layers, with a file for each hop.
+
+The CLI also writes a short page overview from these results. The by-hand version leaves it out.
 
 ## When to fall back to the CLI
 
@@ -36,4 +38,4 @@ pip install -e .
 crawl backend path/to/repo
 ```
 
-The CLI uses the same prompts, samples each layer under a character budget, and writes the report to HTML and Markdown.
+The CLI uses the same prompts, caps the handler, service and database layers, splits a character budget across all six, and writes the report to HTML and Markdown.
