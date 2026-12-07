@@ -4,7 +4,7 @@ This describes a Claude Code workflow for this repository. It needs Claude Code,
 
 The `/epic-loop` skill lets Claude Code work every open child of an epic on its own. Each child gets a worktree under `.claude/worktrees/`, a failing test first, a pull request, a review from a fresh-context subagent, and either a merge or a hand-off to you. Design and keep-or-delete questions get a written recommendation and a `human` tag instead of a decision.
 
-The skill ships in the `marks-dev-practice` plugin rather than this repository, so it is installed once and every repo gets the same copy. Its own docs live beside it, in the plugin's `skills/epic-loop/`.
+The skill ships in the `epic-loop` plugin rather than this repository, so it is installed once and every repo gets the same copy. Its own docs live beside it, in the plugin's `skills/epic-loop/`.
 
 To start it, open Claude Code in the repo with `main` green and `gh auth status` working, then type:
 
