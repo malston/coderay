@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 openai = ["openai>=3.66.0,<4", "tiktoken>=0.14.0,<1"]
-gemini = ["google-genai>=2.34.0,<3"]
+gemini = ["google-genai>=3.8.0,<4"]
 
 [dependency-groups]
 dev = ["pytest>=9.2.0,<10", "packaging>=24"]  # packaging: tests parse the dependency ranges
