@@ -9,7 +9,7 @@ description = "Crawls a repo, picks the files that matter, and writes a multi-ch
 requires-python = ">=3.11"
 dependencies = [
     "pocketflow>=0.0.3,<0.1",
-    "pyyaml>=6.0.3,<7",
+    "pyyaml>=6.0.4,<7",
     "pathspec>=1.1.1,<2",
     "markdown-it-py>=4.2.0,<5",
     "anthropic>=2.18.0,<3",
