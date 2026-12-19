@@ -170,8 +170,18 @@ def go_sdk_name(path):
     return segments[-1]
 
 
+def _read_on_purpose(name):
+    """The credential-named files this crawler reads on purpose: a `.env*` for
+    its variable names and a `.tfvars`, redacted."""
+    base = name.lower()
+    return base.startswith('.env') or base.endswith('.tfvars')
+
+
 def _walk(root):
-    return walk(root, SKIP_DIRS)
+    # Both of those are gitignored almost everywhere, and the walk leaves
+    # ignored files out, so it keeps them (agent-projects-s240); every other
+    # ignored file stays out.
+    return walk(root, SKIP_DIRS, keep_ignored=_read_on_purpose)
 
 
 ENV_READ_LIMIT = 40_000        # shared with build_bundle's .env truncation check
@@ -197,8 +207,7 @@ def _read(path, limit=CONFIG_READ_LIMIT, repo=None):
     DEFAULT_SKIP_NAMES entry it walks to, `deploy/credentials.yaml` say, is
     refused like anywhere else (coderay-q2r.56).
     """
-    base = os.path.basename(path).lower()
-    wanted_anyway = base.startswith('.env') or base.endswith('.tfvars')
+    wanted_anyway = _read_on_purpose(os.path.basename(path))
     if repo is not None and not readable(repo, path, credential_names=wanted_anyway):
         return "", False
     try:

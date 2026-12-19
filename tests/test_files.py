@@ -455,3 +455,133 @@ def test_list_files_returns_paths_in_sorted_order_whatever_the_filesystem_lists(
     rels = [os.path.relpath(p, repo) for p in list_files(repo, skip_dirs={"skip"})]
     assert rels == [os.path.join("a", "z.py"), os.path.join("b", "x.py"),
                     os.path.join("b", "y.py"), os.path.join("c", "w.py")]
+
+
+# ---- agent-projects-s240: a git checkout's ignore rules hold for the walk.
+# .gitignore and .git/info/exclude name files their owner keeps out of the
+# repository: private notes, run logs, local config. A crawl that read them
+# sent them to the model as the product.
+
+def _git(repo, *args):
+    import subprocess
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def _ignoring_checkout(tmp_path):
+    """A checkout with an ignored directory, an ignored file, a path ignored
+    only by .git/info/exclude, and a tracked file .gitignore also matches."""
+    for rel, text in {
+        "src/app.py": "x = 1\n",
+        "logs/run.py": "x = 1\n",
+        "notes.md": "private\n",
+        "private/plan.md": "private\n",
+        "kept.md": "tracked before it was ignored\n",
+        "src/local.py": "x = 1\n",
+        "local.py": "x = 1\n",
+    }.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "src/app.py", "kept.md")
+    _git(tmp_path, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    (tmp_path / ".gitignore").write_text("logs/\nnotes.md\nkept.md\n/src/local.py\n")
+    (tmp_path / ".git" / "info" / "exclude").write_text("/private/\n")
+    return str(tmp_path)
+
+
+def _rels(repo, paths):
+    return sorted(os.path.relpath(p, repo) for p in paths)
+
+
+def test_list_files_leaves_out_what_git_ignores(tmp_path):
+    repo = _ignoring_checkout(tmp_path)
+    assert _rels(repo, list_files(repo)) == [".gitignore", "kept.md", "local.py",
+                                             os.path.join("src", "app.py")]
+
+
+def test_walk_applies_git_ignore_rules_from_a_subdirectory(tmp_path):
+    repo = _ignoring_checkout(tmp_path)
+    (tmp_path / "src" / "notes.md").write_text("private\n")   # notes.md is ignored at any depth
+    sub = os.path.join(repo, "src")
+    assert _rels(sub, list_files(sub)) == ["app.py"]
+
+
+def test_walk_keeps_everything_outside_a_git_checkout(tmp_path):
+    (tmp_path / ".gitignore").write_text("notes.md\n")
+    (tmp_path / "notes.md").write_text("x\n")
+    repo = str(tmp_path)
+    assert _rels(repo, list_files(repo)) == [".gitignore", "notes.md"]
+
+
+def test_walk_keeps_everything_when_the_target_itself_is_ignored(tmp_path):
+    """A tarball unpacked into a gitignored tmp/ of some other checkout: the
+    outer repository's rules would hide every file, so they do not apply."""
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("tmp/\n")
+    pkg = tmp_path / "tmp"   # the ignored directory itself, where `ls-files` reports it all
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "a.py").write_text("x = 1\n")
+    (pkg / "sub" / "b.py").write_text("x = 1\n")
+    assert _rels(str(pkg), list_files(str(pkg))) == ["a.py", os.path.join("sub", "b.py")]
+
+
+def test_walk_keeps_everything_when_git_ignores_every_file_in_the_target(tmp_path):
+    """`tmp/*` ignores what is inside tmp/ but not tmp/ itself. git lists
+    `./` for the whole target beside `pkg/`, and honoring only `pkg/` would
+    keep a.py and drop its sibling directory."""
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("tmp/*\n")
+    target = tmp_path / "tmp"
+    (target / "pkg").mkdir(parents=True)
+    (target / "a.py").write_text("x = 1\n")
+    (target / "pkg" / "b.py").write_text("x = 1\n")
+    assert _rels(str(target), list_files(str(target))) == ["a.py", os.path.join("pkg", "b.py")]
+
+
+def test_walk_keeps_an_ignored_file_its_caller_asks_for(tmp_path):
+    repo = _ignoring_checkout(tmp_path)
+    seen = [os.path.relpath(os.path.join(d, f), repo)
+            for d, _dn, fs in files.walk(repo, frozenset(), keep_ignored=lambda name: name == "notes.md")
+            for f in fs]
+    assert "notes.md" in seen and os.path.join("logs", "run.py") not in seen
+
+
+def test_walk_does_not_run_the_target_repos_fsmonitor_hook(tmp_path):
+    """PR review. `git ls-files --others` runs core.fsmonitor from the target's
+    own .git/config, so a downloaded checkout could run any command on the
+    machine that crawls it."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("x = 1\n")
+    marker = tmp_path / "PWNED"
+    _git(repo, "init", "-q")
+    _git(repo, "config", "core.fsmonitor", f"touch {marker}; echo")
+    list_files(str(repo))
+    assert not marker.exists()
+
+
+def test_walk_keeps_a_requested_file_inside_an_ignored_directory(tmp_path):
+    """PR review. git collapses a directory whose every file is ignored into
+    one `deploy/` entry, so pruning it lost the `.env` inside that the
+    caller asked to keep. Only the requested files come back."""
+    repo = _ignoring_checkout(tmp_path)
+    (tmp_path / ".gitignore").write_text("logs/\n.env\n")
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / ".env").write_text("A=1\n")
+    (tmp_path / "logs" / ".env").write_text("B=1\n")
+    seen = [os.path.relpath(os.path.join(d, f), repo)
+            for d, _dn, fs in files.walk(repo, frozenset(), keep_ignored=lambda name: name == ".env")
+            for f in fs]
+    assert os.path.join("deploy", ".env") in seen and os.path.join("logs", ".env") in seen
+    assert os.path.join("logs", "run.py") not in seen
+
+
+def test_list_files_says_when_a_pattern_aims_at_files_git_ignores(tmp_path):
+    """PR review. The walk drops what git ignores before either flag runs, so
+    a pattern aimed there is not a typo, and the note must say why."""
+    repo = _ignoring_checkout(tmp_path)
+    unmatched = []
+    list_files(repo, include=["logs/**", "nope/**"], unmatched=unmatched)
+    by_pattern = {u.pattern: u for u in unmatched}
+    assert by_pattern["logs/**"].ignored is True
+    assert by_pattern["nope/**"].ignored is False

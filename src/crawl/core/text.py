@@ -122,7 +122,7 @@ def unmatched_notes(unmatched):
     newline would otherwise read as two lines, the second of them forged.
     """
     notes = []
-    for flag, pattern, skipped, filtered in unmatched:
+    for flag, pattern, skipped, filtered, ignored in unmatched:
         note = f"{flag} {pattern!r} matched no file, so it {_FAILED_TO[flag]}."
         if skipped:
             # coderay-46b.7: the walk prunes skip_dirs before --include is
@@ -135,6 +135,11 @@ def unmatched_notes(unmatched):
             # before the pattern ran.
             note += (" And it never could: the walk keeps only recognized source files, "
                      f"so this pattern's files are left out before {flag} is applied.")
+        elif ignored:
+            # agent-projects-s240: the files exist, but git ignores them and
+            # the walk leaves out what git ignores.
+            note += (" And it never could: git ignores this pattern's files, and the walk "
+                     f"leaves out what git ignores before {flag} is applied.")
         notes.append(note)
     return notes
 
