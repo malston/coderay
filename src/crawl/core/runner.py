@@ -5,11 +5,11 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from .call_llm import get_usage, open_prompt_log
+from .call_llm import get_usage, open_prompt_log, resolve_provider_and_model
 from .env import env_defaults
 from .files import write_text_atomic
 from .preview import PATH_LIMIT
-from .pricing import cost_for
+from .pricing import cost_for, ensure_priced
 from .render import render_html, render_markdown
 from .text import printable
 
@@ -270,6 +270,9 @@ def run_analysis(analysis, args):
     may write extra files into it during the run. If the flow or the report
     write raises, whatever the flow added to `shared` is written to
     run_state.json there and the exception propagates (run_state_writer)."""
+    # Before any call, as tour does, so the Session summary prints a cost
+    # rather than `unknown` and the run does not stop mid-flight to ask.
+    ensure_priced(*resolve_provider_and_model())
     out_dir = args.out or default_output_dir(args.repo_path, analysis.NAME)
     os.makedirs(out_dir, exist_ok=True)
     open_prompt_log(out_dir)

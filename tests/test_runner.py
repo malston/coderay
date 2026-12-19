@@ -11,6 +11,15 @@ from crawl.core.render import Section, Theme, render_html, render_markdown
 from crawl.core.runner import keeping_results, report_redactions, run_analysis, run_flow
 
 
+@pytest.fixture(autouse=True)
+def _a_priced_provider(monkeypatch):
+    """run_analysis resolves the provider before the flow, to ask for an
+    unpriced model's price (PR 194 review). These tests fake the flow and need
+    no key, but resolving one does: a provider with a priced default model."""
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+
 def test_run_flow_dumps_state_and_reraises_on_failure():
     class FailingFlow:
         def run(self, shared):
@@ -480,3 +489,26 @@ def test_append_run_log_says_so_on_stderr_when_the_write_fails(tmp_path, capsys)
 
     append_run_log(str(tmp_path / "missing" / "run.log"), "Total cost: $1.00")
     assert "run log" in capsys.readouterr().err
+
+
+def test_run_analysis_asks_for_an_unpriced_models_price_before_the_flow(tmp_path, monkeypatch):
+    """PR 194 review. The Session summary prints a cost for every analysis
+    now, and tour asks for an unpriced model's price before its first call;
+    run_analysis printed `unknown` instead, without ever asking."""
+    from crawl.core import pricing
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_MODEL", "no-such-model-x1")
+    asked = []
+    monkeypatch.setattr(pricing, "prompt_for_pricing", lambda provider, model: asked.append((provider, model)))
+
+    analysis = _fake_analysis()
+    ran_after = []
+
+    class Flow:
+        def run(self, shared):
+            ran_after.append(list(asked))
+            shared["body_md"] = "### A\ntext"
+
+    analysis.build_flow = staticmethod(Flow)
+    run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / "o")))
+    assert ran_after == [[("openai", "no-such-model-x1")]]
