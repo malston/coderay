@@ -424,7 +424,7 @@ def _intro_html(shared, title):
 def render_html(name, shared):
     commits = shared.get("commits_asc") or shared.get("commits") or []
     n_commits = len(commits)
-    span = f"{commits[0]['month']} to {commits[-1]['month']}" if commits else ""
+    span = f"{commits[0]['period']} to {commits[-1]['period']}" if commits else ""
     paired = _profiles_by_era(shared)
     # The big-picture summary IS the hero subtitle (no duplicate card).
     welcome = (shared.get("overview") or {}).get("welcome", "")

@@ -25,12 +25,15 @@ def test_chapter_range_matches_what_the_abstractions_prompt_asks_for():
 
 
 def test_era_range_matches_what_the_name_eras_prompt_asks_for():
-    from crawl.analyses.git_history.nodes import ERA_RANGE
-    low, high = ERA_RANGE
+    """The prompt's era count is a slot filled from era_range, which a long
+    history caps at ERA_RANGE (agent-projects-nm3y)."""
+    from crawl.analyses.git_history.nodes import ERA_RANGE, era_range
     text = _prompt("git_history", "name-eras.md")
-    assert f"{low}-{high} named ERAS" in text, (
-        f"name-eras.md no longer asks for '{low}-{high} named ERAS'. "
-        f"ERA_RANGE in analyses/git_history/nodes.py claims it does; update the constant.")
+    assert "{era_count} named ERAS" in text, (
+        "name-eras.md no longer asks for '{era_count} named ERAS'; era_range in "
+        "analyses/git_history/nodes.py fills that slot.")
+    long_history = [{"period": f"20{y:02d}-01"} for y in range(10, 20)]
+    assert era_range(long_history) == ERA_RANGE
 
 
 def test_table_estimate_matches_what_the_schema_tour_prompt_asks_for():

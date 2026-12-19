@@ -296,7 +296,7 @@ def test_scope_of_splits_and_joins_on_forward_slash_not_the_platform_separator(m
 def test_sample_commits_keeps_the_first_and_last(tmp_path):
     """An evenly sampled slice must still span the era, or the model reads a
     truncated arc as the whole story."""
-    commits = [{"month": f"2020-{i:02d}", "subject": f"c{i}"} for i in range(1, 13)]
+    commits = [{"period": f"2020-{i:02d}", "subject": f"c{i}"} for i in range(1, 13)]
     sampled, was_sampled = gl.sample_commits(commits, 5)
     assert was_sampled is True
     assert len(sampled) <= 6
@@ -305,20 +305,20 @@ def test_sample_commits_keeps_the_first_and_last(tmp_path):
 
 
 def test_sample_commits_leaves_a_short_era_whole():
-    commits = [{"month": "2020-01", "subject": "a"}, {"month": "2020-02", "subject": "b"}]
+    commits = [{"period": "2020-01", "subject": "a"}, {"period": "2020-02", "subject": "b"}]
     sampled, was_sampled = gl.sample_commits(commits, 5)
     assert sampled == commits
     assert was_sampled is False
 
 
 def test_era_commits_selects_an_inclusive_month_window():
-    asc = [{"month": m} for m in ("2019-12", "2020-01", "2020-06", "2020-12", "2021-01")]
+    asc = [{"period": m} for m in ("2019-12", "2020-01", "2020-06", "2020-12", "2021-01")]
     assert gl.era_commits(asc, "2020-01", "2020-12") == [
-        {"month": "2020-01"}, {"month": "2020-06"}, {"month": "2020-12"}]
+        {"period": "2020-01"}, {"period": "2020-06"}, {"period": "2020-12"}]
 
 
 def test_landmarks_returns_five_labeled_slots(tmp_path):
-    era = [{"month": f"2020-{i:02d}", "subject": f"c{i}", "files": ["a.py"], "hash": f"h{i}"}
+    era = [{"period": f"2020-{i:02d}", "subject": f"c{i}", "files": ["a.py"], "hash": f"h{i}"}
            for i in range(1, 10)]
     marks = gl.landmarks(era)
     assert [label for label, _ in marks] == ["opening", "early", "mid", "late", "closing"]
@@ -333,11 +333,15 @@ def test_landmarks_of_an_empty_era_is_empty():
 def test_heatmap_and_pivots_flag_a_directory_that_went_silent(tmp_path):
     """`went silent` is the signal an abandoned bet leaves behind. The flag
     only fires when the directory's last month is before the repo's last
-    month, so the two commits need real, different dates."""
+    month, so the commits need real, different dates. The misc/ commits make
+    six distinct months, so the history is read by month
+    (gl.DAY_UNIT_BELOW_MONTHS)."""
     repo = _repo(tmp_path, [
         ("old work", {"legacy/a.py": "1\n"}, []),
+        *[(f"misc {i}", {f"misc/m{i}.py": "x\n"}, []) for i in range(4)],
         ("new work", {"current/b.py": "2\n"}, []),
-    ], dates=["2019-03-01T12:00:00+00:00", "2020-07-01T12:00:00+00:00"])
+    ], dates=["2019-03-01T12:00:00+00:00", "2019-06-01T12:00:00+00:00", "2019-09-01T12:00:00+00:00",
+              "2019-12-01T12:00:00+00:00", "2020-03-01T12:00:00+00:00", "2020-07-01T12:00:00+00:00"])
     commits = gl.git_log_commits(repo)
     pivots = gl.pivots_summary(commits)
     assert "legacy/  born 2019-03  last active 2019-03  <- went silent" in pivots
@@ -348,7 +352,7 @@ def test_heatmap_and_pivots_flag_a_directory_that_went_silent(tmp_path):
 
 
 def test_directories_with_equal_totals_are_ranked_by_name():
-    """coderay-cxi. `dir_month_counts` keys its result in the order each
+    """coderay-cxi. `dir_period_counts` keys its result in the order each
     directory first appears, which crosses commit order with the iteration
     order of a per-commit set, and so varies with PYTHONHASHSEED. A stable
     sort with no secondary key let that decide ties, giving two runs over one
@@ -372,7 +376,7 @@ def test_summaries_are_identical_under_different_hash_seeds(tmp_path):
     The fixture needs both properties to have anything to catch. The
     directories must be equally busy, so that ordering decides the ranking,
     and every commit must touch all of them, so that the set
-    `dir_month_counts` iterates holds more than one element. With one
+    `dir_period_counts` iterates holds more than one element. With one
     directory per commit the set is a singleton, the keys land in commit
     order, and this test passes whether the tie-break is there or not."""
     names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
@@ -401,7 +405,7 @@ def test_summaries_are_identical_under_different_hash_seeds(tmp_path):
     summary = seen.pop()
     assert all(f"{n}/" in summary for n in names), summary
     totals = {sum(months.values()) for months in
-              gl.dir_month_counts(gl.git_log_commits(repo)).values()}
+              gl.dir_period_counts(gl.git_log_commits(repo)).values()}
     assert totals == {len(commits)}, f"directories are not equally busy: {totals}"
 
 
@@ -791,3 +795,45 @@ def test_history_reads_a_partial_clone_without_fetching_a_blob(tmp_path, monkeyp
 def test_a_full_clone_is_not_a_partial_clone(tmp_path):
     repo = _repo(tmp_path, [("one", {"a.txt": "x\n"}, [])])
     assert gl.is_partial_clone(repo) is False
+
+
+def _dated_repo(tmp_path, dates):
+    return _repo(tmp_path, [(f"c{i}", {f"f{i}.py": "x\n"}, []) for i in range(len(dates))],
+                 dates=[f"{d}T12:00:00+00:00" for d in dates])
+
+
+def test_a_history_inside_a_few_months_is_read_by_day(tmp_path):
+    """agent-projects-nm3y. A month-wide time unit gave a ten-day history one
+    period, so every era the model named was the same window: the whole log."""
+    repo = _dated_repo(tmp_path, ["2026-12-04", "2026-12-09", "2026-12-14"])
+    commits = gl.commits_ascending(gl.git_log_commits(repo))
+    assert [c["period"] for c in commits] == ["2026-12-04", "2026-12-09", "2026-12-14"]
+    assert [c["date"] for c in commits] == ["2026-12-04", "2026-12-09", "2026-12-14"]
+
+
+def test_a_history_across_six_months_is_read_by_month(tmp_path):
+    repo = _dated_repo(tmp_path, ["2026-01-04", "2026-02-09", "2026-03-14",
+                                  "2026-04-01", "2026-05-01", "2026-06-30"])
+    commits = gl.commits_ascending(gl.git_log_commits(repo))
+    assert [c["period"] for c in commits] == ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"]
+
+
+def test_era_commits_selects_an_inclusive_day_window():
+    asc = [{"period": d} for d in ("2026-12-03", "2026-12-04", "2026-12-09", "2026-12-14", "2026-12-15")]
+    assert gl.era_commits(asc, "2026-12-04", "2026-12-14") == [
+        {"period": "2026-12-04"}, {"period": "2026-12-09"}, {"period": "2026-12-14"}]
+
+
+def test_on_a_history_read_by_day_a_directory_went_silent_only_before_the_final_fifth(tmp_path):
+    """PR review. With days as the unit, "not active in the final period"
+    meant untouched on the last commit day, so nearly every directory read
+    as abandoned. By day, silence is quiet through the final fifth of the span."""
+    repo = _repo(tmp_path, [
+        ("early", {"dropped/a.py": "1\n"}, []),
+        ("near the end", {"busy/b.py": "2\n"}, []),
+        ("last day", {"last/c.py": "3\n"}, []),
+    ], dates=["2026-12-03T12:00:00+00:00", "2026-12-17T12:00:00+00:00", "2026-12-19T12:00:00+00:00"])
+    lines = {l.split("/")[0]: l for l in gl.pivots_summary(gl.git_log_commits(repo)).splitlines()}
+    assert lines["dropped"].endswith("<- went silent")       # quiet for 16 of 16 days
+    assert not lines["busy"].endswith("<- went silent")      # quiet for 2 days, inside the final fifth
+    assert not lines["last"].endswith("<- went silent")

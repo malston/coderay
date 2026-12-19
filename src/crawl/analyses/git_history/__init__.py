@@ -135,7 +135,7 @@ def prompt_plan(args, crawled):
     which is what coderay-5fp removed."""
     from crawl.core.estimate import overview_prompt
     from . import gitlog as gl
-    from .nodes import ERA_RANGE, GRAVE_DIFF_CHARS, PROMPTS_DIR, NameEras
+    from .nodes import GRAVE_DIFF_CHARS, PROMPTS_DIR, NameEras, era_range
     # The flags this command accepts, not the defaults behind them: a run
     # configured with --profile-diff-chars 50000 sends twenty times the text.
     max_commits = getattr(args, "profile_max_commits", PROFILE_MAX_COMMITS)
@@ -143,9 +143,11 @@ def prompt_plan(args, crawled):
     max_graves = getattr(args, "max_graves", MAX_GRAVES)
     log = crawled
     survey_slots = ("heatmap_summary", "pivots_summary",
-                    "additions_summary", "deletions_summary")
+                    "additions_summary", "deletions_summary",
+                    "period_unit", "period_format", "example_start", "example_end", "era_count")
     survey_shell = shell_chars(PROMPTS_DIR, "name-eras.md", survey_slots)
-    survey_prompt, _listed = NameEras().prep(dict(log, repo_path=args.repo_path))
+    survey_prompt, _listed, _unit, _most = NameEras().prep(dict(log, repo_path=args.repo_path))
+    eras = era_range(log["commits"])
 
     era_slots = ("commit_stream", "prior_summaries", "era_index", "total_eras",
                  "era_name", "era_start", "era_end", "era_description") + tuple(
@@ -159,9 +161,9 @@ def prompt_plan(args, crawled):
     return [
         Prompt("name-eras.md", survey_shell, len(survey_prompt) - survey_shell, (1, 1)),
         Prompt("profile-era.md", shell_chars(PROMPTS_DIR, "profile-era.md", era_slots),
-               era_body, ERA_RANGE,
-               note=f"one call per era; name-eras.md asks for {ERA_RANGE[0]} to "
-                    f"{ERA_RANGE[1]}. Each carries a commit stream sampled to "
+               era_body, eras,
+               note=f"one call per era; name-eras.md asks for {eras[0]} to "
+                    f"{eras[1]}. Each carries a commit stream sampled to "
                     f"{max_commits} plus 5 diffs capped at {diff_chars:,}. The "
                     "stream here sizes one era holding the whole history, so it "
                     "is an upper bound"),

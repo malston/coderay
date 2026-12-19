@@ -1,10 +1,11 @@
 """Turn a repo's git log into structured data the git-history prompts can read.
 
-`git_log_commits` is the twenty-line crawler: one dict per commit (hash, month,
-author, subject, files). Everything
-else here is the compression the three prompts need:
+`git_log_commits` is the twenty-line crawler: one dict per commit (hash, date,
+period, author, subject, files). A period is the commit's month, or its day
+when the whole history covers fewer than DAY_UNIT_BELOW_MONTHS months.
+Everything else here is the compression the three prompts need:
 
-  - name-eras   wants a bird's-eye view: directory-by-month activity, when each
+  - name-eras   wants a bird's-eye view: directory-by-period activity, when each
                 directory was born or went silent, and the biggest bulk
                 additions/deletions (`heatmap`, `pivots`, `bulk_changes`).
   - profile-era wants one era's commits as a stream plus a few landmark diffs
@@ -17,7 +18,7 @@ import os
 import posixpath
 import re
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from crawl.core import credential_named
 from crawl.core import gitcmd
@@ -88,8 +89,24 @@ def is_partial_clone(repo_path):
                for line in probe.stdout.splitlines())
 
 
+# A history across fewer distinct months than this is read by day. name-eras
+# asks for up to five eras, and a month-wide unit gives a short history fewer
+# periods than that, so every era it named was the same window: the whole log
+# (agent-projects-nm3y).
+DAY_UNIT_BELOW_MONTHS = 6
+# By day, a directory went silent when it was quiet through the final
+# 1/SILENT_TAIL of the history's span (PR review).
+SILENT_TAIL = 5
+
+
+def within(value, start, end):
+    """True when a YYYY-MM or YYYY-MM-DD `value`, cut to the bounds' length,
+    falls in [start, end]. A full date against month bounds compares by month."""
+    return start <= value[:len(start)] <= end
+
+
 def git_log_commits(repo_path):
-    """One dict per commit: hash, month, author, subject, files.
+    """One dict per commit: hash, date, period, author, subject, files.
 
     Rename detection compares blob contents, so a partial clone's log runs
     with `--no-renames`: a moved file lists its old path as well as its new."""
@@ -104,10 +121,13 @@ def git_log_commits(repo_path):
     for h, ts, author, subject, files in _records(raw):
         dt = datetime.fromtimestamp(ts, timezone.utc)
         commits.append({
-            "hash": h, "month": dt.strftime("%Y-%m"),
+            "hash": h, "date": dt.strftime("%Y-%m-%d"),
             "author": author, "subject": subject,
             "files": files,
         })
+    by_day = len({c["date"][:7] for c in commits}) < DAY_UNIT_BELOW_MONTHS
+    for c in commits:
+        c["period"] = c["date"] if by_day else c["date"][:7]
     return commits
 
 
@@ -159,29 +179,29 @@ def bulk_changes(repo_path, status, min_files=10):
             continue
         dt = datetime.fromtimestamp(ts, timezone.utc)
         out.append({
-            "hash": h, "date": dt.strftime("%Y-%m-%d"), "month": dt.strftime("%Y-%m"),
+            "hash": h, "date": dt.strftime("%Y-%m-%d"),
             "author": author, "subject": subject,
             "files": files, "count": len(files), "scope": scope_of(files),
         })
     return out
 
 
-def dir_month_counts(commits, depth=2):
-    """{directory: Counter(month -> commit count)}. One commit counts once per
+def dir_period_counts(commits, depth=2):
+    """{directory: Counter(period -> commit count)}. One commit counts once per
     distinct directory it touches, so a repo-wide commit doesn't dwarf the rest."""
     counts = defaultdict(Counter)
     for c in commits:
         touched = {scope_of([f], depth=depth) for f in c["files"]}
         for d in touched:
             if d:
-                counts[d][c["month"]] += 1
+                counts[d][c["period"]] += 1
     return counts
 
 
 def _top_dirs(counts, k):
     """The k busiest directories, ties broken by name.
 
-    `counts` is keyed in the order `dir_month_counts` first saw each directory,
+    `counts` is keyed in the order `dir_period_counts` first saw each directory,
     which comes from iterating a set and so varies between processes. Without
     the name in the key, a stable sort settles ties by that order and the same
     repository yields a different summary run to run (coderay-cxi).
@@ -190,17 +210,17 @@ def _top_dirs(counts, k):
 
 
 def heatmap_summary(commits, top_k=25, depth=2):
-    """Compact directory-by-month view: for each busy directory, its active span,
-    peak month, and total commits. Stands in for the full (too big to paste) matrix."""
-    counts = dir_month_counts(commits, depth=depth)
+    """Compact directory-by-period view: for each busy directory, its active span,
+    peak period, and total commits. Stands in for the full (too big to paste) matrix."""
+    counts = dir_period_counts(commits, depth=depth)
     lines = []
     for d in _top_dirs(counts, top_k):
-        months = counts[d]
-        peak_month, peak = months.most_common(1)[0]
-        span = sorted(months)
+        periods = counts[d]
+        peak_period, peak = periods.most_common(1)[0]
+        span = sorted(periods)
         lines.append(
-            f"{d}/  active {span[0]}..{span[-1]}  peak {peak_month} ({peak} commits)  "
-            f"total {sum(months.values())}"
+            f"{d}/  active {span[0]}..{span[-1]}  peak {peak_period} ({peak} commits)  "
+            f"total {sum(periods.values())}"
         )
     return "\n".join(lines)
 
@@ -208,14 +228,20 @@ def heatmap_summary(commits, top_k=25, depth=2):
 def pivots_summary(commits, top_k=25, depth=2):
     """When each busy directory was born and when it went quiet: the signal for a
     directory appearing (a new bet) or falling silent (an abandoned one)."""
-    counts = dir_month_counts(commits, depth=depth)
-    all_months = sorted({c["month"] for c in commits})
-    repo_end = all_months[-1] if all_months else ""
+    counts = dir_period_counts(commits, depth=depth)
+    all_periods = sorted({c["period"] for c in commits})
+    quiet_before = all_periods[-1] if all_periods else ""
+    if len(quiet_before) == len("YYYY-MM-DD"):
+        # By day the final period is one day, and "not active in it" flagged
+        # nearly every directory as abandoned (PR review). Silence by day is
+        # quiet through the final SILENT_TAIL of the span.
+        first, last_day = date.fromisoformat(all_periods[0]), date.fromisoformat(quiet_before)
+        quiet_before = (last_day - (last_day - first) / SILENT_TAIL).isoformat()
     lines = []
     for d in _top_dirs(counts, top_k):
         span = sorted(counts[d])
         born, last = span[0], span[-1]
-        flag = "  <- went silent" if last < repo_end else ""
+        flag = "  <- went silent" if last < quiet_before else ""
         lines.append(f"{d}/  born {born}  last active {last}{flag}")
     return "\n".join(lines)
 
@@ -244,8 +270,8 @@ def commits_ascending(commits):
 
 
 def era_commits(commits_asc, start, end):
-    """Every commit whose month falls in [start, end] (inclusive, YYYY-MM strings)."""
-    return [c for c in commits_asc if start <= c["month"] <= end]
+    """Every commit whose period falls in [start, end], inclusive (see `within`)."""
+    return [c for c in commits_asc if within(c["period"], start, end)]
 
 
 def sample_commits(commits, max_n):
@@ -260,9 +286,9 @@ def sample_commits(commits, max_n):
 
 
 def commit_stream(commits):
-    """One line per commit: `month | author | scope | subject`."""
+    """One line per commit: `period | author | scope | subject`."""
     return "\n".join(
-        f"{c['month']} | {c['author']} | {scope_of(c['files'])}/ | {c['subject']}"
+        f"{c['period']} | {c['author']} | {scope_of(c['files'])}/ | {c['subject']}"
         for c in commits
     )
 
@@ -277,8 +303,8 @@ def landmarks(era):
     for label, chunk in (("early", era[:n // 3 or 1]),
                          ("mid", era[n // 3:2 * n // 3] or era),
                          ("late", era[2 * n // 3:] or era)):
-        peak_month = Counter(c["month"] for c in chunk).most_common(1)[0][0]
-        rep = max((c for c in chunk if c["month"] == peak_month),
+        peak_period = Counter(c["period"] for c in chunk).most_common(1)[0][0]
+        rep = max((c for c in chunk if c["period"] == peak_period),
                   key=lambda c: len(c["files"]))
         picks.append((label, rep))
     picks.append(("closing", era[-1]))

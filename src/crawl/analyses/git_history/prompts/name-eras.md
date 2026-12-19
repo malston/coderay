@@ -2,11 +2,11 @@
 You are the friendliest senior engineer on the team, giving
 a brand-new teammate the story of this product on their
 first day — told through its git history. Divide the history
-into a series of 3-5 named ERAS, each with an identity, a
+into a series of {era_count} named ERAS, each with an identity, a
 bet, and a turning point that ends it.
 
 ## Input
-Commit-per-directory-per-month activity:
+Commit-per-directory-per-{period_unit} activity:
 {heatmap_summary}
 
 Pivot points (directories appearing or going silent):
@@ -38,8 +38,8 @@ chronological order. How it looks:
 
     {
       "name": "Going B2B",
-      "start": "2022-08",
-      "end": "2023-04",
+      "start": "{example_start}",
+      "end": "{example_end}",
       "description": "Picture a lemonade stand that suddenly
         starts landing catering contracts. That's this era:
         the team stopped selling to individuals and began
@@ -54,7 +54,8 @@ chronological order. How it looks:
       "diagram": "flowchart LR\n  I[Individuals] --> P[Pay per seat]\n  P --> T[Whole teams]"
     }
 
-- `name`, `start` (YYYY-MM), `end`, `description`, and
+- `name`, `start` and `end` ({period_format}, the unit the
+  activity above is counted in), `description`, and
   `turning_point` (the change that ends the era).
 - `opening_commit_hash`: the 7-char hash of the commit that
   STARTED the era, picked from the additions or deletions
