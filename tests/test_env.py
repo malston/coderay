@@ -1,6 +1,19 @@
 import os
 
+import pytest
+
 from crawl.core import env_defaults, load_dotenv
+
+
+@pytest.fixture(autouse=True)
+def _restore_environ():
+    """load_dotenv writes os.environ directly, and monkeypatch.delenv(...,
+    raising=False) on an unset variable records nothing to restore, so every
+    test here leaves the environment as it found it (agent-projects-el1b)."""
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
 
 def test_sets_absent_key_and_restores_it():
     assert "CRAWL_TEST_ABSENT" not in os.environ
@@ -121,3 +134,26 @@ def test_the_cli_loads_dotenv_before_it_parses_arguments(tmp_path, monkeypatch):
         # load_dotenv writes straight to os.environ, which monkeypatch does not
         # track, so this one has to come back out by hand.
         os.environ.pop(probe, None)
+
+
+def test_these_tests_leave_no_variable_behind_for_the_tests_after_them(tmp_path):
+    """agent-projects-el1b. monkeypatch.delenv(..., raising=False) on a
+    variable that is not set records nothing to restore, so what load_dotenv
+    wrote here stayed set for every later test: a fake key and a provider,
+    which hid tests that needed one and set none. Run in a subprocess so the
+    ordering is real and this process's environment is not the evidence."""
+    import subprocess
+    import sys
+    probe = tmp_path / "test_after.py"
+    probe.write_text(
+        "import os\n"
+        "def test_after():\n"
+        "    assert 'ANTHROPIC_API_KEY' not in os.environ\n"
+        "    assert 'LLM_PROVIDER' not in os.environ\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "LLM_PROVIDER")}
+    here = os.path.dirname(os.path.abspath(__file__))
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+         "-k", "not leave_no_variable_behind", os.path.join(here, "test_env.py"), str(probe)],
+        capture_output=True, text=True, env=env, cwd=os.path.dirname(here))
+    assert run.returncode == 0, run.stdout[-2000:]
