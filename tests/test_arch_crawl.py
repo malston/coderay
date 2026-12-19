@@ -514,6 +514,38 @@ def test_sdk_grep_reports_when_the_line_cap_was_hit(tmp_path):
     assert len(lines.splitlines()) == 2
 
 
+def test_sdk_grep_finds_python_imports_of_a_listed_sdk(tmp_path):
+    """agent-projects-toxr. `*.py` is in the grep's pathspec, but both import
+    alternatives are JavaScript syntax (`import x from '...'`, `require('...')`),
+    so neither Python form can match. boto3 and openai are both in SDK_RE, so
+    this isolates the syntax gap from the list."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "store.py": "import boto3\n",
+        "chat.py": "from openai import OpenAI\n",
+        "notes.py": "# we used to import stripe here\n",
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    assert lines.splitlines() == ["chat.py:1: openai", "store.py:1: boto3"]
+
+
+def test_sdk_grep_finds_an_anthropic_import(tmp_path):
+    """agent-projects-toxr. SDK_RE lists openai but not anthropic, so a repo
+    whose one external call is the Anthropic SDK reports no SDK imports."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "client.ts": 'import Anthropic from "@anthropic-ai/sdk";\n',
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    found = lines.splitlines()
+    assert len(found) == 1, found
+    assert found[0].startswith("client.ts:1: ") and "anthropic" in found[0]
+
+
 def test_build_bundle_overlays_the_four_sources_and_counts_them(tmp_path):
     repo = _repo(tmp_path, {
         "docker-compose.yml": "services:\n  api:\n    image: api\n",
