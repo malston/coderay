@@ -469,55 +469,73 @@ def _sdk_grep(repo, max_lines=SDK_GREP_MAX_LINES):
     py = _git_grep(repo, _PY_IMPORT_LINE,
                    ["*.py", *(spec for d in _PY_ENV_DIRS
                               for spec in (f":(exclude){d}/", f":(exclude)*/{d}/*"))])
-    go = _git_grep(repo, _GO_IMPORT_LINE, ["*.go", ":(exclude)vendor/", ":(exclude)*/vendor/"])
+    # `*/vendor/*`, not `*/vendor/`: a pathspec with a wildcard must match the
+    # whole path, so the latter never matched a nested vendor tree (agent-projects-dem7).
+    go = _git_grep(repo, _GO_IMPORT_LINE, ["*.go", ":(exclude)vendor/", ":(exclude)*/vendor/*"])
     for raw, why in (js, py, go):
         if why:
             return "", why, False
-    raw = js[0] + py[0] + go[0]
-    own = module_path(repo)
-    # Emit path:line plus the SDK that matched, never the source line itself.
-    # The regex deliberately matches constructors like `new Stripe(...)`, so a
-    # hardcoded token in one would otherwise be shipped to the LLM verbatim,
-    # and crawl.core.redact.redact_config cannot see it -- there is no key=value to key off
-    # (coderay-q2r.31). The evidence this section exists to give is "this file
-    # talks to this service", which the path and the name carry on their own.
-    out, seen = [], set()
-    capped = False
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split(":", 2)
-        if len(parts) < 3:
-            continue
-        path, lineno, content = parts
-        if path.endswith(".go"):
-            quoted = _GO_IMPORT_PATH.search(content)
-            if not quoted:
-                continue                   # an unterminated line is not an import
-            module = quoted.group(1)
-            if own and (module == own or module.startswith(own + "/")):
-                continue                   # the repo's own module is not an external connection
-            name = go_sdk_name(module)
-            if not _SDK_NAME_OK.match(name):
-                continue
-        elif path.endswith(".py"):
-            m = re.match(_PY_IMPORT_LINE, content)
-            name = m.group(2) if m else "sdk"
-        else:
-            m = re.search(SDK_RE, content) or re.search(r'new\s+(Stripe|Twilio|Redis|S3Client)', content)
-            name = (m.group(1) if m else "sdk").strip("'\"@")
-        entry = f"{path}:{lineno}: {name}"
-        if entry in seen:
-            continue
-        seen.add(entry)
-        if len(out) >= max_lines:
-            # A real, distinct match beyond the cap: the list was cut, not
-            # just exactly full (which would fall through to the natural
-            # end of the loop with capped still False).
-            capped = True
-            break
-        out.append(entry)
+    # Only Go matches need the repo's own module path, and the lookup says "no
+    # go.mod" when it finds none, which read as a problem on every repo with no
+    # Go at all (agent-projects-8dt2).
+    own = module_path(repo) if go[0].strip() else None
+    seen = set()
+    per_language = []
+    for raw, _why in (js, py, go):
+        entries = []
+        for line in raw.splitlines():
+            entry = _sdk_entry(line, own)
+            if entry and entry not in seen:
+                seen.add(entry)
+                entries.append(entry)
+        per_language.append(entries)
+    # One cap, taken round-robin across the languages, so one language's
+    # imports cannot push another's out (agent-projects-771g). Each keeps its
+    # first lines in grep order, and the output keeps JS, Python, Go order.
+    kept = [0] * len(per_language)
+    room = max_lines
+    while room and any(k < len(e) for k, e in zip(kept, per_language)):
+        for i, entries in enumerate(per_language):
+            if room and kept[i] < len(entries):
+                kept[i] += 1
+                room -= 1
+    capped = any(k < len(e) for k, e in zip(kept, per_language))
+    out = [entry for k, entries in zip(kept, per_language) for entry in entries[:k]]
     return "\n".join(out), None, capped
+
+
+def _sdk_entry(line, own):
+    """`path:line: sdk` for one git grep line, or None when it is not an
+    external SDK import. Emits the path, the line number and the SDK's name,
+    never the source line itself: the regex deliberately matches constructors
+    like `new Stripe(...)`, so a hardcoded token in one would otherwise be
+    shipped to the LLM verbatim, and crawl.core.redact.redact_config cannot see
+    it -- there is no key=value to key off (coderay-q2r.31). The evidence this
+    section exists to give is "this file talks to this service", which the path
+    and the name carry on their own."""
+    if not line.strip():
+        return None
+    parts = line.split(":", 2)
+    if len(parts) < 3:
+        return None
+    path, lineno, content = parts
+    if path.endswith(".go"):
+        quoted = _GO_IMPORT_PATH.search(content)
+        if not quoted:
+            return None                    # an unterminated line is not an import
+        module = quoted.group(1)
+        if own and (module == own or module.startswith(own + "/")):
+            return None                    # the repo's own module is not an external connection
+        name = go_sdk_name(module)
+        if not _SDK_NAME_OK.match(name):
+            return None
+    elif path.endswith(".py"):
+        m = re.match(_PY_IMPORT_LINE, content)
+        name = m.group(2) if m else "sdk"
+    else:
+        m = re.search(SDK_RE, content) or re.search(r'new\s+(Stripe|Twilio|Redis|S3Client)', content)
+        name = (m.group(1) if m else "sdk").strip("'\"@")
+    return f"{path}:{lineno}: {name}"
 
 
 def _integration_dirs(repo):
