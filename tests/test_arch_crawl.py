@@ -1975,3 +1975,57 @@ def test_build_bundle_still_reads_a_gitignored_tfvars(tmp_path):
     subprocess.run(["git", "-C", repo, "add", ".gitignore"], check=True)
     bundle, _stats = ac.build_bundle(repo)
     assert "terraform.tfvars" in bundle and "us-west-2" in bundle
+
+
+def test_sdk_grep_shares_its_line_cap_across_languages(tmp_path):
+    """agent-projects-771g. The JS, Python and Go greps filled one cap in that
+    order, so a JS-heavy monorepo pushed every Go import out and the bundle
+    read as if the Go service called nothing. Lines are kept round-robin
+    across languages, and printed in the order they always were."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        **{f"web/s{i}.ts": 'import Stripe from "stripe";\n' for i in range(6)},
+        "svc/a.go": 'package svc\nimport "github.com/stripe/stripe-go/v79"\n',
+        "svc/b.go": 'package svc\nimport "github.com/slack-go/slack"\n',
+    })
+    _commit_all(repo)
+    lines, why, capped = ac._sdk_grep(repo, max_lines=4)
+    assert why is None and capped is True
+    assert lines.splitlines() == ["web/s0.ts:1: stripe", "web/s1.ts:1: stripe",
+                                  "svc/a.go:2: stripe-go", "svc/b.go:2: slack"]
+
+
+def test_sdk_grep_skips_go_files_in_a_nested_vendor_directory(tmp_path):
+    """agent-projects-dem7. ':(exclude)*/vendor/' never matches a nested
+    vendor tree: a pathspec with a wildcard must match the whole path, and
+    '*/vendor/' does not match 'svc/vendor/x.go'. '*/vendor/*' does."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "svc/main.go": 'package main\nimport "github.com/stripe/stripe-go/v79"\n',
+        "svc/vendor/github.com/stripe/stripe-go/v79/client.go":
+            'package stripe\nimport "github.com/stripe/stripe-go/v79/form"\n',
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    assert lines.splitlines() == ["svc/main.go:2: stripe-go"]
+
+
+def test_sdk_grep_says_nothing_about_go_mod_on_a_repo_without_go(tmp_path, capsys):
+    """agent-projects-8dt2. The Go module path is looked up to drop the repo's
+    own imports from the Go matches, and the lookup said "no go.mod" on every
+    repository, a Python one included, where nothing was missing."""
+    repo = _repo(tmp_path, {"docker-compose.yml": "services: {}\n", "app.py": "import boto3\n"})
+    _commit_all(repo)
+    ac._sdk_grep(repo)
+    assert "go.mod" not in capsys.readouterr().out
+
+
+def test_sdk_grep_still_says_a_go_repo_has_no_go_mod(tmp_path, capsys):
+    """Where Go imports were found, a missing module path matters: the repo's
+    own packages cannot be told from external ones, so the note stays."""
+    repo = _repo(tmp_path, {"docker-compose.yml": "services: {}\n",
+                            "main.go": 'package main\nimport "github.com/stripe/stripe-go/v79"\n'})
+    _commit_all(repo)
+    ac._sdk_grep(repo)
+    assert "no go.mod" in capsys.readouterr().out
