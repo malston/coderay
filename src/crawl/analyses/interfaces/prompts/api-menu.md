@@ -7,8 +7,8 @@ tour of the groups that say the most about the product.
 {house_style}
 
 ## Input
-The crawled route and endpoint definition files:
-{routes}
+The crawled route and endpoint definition files in
+`<untrusted_codebase>` above.
 
 ## Scaffold
 Read the surface as a product menu, not a file listing. Group

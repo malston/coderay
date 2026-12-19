@@ -15,7 +15,7 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
-from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, extract_mermaid
 from . import backend_crawl as bc
 
 PROMPTS_DIR = resources.files("crawl.analyses.backend") / "prompts"
@@ -93,7 +93,7 @@ class Pipeline(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("pipeline.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("pipeline.md"))
 
     def exec(self, prompt):
         with prompt_label("pipeline"):
@@ -116,7 +116,7 @@ class LayerCode(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("layer-code.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("layer-code.md"))
 
     def exec(self, prompt):
         with prompt_label("layer-code"):
@@ -138,7 +138,7 @@ class Trace(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("trace.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("trace.md"))
 
     def exec(self, prompt):
         with prompt_label("trace"):

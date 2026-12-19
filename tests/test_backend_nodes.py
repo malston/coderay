@@ -85,9 +85,10 @@ def test_trace_tolerates_a_reply_with_no_endpoint_line(monkeypatch):
     assert shared["trace_endpoint"] == ""
 
 @pytest.mark.parametrize("name", ["pipeline.md", "layer-code.md", "trace.md"])
-def test_every_prompt_loads_and_has_a_codebase_slot(name):
+def test_every_prompt_loads_and_leaves_the_bundle_to_bundle_first(name):
     text = n.load_prompt(name)
-    assert "{codebase}" in text
+    assert text.strip()
+    assert "{codebase}" not in text
 
 def test_the_codebase_slot_is_filled(monkeypatch):
     seen = {}

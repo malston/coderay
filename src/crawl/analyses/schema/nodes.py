@@ -17,7 +17,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, fill, extract_mermaid
 from crawl.core.runner import repo_name_of
 from . import schema_find as sf
 
@@ -158,7 +158,7 @@ class SchemaTour(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("schema-tour.md"), schema=shared["schema"])
+        return bundle_first(shared["schema"], load_prompt("schema-tour.md"))
 
     def exec(self, prompt):
         with prompt_label("schema-tour"):
@@ -195,9 +195,9 @@ class TraceFlows(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("trace-flows.md"),
-                    schema=shared["schema"],
-                    table_list=", ".join(f"`{t}`" for t in shared["table_list"]))
+        return bundle_first(shared["schema"], fill(
+            load_prompt("trace-flows.md"),
+            table_list=", ".join(f"`{t}`" for t in shared["table_list"])))
 
     def exec(self, prompt):
         with prompt_label("trace-flows"):
@@ -246,11 +246,11 @@ class TableDeepDive(Node):
                 continue  # bought on an earlier attempt
             batch = tables[i:i + self.BATCH]
             print(f"  Deep dive: tables {i+1}-{i+len(batch)} of {len(tables)}")
-            prompt = fill(ctx["template"],
-                          schema=ctx["schema"],
-                          product_name=ctx["product_name"],
-                          one_liner=ctx["one_liner"],
-                          table_list=", ".join(f"`{t}`" for t in batch))
+            prompt = bundle_first(ctx["schema"], fill(
+                ctx["template"],
+                product_name=ctx["product_name"],
+                one_liner=ctx["one_liner"],
+                table_list=", ".join(f"`{t}`" for t in batch)))
             with prompt_label("table-deep-dive"):
                 md = call_llm(prompt).strip()
             assert "###" in md, f"deep-dive produced no `###` cards for {batch}"

@@ -7,8 +7,8 @@ a beginner follows every hop.
 {house_style}
 
 ## Input
-The crawled API routes, and the feature groups from the menu:
-{routes}
+The crawled API routes in `<untrusted_codebase>` above, and
+the feature groups from the menu:
 
 Feature groups: {groups}
 

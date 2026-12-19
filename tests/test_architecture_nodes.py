@@ -232,8 +232,10 @@ def test_the_later_passes_are_given_the_inventory_so_all_three_name_the_same_nod
 
 
 @pytest.mark.parametrize("name", ["inventory.md", "tech-stack.md", "trace-request.md"])
-def test_every_prompt_loads_and_has_a_codebase_slot(name):
-    assert "{codebase}" in n.load_prompt(name)
+def test_every_prompt_loads_and_leaves_the_bundle_to_bundle_first(name):
+    text = n.load_prompt(name)
+    assert text.strip()
+    assert "{codebase}" not in text
 
 
 def test_the_codebase_slot_is_filled_before_the_prompt_goes_out(monkeypatch):

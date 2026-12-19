@@ -9,9 +9,8 @@ friendly enough for someone who's never seen the code.
 {house_style}
 
 ## Input
-The architecture bundle, and the node inventory from the
-previous prompt:
-{codebase}
+The architecture bundle in `<untrusted_codebase>` above, and
+the node inventory from the previous prompt:
 
 Node inventory: {inventory}
 

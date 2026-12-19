@@ -19,7 +19,7 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import Counts, call_llm, fill, list_files, prompt_label, read_prompt, safe_read, yaml_call
+from crawl.core import Counts, bundle_first, call_llm, list_files, prompt_label, read_prompt, safe_read, yaml_call
 from crawl.core.files import CODE_EXT
 from crawl.core.render import printable
 from crawl.core.text import describe_patterns, unmatched_notes
@@ -166,7 +166,7 @@ class PainScene(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("pain-scene.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("pain-scene.md"))
 
     def exec(self, prompt):
         with prompt_label("pain-scene"):
@@ -186,7 +186,7 @@ class VariantSentence(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("variant-sentence.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("variant-sentence.md"))
 
     def exec(self, prompt):
         with prompt_label("variant-sentence"):
@@ -210,7 +210,7 @@ class CompetitivePositioning(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("competitive-positioning.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("competitive-positioning.md"))
 
     def exec(self, prompt):
         def normalize(result):
@@ -262,7 +262,7 @@ class SurprisesAndAbsences(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("surprises-and-absences.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("surprises-and-absences.md"))
 
     def exec(self, prompt):
         def normalize(result):

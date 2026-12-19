@@ -213,10 +213,10 @@ def prompt_plan(args, crawled):
     from .nodes import PROMPTS_DIR
     bundle, _stats = crawled
     body = len(bundle)
-    plan = [Prompt("inventory.md", shell_chars(PROMPTS_DIR, "inventory.md", ("codebase",)),
+    plan = [Prompt("inventory.md", shell_chars(PROMPTS_DIR, "inventory.md", (), bundled=True),
                    body, (1, 1))]
     for t in ("tech-stack.md", "trace-request.md"):
-        plan.append(Prompt(t, shell_chars(PROMPTS_DIR, t, ("codebase", "inventory")),
+        plan.append(Prompt(t, shell_chars(PROMPTS_DIR, t, ("inventory",), bundled=True),
                            body, (1, 1),
                            note=f"{t} also carries Inventory's node list, which is that "
                                 "pass's own output and is not counted here"))

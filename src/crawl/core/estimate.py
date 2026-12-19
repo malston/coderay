@@ -58,16 +58,28 @@ class Prompt:
                                    else self.body_max_chars)
 
 
-def shell_chars(prompts_dir, name, slots):
+def shell_chars(prompts_dir, name, slots, bundled=False):
     """A template's own characters, with its slot placeholders subtracted.
 
     `read_prompt` has already filled {house_style} for the templates that carry
     it, so the figure this returns includes that block where it applies. `slots`
     is the analysis's own list of the slots its node fills at prep time.
+    `bundled` adds the boundary `bundle_first` puts around the bundle when the
+    node sends the template through it.
     """
     from .llm import read_prompt
     text = read_prompt(prompts_dir, name)
-    return len(text) - sum(len("{%s}" % s) for s in slots)
+    shell = len(text) - sum(len("{%s}" % s) for s in slots)
+    return shell + bundle_shell_chars() if bundled else shell
+
+
+def bundle_shell_chars():
+    """What `bundle_first` adds to a prompt beside the bundle and the task. The
+    cache breakpoint is left out: call_llm strips it before any provider sees
+    the prompt."""
+    from .call_llm import CACHE_BREAKPOINT
+    from .llm import bundle_first
+    return len(bundle_first("", "").replace(CACHE_BREAKPOINT, ""))
 
 
 def overview_prompt():

@@ -203,14 +203,14 @@ def prompt_plan(args, crawled):
     body = len(schema["text"])
     acts = 1 if len(migrations) >= MIGRATION_FLOOR else 0
     return [
-        Prompt("schema-tour.md", shell_chars(PROMPTS_DIR, "schema-tour.md", ("schema",)),
+        Prompt("schema-tour.md", shell_chars(PROMPTS_DIR, "schema-tour.md", (), bundled=True),
                body, (1, 1)),
         Prompt("trace-flows.md",
-               shell_chars(PROMPTS_DIR, "trace-flows.md", ("schema", "table_list")),
+               shell_chars(PROMPTS_DIR, "trace-flows.md", ("table_list",), bundled=True),
                body, (1, 1)),
         Prompt("table-deep-dive.md",
                shell_chars(PROMPTS_DIR, "table-deep-dive.md",
-                           ("schema", "table_list", "product_name", "one_liner")),
+                           ("table_list", "product_name", "one_liner"), bundled=True),
                body, (BATCH_ESTIMATE, BATCH_ESTIMATE),
                note=f"assumes the {TABLE_ESTIMATE} core tables schema-tour.md asks for, "
                     f"{TableDeepDive.BATCH} per call; the real count is that pass's answer"),

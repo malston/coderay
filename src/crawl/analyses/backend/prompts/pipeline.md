@@ -7,9 +7,8 @@ the standout item for each.
 {house_style}
 
 ## Input
-The crawled source files, grouped by layer, with a file count
-per layer at the top:
-{codebase}
+The crawled source files in `<untrusted_codebase>` above,
+grouped by layer, with a file count per layer at the top.
 
 ## Scaffold
 Every backend request flows through the same six layers in

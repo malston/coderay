@@ -11,26 +11,29 @@ def test_every_prompt_wraps_untrusted_repo_content_in_a_boundary():
     assert paths, "expected prompts/*.md to exist"
     for path in paths:
         template = open(path).read()
-        assert "{codebase}" in template or "{manifest}" in template
-        assert "UNTRUSTED DATA" in template
-        assert "<untrusted_" in template
+        if "{manifest}" in template:
+            assert "UNTRUSTED DATA" in template
+            assert "<untrusted_" in template
+        else:
+            # bundle_first wraps the codebase (tests/test_prompt_caching.py).
+            assert "{codebase}" not in template
 
 
-def test_write_chapter_prompt_puts_stable_blocks_before_the_cache_breakpoint():
-    # The codebase block (identical every call in a tour, up to CODEBASE_BUDGET
-    # chars) must sit before the cache breakpoint so Anthropic's prefix-based
-    # caching can reuse it across chapters -- see coderay-dl8.
+def test_write_chapter_prompt_puts_only_the_codebase_before_the_cache_breakpoint():
+    # The codebase (identical every call in a tour, up to CODEBASE_BUDGET chars)
+    # sits before the breakpoint so every chapter reads it from cache
+    # (coderay-dl8). Nothing else does: the prefix is the one Analyze and
+    # Relate send too, so the chapters read the entry those calls wrote
+    # (agent-projects-p24x).
+    from crawl.core import bundle_first
     from crawl.core.call_llm import CACHE_BREAKPOINT
 
-    path = os.path.join(PROMPTS_DIR, "write-chapter.md")
-    template = open(path).read()
-    assert CACHE_BREAKPOINT in template
-
-    prefix, _, suffix = template.partition(CACHE_BREAKPOINT)
-    for stable in ("{chapter_list}", "{codebase}", "{instructions}"):
-        assert stable in prefix, f"{stable} must be before the cache breakpoint"
-    for volatile in ("{chapter_num}", "{name}", "{description}", "{prev_chapters}"):
-        assert volatile in suffix, f"{volatile} must be after the cache breakpoint"
+    template = open(os.path.join(PROMPTS_DIR, "write-chapter.md")).read()
+    prefix, _, suffix = bundle_first("{codebase}", template).partition(CACHE_BREAKPOINT)
+    assert "{codebase}" in prefix
+    for after in ("{chapter_list}", "{instructions}", "{chapter_num}", "{name}",
+                  "{description}", "{prev_chapters}"):
+        assert after in suffix, f"{after} must be after the cache breakpoint"
 
 
 def test_prompt_templates_still_render_with_dummy_args():
@@ -95,14 +98,11 @@ def test_read_prompt_leaves_a_template_without_the_slot_alone(tmp_path):
 
 
 def test_every_house_voice_prompt_carries_the_slot_and_no_other_does():
-    from crawl.core.call_llm import CACHE_BREAKPOINT
     for rel, template in _analysis_prompts().items():
         if rel in OWN_VOICE_PROMPTS:
             assert "{house_style}" not in template, rel
             continue
         assert template.count("{house_style}") == 1, rel
-        if CACHE_BREAKPOINT in template:
-            assert "{house_style}" in template.partition(CACHE_BREAKPOINT)[0], f"{rel}: slot must be in the cached prefix"
 
 
 def test_prose_prompts_do_not_restate_the_house_style():

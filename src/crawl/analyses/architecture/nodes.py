@@ -14,7 +14,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, call_llm, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, fill, extract_mermaid
 from . import arch_crawl as ac
 
 PROMPTS_DIR = resources.files("crawl.analyses.architecture") / "prompts"
@@ -116,7 +116,7 @@ class Inventory(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("inventory.md"), codebase=shared["codebase"])
+        return bundle_first(shared["codebase"], load_prompt("inventory.md"))
 
     def exec(self, prompt):
         with prompt_label("inventory"):
@@ -142,8 +142,8 @@ class TechStack(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("tech-stack.md"),
-                    codebase=shared["codebase"], inventory=shared["inventory_md"])
+        return bundle_first(shared["codebase"], fill(load_prompt("tech-stack.md"),
+                                                inventory=shared["inventory_md"]))
 
     def exec(self, prompt):
         with prompt_label("tech-stack"):
@@ -164,8 +164,8 @@ class TraceRequest(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("trace-request.md"),
-                    codebase=shared["codebase"], inventory=shared["inventory_md"])
+        return bundle_first(shared["codebase"], fill(load_prompt("trace-request.md"),
+                                                inventory=shared["inventory_md"]))
 
     def exec(self, prompt):
         with prompt_label("trace-request"):
