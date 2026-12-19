@@ -1946,3 +1946,32 @@ def test_sdk_grep_does_not_run_the_target_repos_fsmonitor_hook(tmp_path):
     lines, why, _capped = ac._sdk_grep(repo)
     assert not marker.exists()
     assert why is None and lines == "a.ts:1: stripe"
+
+
+def test_build_bundle_reads_env_names_from_a_gitignored_env_but_skips_other_ignored_config(tmp_path):
+    """agent-projects-s240. The walk leaves out what git ignores, but a `.env`
+    is gitignored in nearly every repo and this crawler reads only its
+    variable NAMES, so it is kept. An ignored compose override is not."""
+    import subprocess
+    repo = _repo(tmp_path, {"docker-compose.yml": "services:\n  api:\n    image: api\n"})
+    _commit_all(repo)
+    (tmp_path / ".gitignore").write_text(".env\ndocker-compose.override.yml\n")
+    (tmp_path / ".env").write_text("STRIPE_KEY=sk_test_x\n")
+    (tmp_path / "docker-compose.override.yml").write_text("services:\n  secretsvc:\n    image: s\n")
+    subprocess.run(["git", "-C", repo, "add", ".gitignore"], check=True)
+    bundle, stats = ac.build_bundle(repo)
+    assert "STRIPE_KEY" in bundle
+    assert "secretsvc" not in bundle and "docker-compose.override.yml" not in bundle
+
+
+def test_build_bundle_still_reads_a_gitignored_tfvars(tmp_path):
+    """PR review. `_read` reads `.tfvars` on purpose, redacted, and most
+    Terraform repos gitignore it; the walk must not drop it first."""
+    import subprocess
+    repo = _repo(tmp_path, {"main.tf": 'resource "aws_s3_bucket" "b" {}\n'})
+    _commit_all(repo)
+    (tmp_path / ".gitignore").write_text("*.tfvars\n")
+    (tmp_path / "terraform.tfvars").write_text('region = "us-west-2"\n')
+    subprocess.run(["git", "-C", repo, "add", ".gitignore"], check=True)
+    bundle, _stats = ac.build_bundle(repo)
+    assert "terraform.tfvars" in bundle and "us-west-2" in bundle

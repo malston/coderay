@@ -143,3 +143,9 @@ def test_unmatched_notes_names_the_keep_filter_gate():
     assert "source" in note.lower()
     plain = unmatched_notes([UnmatchedPattern("--exclude", "nope/**", None, False)])[0]
     assert "source" not in plain.lower()
+
+
+def test_unmatched_notes_says_git_ignores_the_patterns_files():
+    note, = unmatched_notes([UnmatchedPattern("--include", "logs/**", None, False, True)])
+    assert "matched no file" in note
+    assert "git ignores" in note

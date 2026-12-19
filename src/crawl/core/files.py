@@ -26,11 +26,13 @@ to empty (no path filtering). Patterns follow the same rules as `.gitignore`.
 """
 import contextlib
 import os
+import subprocess
 import tempfile
 from typing import NamedTuple
 
 import pathspec
 
+from crawl.core import gitcmd
 from crawl.core.redact import redact_for_path
 
 
@@ -228,11 +230,15 @@ class UnmatchedPattern(NamedTuple):
              dropped for their extension or name (keep_ext/keep_names), the
              other gate applied before either flag. Distinct from skipped, and
              from a genuine typo that matches nothing on disk (coderay-2o3.1).
+    ignored: True when the pattern's only would-be matches are files git
+             ignores, which the walk leaves out before either flag
+             (agent-projects-s240). Checked after skipped and filtered.
     """
     flag: str
     pattern: str
     skipped: str | None
     filtered: bool = False
+    ignored: bool = False
 
 
 def _skipped_segment(pattern, skip_dirs):
@@ -243,7 +249,7 @@ def _skipped_segment(pattern, skip_dirs):
     return None
 
 
-def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
+def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths, ignored_paths):
     """Which of `patterns` matched none of `rel_paths`, each with its reason.
 
     A negation is probed without its leading '!': compiled on its own,
@@ -263,6 +269,9 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
 
     `skipped` is checked first: a skipped directory's files are pruned before
     the walk lists them, so they never appear in `filtered_paths`.
+
+    `ignored_paths()` returns the files git ignores. It is called only for a
+    pattern no other reason explains, since listing them can be long.
     """
     out = []
     for pattern in patterns or ():
@@ -272,15 +281,77 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths):
             skipped = _skipped_segment(bare, skip_dirs)
             filtered = (skipped is None and spec is not None
                         and any(spec.match_file(rel) for rel in filtered_paths))
-            out.append(UnmatchedPattern(flag, pattern, skipped, filtered))
+            ignored = (skipped is None and not filtered and spec is not None
+                       and any(spec.match_file(rel) for rel in ignored_paths()))
+            out.append(UnmatchedPattern(flag, pattern, skipped, filtered, ignored))
     return out
 
 
-def walk(root, skip_dirs):
+GIT_IGNORE_TIMEOUT = 30
+
+
+def _ls_ignored(root, *args):
+    """The entries `git ls-files --others --ignored --exclude-standard` lists
+    under `root`, '/'-separated and relative to it, or None where git's ignore
+    rules do not hold.
+
+    None outside a git checkout, without a git binary, and when git ignores
+    all of `root`: a tarball unpacked into some other checkout's ignored tmp/
+    would otherwise lose every file. git says so with a `./` entry, or by
+    refusing to list from below an ignored directory. A tracked file is never
+    listed, whatever .gitignore says, because git does not ignore what it
+    already tracks."""
+    try:
+        # Through gitcmd: `ls-files --others` runs the target's own
+        # core.fsmonitor while it lists untracked files (PR 200 review).
+        listed = gitcmd.run(root, "ls-files", "-z", "--others", "--ignored",
+                            "--exclude-standard", *args,
+                            capture_output=True, timeout=GIT_IGNORE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if listed.returncode != 0:
+        return None
+    entries = [os.fsdecode(e) for e in listed.stdout.split(b"\0") if e]
+    return None if "./" in entries else entries
+
+
+def _git_ignored(root):
+    """What git ignores under `root` as (files, dirs), a directory whose every
+    file is ignored standing for all of them, or None as `_ls_ignored`."""
+    entries = _ls_ignored(root, "--directory")
+    if entries is None:
+        return None
+    return ({e for e in entries if not e.endswith("/")},
+            {e.rstrip("/") for e in entries if e.endswith("/")})
+
+
+def _within_any(rel, dirs):
+    return any(rel == d or rel.startswith(d + "/") for d in dirs)
+
+
+def walk(root, skip_dirs, *, keep_ignored=None):
     """os.walk with `skip_dirs` basenames pruned and every level sorted, so a
     budgeted caller includes the same files on every filesystem; os.walk
-    otherwise yields subtrees in scandir order."""
+    otherwise yields subtrees in scandir order.
+
+    In a git checkout, what git ignores is left out too: .gitignore and
+    .git/info/exclude name what the owner keeps out of the repository, such as
+    private notes and run logs (agent-projects-s240). `keep_ignored(name)`
+    keeps an ignored file a caller reads on purpose. Such a caller's walk
+    enters ignored directories to find them, since git names a directory
+    whose files are all ignored and not the files inside it (PR review)."""
+    ignored = _git_ignored(root)
     for dirpath, dirnames, filenames in os.walk(root):
+        if ignored:
+            ignored_files, ignored_dirs = ignored
+            rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            prefix = "" if rel == "." else rel + "/"
+            if keep_ignored is None:
+                dirnames[:] = [d for d in dirnames if prefix + d not in ignored_dirs]
+            inside = keep_ignored is not None and _within_any(rel, ignored_dirs)
+            filenames = [f for f in filenames
+                         if not (inside or prefix + f in ignored_files)
+                         or (keep_ignored is not None and keep_ignored(f))]
         dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
         yield dirpath, dirnames, sorted(filenames)
 
@@ -366,13 +437,20 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
                     continue
             out.append(path)
     if tracking:
-        unmatched.extend(_unmatched('--include', include, offered, skip, filtered))
+        listed = []
+
+        def ignored_paths():
+            if not listed:
+                listed.append(_ls_ignored(root) or [])
+            return listed[0]
+
+        unmatched.extend(_unmatched('--include', include, offered, skip, filtered, ignored_paths))
         # Only where the include left something. An include that matched nothing
         # leaves every exclude nothing to be shown, so judging them against an
         # empty set would report each one dead and name flags with nothing wrong
         # with them -- beside the include that is the real fault (PR #138 review).
         if included:
-            unmatched.extend(_unmatched('--exclude', exclude, included, skip, filtered))
+            unmatched.extend(_unmatched('--exclude', exclude, included, skip, filtered, ignored_paths))
     return out
 
 
