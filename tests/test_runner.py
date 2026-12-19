@@ -11,6 +11,15 @@ from crawl.core.render import Section, Theme, render_html, render_markdown
 from crawl.core.runner import keeping_results, report_redactions, run_analysis, run_flow
 
 
+@pytest.fixture(autouse=True)
+def _a_priced_provider(monkeypatch):
+    """run_analysis resolves the provider before the flow, to ask for an
+    unpriced model's price (PR 194 review). These tests fake the flow and need
+    no key, but resolving one does: a provider with a priced default model."""
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+
 def test_run_flow_dumps_state_and_reraises_on_failure():
     class FailingFlow:
         def run(self, shared):
@@ -105,6 +114,34 @@ def test_run_analysis_defaults_the_output_dir_to_cwd_output(tmp_path, monkeypatc
     out = run_analysis(_fake_analysis(), _Args(str(repo)))
     assert out == os.path.join(str(tmp_path), "output", "toy_repo-demo")
     assert os.path.isfile(os.path.join(out, "index.html"))
+
+
+def _usage_record(label):
+    return {"provider": "anthropic", "model": "claude-sonnet-5",
+            "input_tokens": 100, "output_tokens": 10,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
+            "duration_s": 1.0, "cached": False, "label": label}
+
+
+def test_run_analysis_prints_a_session_summary_of_its_own_calls(tmp_path, monkeypatch, capsys):
+    """run_analysis does not reset the usage list, so a call made before it
+    started must stay out of its summary, as it stays out of its manifest."""
+    call_llm = sys.modules["crawl.core.call_llm"]  # the package re-exports a function by this name
+    monkeypatch.setattr(call_llm, "_usage_log", [_usage_record("an-earlier-run")])
+
+    class Flow:
+        def run(self, shared):
+            call_llm._usage_log.append(_usage_record("this-run"))
+            shared["body_md"] = "### A\ntext"
+
+    analysis = _fake_analysis()
+    analysis.build_flow = staticmethod(Flow)
+    run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / "o")))
+
+    out = capsys.readouterr().out
+    assert "Session\nTotal cost:            $0.0003" in out
+    assert "this-run" in out
+    assert "an-earlier-run" not in out
 
 
 def test_run_analysis_applies_env_defaults_during_the_flow(tmp_path, monkeypatch):
@@ -452,3 +489,26 @@ def test_append_run_log_says_so_on_stderr_when_the_write_fails(tmp_path, capsys)
 
     append_run_log(str(tmp_path / "missing" / "run.log"), "Total cost: $1.00")
     assert "run log" in capsys.readouterr().err
+
+
+def test_run_analysis_asks_for_an_unpriced_models_price_before_the_flow(tmp_path, monkeypatch):
+    """PR 194 review. The Session summary prints a cost for every analysis
+    now, and tour asks for an unpriced model's price before its first call;
+    run_analysis printed `unknown` instead, without ever asking."""
+    from crawl.core import pricing
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_MODEL", "no-such-model-x1")
+    asked = []
+    monkeypatch.setattr(pricing, "prompt_for_pricing", lambda provider, model: asked.append((provider, model)))
+
+    analysis = _fake_analysis()
+    ran_after = []
+
+    class Flow:
+        def run(self, shared):
+            ran_after.append(list(asked))
+            shared["body_md"] = "### A\ntext"
+
+    analysis.build_flow = staticmethod(Flow)
+    run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / "o")))
+    assert ran_after == [[("openai", "no-such-model-x1")]]

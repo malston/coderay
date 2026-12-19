@@ -11,7 +11,6 @@ from crawl.analyses.tour.render import (
     build_related_links,
     default_output_dir,
     estimated_codebase_chars,
-    format_session_summary,
     md_to_html,
     mermaid_label,
     clear_chapter_files,
@@ -20,6 +19,7 @@ from crawl.analyses.tour.render import (
     write_index_md,
 )
 from crawl.analyses.tour import render as render_theme
+from crawl.core.runner import format_session_summary
 from crawl.analyses.tour.nodes import slug
 
 

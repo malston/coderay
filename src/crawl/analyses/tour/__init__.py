@@ -9,7 +9,8 @@ from crawl.core import (Counts, ensure_priced, get_usage, open_prompt_log,
 from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, printable, unmatched_notes)
-from crawl.core.runner import (append_run_log, keeping_results, open_run_log,
+from crawl.core.runner import (append_run_log, format_session_summary,
+                                keeping_results, open_run_log,
                                 report_redactions, require_directory, run_flow,
                                 run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
@@ -24,7 +25,6 @@ from crawl.analyses.tour.render import (
     build_mermaid,
     clear_chapter_files,
     default_output_dir,
-    format_session_summary,
     write_chapter_files,
     write_index_html,
     write_index_md,
