@@ -110,6 +110,17 @@ _REPLY_ERRORS = (AssertionError, ValueError, KeyError, TypeError, AttributeError
                  yaml.YAMLError)
 
 
+# How much of a rejection a retry repeats back to the model. A normalize error
+# can quote the reply it rejected, and the retry needs the reason, not the reply.
+RETRY_REASON_CHARS = 300
+
+
+def _retry_reason(error):
+    """What normalize said was wrong with the last reply, on one line, short."""
+    text = " ".join(str(error).split())
+    return text if len(text) <= RETRY_REASON_CHARS else text[:RETRY_REASON_CHARS] + "..."
+
+
 def json_call(prompt, normalize, retries=4):
     """Call the model, parse its JSON reply, and validate/normalize it.
 
@@ -120,8 +131,11 @@ def json_call(prompt, normalize, retries=4):
     bubble up to the node's own max_retries."""
     last = None
     for k in range(retries):
+        # The reason as well as the format hint: a reply rejected for its
+        # content otherwise comes back the same on every try (agent-projects-p45y).
         tail = "" if k == 0 else (
-            f"\n\nReturn COMPLETE JSON with every required top-level field. (retry {k})")
+            f"\n\nYour previous reply was rejected: {_retry_reason(last)}\n"
+            f"Return COMPLETE JSON with every required top-level field. (retry {k})")
         reply = call_llm(prompt + tail)  # outside the try: its errors are not bad replies (coderay-q2r.41)
         try:
             return normalize(parse_json(reply))
@@ -143,7 +157,8 @@ def yaml_call(prompt, normalize, retries=4):
     last = None
     for k in range(retries):
         tail = "" if k == 0 else (
-            f"\n\nReturn VALID YAML: put every string value in double quotes and "
+            f"\n\nYour previous reply was rejected: {_retry_reason(last)}\n"
+            f"Return VALID YAML: put every string value in double quotes and "
             f"escape any double quote inside it as \\\". (retry {k})")
         reply = call_llm(prompt + tail)  # outside the try: its errors are not bad replies (coderay-q2r.41)
         try:

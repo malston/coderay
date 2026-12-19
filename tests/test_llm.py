@@ -126,3 +126,29 @@ def test_an_error_raised_inside_call_llm_is_not_retried_as_a_bad_reply(monkeypat
     with pytest.raises(ValueError, match="lots"):
         call("p", lambda x: x)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("call,good", [("json_call", '```json\n[{"n": 1}]\n```'),
+                                       ("yaml_call", "```yaml\n- n: 1\n```")])
+def test_a_retry_tells_the_model_why_its_reply_was_rejected(monkeypatch, call, good):
+    """agent-projects-p45y. The retry tail only asked for valid syntax, so a
+    reply rejected for its content (eleven abstractions where ten is the most)
+    came back the same on every try until the call gave up."""
+    import crawl.core.llm as llm_module
+    calls = []
+    monkeypatch.setattr(llm_module, "call_llm", lambda prompt: calls.append(prompt) or good)
+
+    def normalize(data):
+        assert len(calls) > 1, "expected at most 10 items, got 11"
+        return data
+
+    getattr(llm_module, call)(prompt="p", normalize=normalize)
+    assert "expected at most 10 items, got 11" in calls[1]
+    assert calls[0] == "p"
+
+
+def test_the_rejection_reason_in_a_retry_is_cut_short():
+    """A normalize error can quote the reply it rejected; the retry carries
+    enough to say what was wrong, not the reply back again."""
+    from crawl.core.llm import _retry_reason
+    assert len(_retry_reason(AssertionError("x" * 5000))) <= llm.RETRY_REASON_CHARS + 3

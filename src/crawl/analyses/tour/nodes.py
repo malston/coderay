@@ -410,8 +410,8 @@ class ExtractGraph(Node):
 # Step 2. Identify the abstractions
 class Analyze(Node):
     """One LLM call, parsed through yaml_call. Given the selected files whole,
-    asks for five to ten abstractions, each naming the files it lives in, and a
-    learning order. normalize() rejects an abstraction that names a file outside
+    asks for five to ten abstractions (CHAPTER_RANGE; the ceiling is enforced), each naming the
+    files it lives in, and a learning order. normalize() rejects an abstraction that names a file outside
     the selection or an order that disagrees with the list. Writes `summary`,
     `abstractions` and `order`."""
     def __init__(self):
@@ -445,6 +445,11 @@ class Analyze(Node):
                     f"{a['name']!r} files must be a list of strings: {files!r}"
                 bad = [f for f in files if f not in selected_files]
                 assert not bad, f"{a['name']!r} files not in selected_files: {bad}"
+            # One chapter per abstraction, and the estimate's worst case assumes
+            # the prompt's ceiling holds; a real run got 11 (agent-projects-p45y).
+            # The floor stays guidance: a two-file repo can honestly have three.
+            assert len(names) <= CHAPTER_RANGE[1], \
+                f"expected at most {CHAPTER_RANGE[1]} abstractions, got {len(names)}"
             return result
 
         with prompt_label("identify-abstractions"):
