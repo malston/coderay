@@ -2,7 +2,7 @@ import pytest
 
 import crawl.core.llm as llm_module
 import crawl.analyses.tour.nodes as nodes_module
-from crawl.analyses.tour.nodes import Analyze, ExtractGraph, PipelineState, Relate, SmartCrawl
+from crawl.analyses.tour.nodes import CHAPTER_RANGE, Analyze, ExtractGraph, PipelineState, Relate, SmartCrawl
 
 
 def test_pipeline_state_documents_every_key_the_nodes_use():
@@ -669,3 +669,34 @@ def test_tour_sent_records_the_patterns_a_run_used():
         "files": ["a.py"], "previewed_files": ["a.py", "b.py"], "include": ["src/**"]}
     assert tour.sent({"selected_files": ["a.py"], "previewed_files": []}) == {
         "files": ["a.py"], "previewed_files": []}
+
+
+def _abstractions_reply(n):
+    names = [f"A{i}" for i in range(n)]
+    items = "".join(f"  - name: {a}\n    description: d\n    files: []\n" for a in names)
+    order = "".join(f"  - {a}\n" for a in names)
+    return f"```yaml\nsummary: s\nabstractions:\n{items}learning_order:\n{order}```"
+
+
+def test_analyze_retries_more_abstractions_than_the_chapter_ceiling_and_says_why(monkeypatch):
+    """agent-projects-p45y. The prompt asks for 5 to 10 and a real run got 11:
+    one chapter call past the estimate's worst case. A reply over the ceiling
+    retries, and the retry tells the model what was wrong, or a model that
+    wants 11 answers 11 on every try."""
+    high = CHAPTER_RANGE[1]
+    replies = iter([_abstractions_reply(high + 1), _abstractions_reply(high)])
+    calls = []
+    monkeypatch.setattr(llm_module, "call_llm", lambda prompt: calls.append(prompt) or next(replies))
+    result = Analyze().exec(("prompt", set()))
+    assert len(result["abstractions"]) == high
+    assert len(calls) == 2
+    assert f"at most {high} abstractions, got {high + 1}" in calls[1]
+
+
+def test_analyze_accepts_fewer_abstractions_than_the_prompt_asks_for(monkeypatch):
+    """PR review. A two-file repo can honestly have three; the floor of five
+    stays guidance in the prompt, since enforcing it failed small tours."""
+    calls = []
+    monkeypatch.setattr(llm_module, "call_llm", lambda prompt: calls.append(prompt) or _abstractions_reply(3))
+    assert len(Analyze().exec(("prompt", set()))["abstractions"]) == 3
+    assert len(calls) == 1
