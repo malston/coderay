@@ -251,6 +251,22 @@ def test_fetch_history_warns_when_the_clone_is_shallow(tmp_path, capsys):
     assert "shallow" not in capsys.readouterr().out.lower()
 
 
+def test_fetch_history_warns_when_the_clone_is_partial(tmp_path, capsys):
+    """agent-projects-eae7 review. A blob:none clone runs without diffs, and
+    the run says so rather than passing for a full reading."""
+    repo = _repo(_mkdir(tmp_path / "full"), [("first", {"a.py": "1\n"}, []), ("second", {"b.py": "2\n"}, [])])
+    subprocess.run(["git", "-C", repo, "config", "uploadpack.allowFilter", "true"], check=True)
+    clone = str(tmp_path / "partial")
+    subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{repo}", clone],
+                   check=True, capture_output=True)
+    shared = {"repo_path": clone}
+    n.FetchHistory().run(shared)
+    assert shared["partial"] is True
+    assert n.PARTIAL_WARNING in capsys.readouterr().out
+    n.FetchHistory().run({"repo_path": repo})
+    assert n.PARTIAL_WARNING not in capsys.readouterr().out
+
+
 SHARED_ONE_COMMIT = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
                      "bulk_dels": [], "bulk_adds": []}
 

@@ -103,6 +103,11 @@ SHALLOW_WARNING = ("This is a shallow clone; the log is a fragment of the histor
                    "and the eras will be wrong. Unshallow it first "
                    "(git fetch --unshallow).")
 
+# agent-projects-eae7. Shared with preview(), like SHALLOW_WARNING.
+PARTIAL_WARNING = ("This is a partial clone, so no file contents are read: the eras "
+                   "and graveyard come from commit history without diffs, and a moved "
+                   "directory can read as a deletion. A full clone gives the whole reading.")
+
 NO_COMMITS = ("This checkout has no commits, so there is no history to read. "
               "Every pass here summarizes the log; over an empty one they would "
               "name eras that never happened.")
@@ -113,8 +118,8 @@ class FetchHistory(Node):
     `git log` for every commit and two `--diff-filter` passes for bulk additions
     and deletions (gitlog); exec() is the whole crawl, so preview and prompt_plan
     reuse it. Stops the run before any paid call when there are no commits, and
-    warns on a shallow clone. Writes `commits`, `commits_asc`, `bulk_adds`,
-    `bulk_dels` and `shallow`."""
+    warns on a shallow or partial clone. Writes `commits`, `commits_asc`,
+    `bulk_adds`, `bulk_dels`, `shallow` and `partial`."""
     def prep(self, shared):
         return shared["repo_path"]
 
@@ -126,6 +131,7 @@ class FetchHistory(Node):
             "bulk_adds": gl.bulk_changes(repo_path, "A", min_files=BULK_ADD_FLOOR),
             "bulk_dels": gl.bulk_changes(repo_path, "D", min_files=BULK_DEL_FLOOR),
             "shallow": gl.is_shallow(repo_path),
+            "partial": gl.is_partial_clone(repo_path),
         }
 
     def post(self, shared, prep_res, exec_res):
@@ -142,6 +148,8 @@ class FetchHistory(Node):
               f"{len(exec_res['bulk_adds'])} bulk adds, {len(exec_res['bulk_dels'])} bulk deletions")
         if exec_res["shallow"]:
             print(f"  WARNING: {SHALLOW_WARNING}")
+        if exec_res["partial"]:
+            print(f"  WARNING: {PARTIAL_WARNING}")
 
 
 _YEAR_MONTH = re.compile(r"\d{4}-\d{2}")

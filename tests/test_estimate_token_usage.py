@@ -283,6 +283,21 @@ def test_git_history_warns_that_a_shallow_clones_commit_count_is_a_fragment(tmp_
     assert any("shallow" in note for note in result["notes"])
 
 
+def test_git_history_says_a_partial_clone_is_read_without_diffs(tmp_path):
+    """agent-projects-eae7 review. A blob:none clone is read without diffs; the
+    preview says so beside the counts, as the run does."""
+    from crawl.analyses.git_history.nodes import PARTIAL_WARNING
+    origin = _repo(tmp_path)
+    subprocess.run(["git", "-C", str(origin), "config", "uploadpack.allowFilter", "true"], check=True)
+    partial = tmp_path / "partial"
+    subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{origin}", str(partial)],
+                   check=True, capture_output=True)
+
+    result = ANALYSES["git-history"].preview(_parser_for("git-history").parse_args([str(partial)]))
+
+    assert PARTIAL_WARNING in result["notes"]
+
+
 def test_preview_reports_zero_rather_than_aborting_on_an_empty_repo(tmp_path):
     """A real run raises SystemExit when a crawl finds nothing, because three paid
     passes over nothing would invent an answer. A preview has nothing to protect:

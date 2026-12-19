@@ -11,16 +11,16 @@ else here is the compression the three prompts need:
                 sampled across its arc (`era_commits`, `landmarks`, `show_diff`).
   - graveyard   wants the full diff of one bulk deletion (`show_diff`).
 
-Everything reads git through `subprocess`; nothing here calls an LLM.
+Everything reads git through `crawl.core.gitcmd`; nothing here calls an LLM.
 """
 import os
 import posixpath
 import re
-import subprocess
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 from crawl.core import credential_named
+from crawl.core import gitcmd
 
 # coderay-q2r.35. The record separator is NUL: git refuses it in a commit
 # message and no filesystem stores it in a path, so a hostile subject cannot
@@ -65,17 +65,39 @@ def has_commits(repo_path):
     asks this first. A repository git cannot read at all is a different
     problem and is left to fail loudly in the log call below, rather than
     passing for a repo whose history is simply empty."""
-    return subprocess.run(["git", "-C", repo_path, "rev-parse", "--verify", "--quiet", "HEAD"],
-                          capture_output=True).returncode != _UNBORN_HEAD
+    return gitcmd.run(repo_path, "rev-parse", "--verify", "--quiet", "HEAD",
+                      capture_output=True).returncode != _UNBORN_HEAD
+
+
+# What show_diff returns on a partial clone in place of a diff.
+PARTIAL_CLONE_DIFF = ("[diff not read: this is a partial clone, and reading a file's "
+                      "contents would fetch it from the clone's remote]")
+
+
+def is_partial_clone(repo_path):
+    """True for a partial clone (`--filter=blob:none` and the like), which
+    fetches a missing blob from its promisor remote when a command needs one.
+    That fetch runs remote.<name>.uploadpack from the target's own config,
+    and GIT_NO_LAZY_FETCH stops it only on git 2.45 and later, so nothing here
+    asks for a blob on one (agent-projects-eae7). git marks one with
+    remote.<name>.promisor, or extensions.partialClone before git 2.27-ish."""
+    probe = gitcmd.run(repo_path, "config", "--get-regexp",
+                       r"^(remote\..*\.promisor|extensions\.partialclone)$",
+                       capture_output=True, text=True, errors="replace")
+    return any(line.partition(" ")[2].strip().lower() != "false"
+               for line in probe.stdout.splitlines())
 
 
 def git_log_commits(repo_path):
-    """One dict per commit: hash, month, author, subject, files."""
+    """One dict per commit: hash, month, author, subject, files.
+
+    Rename detection compares blob contents, so a partial clone's log runs
+    with `--no-renames`: a moved file lists its old path as well as its new."""
     if not has_commits(repo_path):
         return []
-    raw = subprocess.check_output(
-        ["git", "-C", repo_path, "log",
-         f"--pretty=format:%x00%H|%at|%an|%s", "--name-only"],
+    renames = ["--no-renames"] if is_partial_clone(repo_path) else []
+    raw = gitcmd.output(
+        repo_path, "log", *renames, f"--pretty=format:%x00%H|%at|%an|%s", "--name-only",
         text=True, errors="replace",
     )
     commits = []
@@ -126,9 +148,9 @@ def bulk_changes(repo_path, status, min_files=10):
     """
     if not has_commits(repo_path):
         return []
-    raw = subprocess.check_output(
-        ["git", "-C", repo_path, "log", "--no-renames", f"--diff-filter={status}",
-         "--name-only", f"--pretty=format:%x00%H|%at|%an|%s"],
+    raw = gitcmd.output(
+        repo_path, "log", "--no-renames", f"--diff-filter={status}",
+        "--name-only", f"--pretty=format:%x00%H|%at|%an|%s",
         text=True, errors="replace",
     )
     out = []
@@ -329,9 +351,13 @@ def show_diff(repo_path, commit_hash, max_chars=4000, stat=True):
     The patch body is filtered before truncation, so a credential-bearing file
     never reaches the caller regardless of where the cut lands.
     """
-    cmd = ["git", "-C", repo_path, "show", "-p", "--no-color", *(["--stat"] if stat else []),
-           "--end-of-options", f"{commit_hash}^{{commit}}"]
-    raw = redact_secret_files(subprocess.check_output(cmd, text=True, errors="replace"))
+    # --no-textconv: a .gitattributes driver whose command the target's own
+    # .git/config names would otherwise run for every diff read (agent-projects-eae7).
+    if is_partial_clone(repo_path):
+        return PARTIAL_CLONE_DIFF
+    raw = redact_secret_files(gitcmd.output(
+        repo_path, "show", "-p", "--no-color", "--no-textconv", *(["--stat"] if stat else []),
+        "--end-of-options", f"{commit_hash}^{{commit}}", text=True, errors="replace"))
     if len(raw) > max_chars:
         raw = raw[:max_chars] + "\n... [diff truncated]"
     return raw
@@ -361,9 +387,11 @@ def is_pure_rename(repo_path, commit_hash, diff_filter):
     commit's (multiple base diffs, not one), so `is_pure_rename` must not be
     pointed at one without reviewing that difference first.
     """
-    raw = subprocess.check_output(
-        ["git", "-C", repo_path, "show", "-M", f"--diff-filter={diff_filter}", "--name-only",
-         "--pretty=format:", "--end-of-options", f"{commit_hash}^{{commit}}"],
+    if is_partial_clone(repo_path):
+        return False    # -M reads blob contents; without them a move reads as a real change
+    raw = gitcmd.output(
+        repo_path, "show", "-M", f"--diff-filter={diff_filter}", "--name-only",
+        "--pretty=format:", "--end-of-options", f"{commit_hash}^{{commit}}",
         text=True, errors="replace",
     )
     return not raw.strip()
@@ -376,8 +404,8 @@ def repo_root(repo_path):
     would otherwise be analyzed as its parent, under the wrong name, and the
     parent's full history would go to the model (coderay-q2r.38).
     """
-    probe = subprocess.run(["git", "-C", repo_path, "rev-parse", "--show-toplevel"],
-                           capture_output=True, text=True)
+    probe = gitcmd.run(repo_path, "rev-parse", "--show-toplevel",
+                       capture_output=True, text=True)
     if probe.returncode != 0:
         raise SystemExit(f"{repo_path}: {probe.stderr.strip() or 'not a git repository'}")
     top = probe.stdout.strip()
@@ -391,6 +419,5 @@ def repo_root(repo_path):
 
 def is_shallow(repo_path):
     """True for a --depth clone, whose log is a fragment of the history (coderay-q2r.38)."""
-    return subprocess.check_output(
-        ["git", "-C", repo_path, "rev-parse", "--is-shallow-repository"],
-        text=True).strip() == "true"
+    return gitcmd.output(repo_path, "rev-parse", "--is-shallow-repository",
+                         text=True).strip() == "true"

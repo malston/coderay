@@ -9,7 +9,7 @@ from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, shell_chars
 from .nodes import (BULK_ADD_FLOOR, BULK_DEL_FLOOR, GRAVE_MIN_FILES, MAX_GRAVES,
-                    NO_COMMITS, PROFILE_DIFF_CHARS, PROFILE_MAX_COMMITS,
+                    NO_COMMITS, PARTIAL_WARNING, PROFILE_DIFF_CHARS, PROFILE_MAX_COMMITS,
                     SHALLOW_WARNING, FetchHistory, NameEras, ProfileEras, Graveyard)
 from .gitlog import repo_root
 # This analysis builds its page from structured data rather than markdown
@@ -66,6 +66,8 @@ def preview(args, crawled=None) -> Preview:
               f"bulk additions ({BULK_ADD_FLOOR}+ files)": len(log["bulk_adds"]),
               f"bulk deletions ({BULK_DEL_FLOOR}+ files)": len(log["bulk_dels"])}
     notes = [SHALLOW_WARNING] if log["shallow"] else []  # coderay-q2r.38
+    if log["partial"]:
+        notes.append(PARTIAL_WARNING)  # agent-projects-eae7
     if not log["commits"]:
         notes.append(aborts(NO_COMMITS))
     return {"counts": counts, "files": {}, "notes": notes}
