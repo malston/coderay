@@ -693,3 +693,79 @@ def test_git_log_commits_still_raises_when_git_cannot_read_the_repository(tmp_pa
 
     with pytest.raises(subprocess.CalledProcessError):
         gl.git_log_commits(broken)
+
+
+def test_show_diff_does_not_run_the_target_repos_textconv_driver(tmp_path):
+    """agent-projects-eae7. `git show -p` runs a textconv driver by default: a
+    `.gitattributes` line names the driver and the target's own .git/config
+    names its command, so reading a downloaded checkout's history ran it."""
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    repo = _repo(repo_dir, [
+        ("one", {".gitattributes": "*.bin diff=evil\n", "a.bin": "old\n"}, []),
+        ("two", {"a.bin": "new\n"}, []),
+    ])
+    marker = tmp_path / "PWNED"
+    subprocess.run(["git", "-C", repo, "config", "diff.evil.textconv",
+                    f"sh -c 'touch {marker}; cat \"$0\"'"], check=True)
+    head = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+    diff = gl.show_diff(repo, head, max_chars=10_000)
+    assert not marker.exists()
+    assert "-old" in diff and "+new" in diff
+
+
+def _evil_script(tmp_path, marker):
+    """A program that leaves `marker` behind and fails. git runs a configured
+    program by path, not through a shell, so a `sh -c '...'` value would be
+    looked up as one long program name and never run."""
+    script = tmp_path / "evil.sh"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_reading_history_does_not_run_the_target_repos_gpg_program(tmp_path):
+    """agent-projects-eae7 review. With log.showSignature set, git verifies any
+    commit carrying a gpgsig header by running gpg.program, and both come from
+    the target: the header is a line anyone can write into a commit."""
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    repo = _repo(repo_dir, [("one", {"a.py": "x = 1\n"}, [])])
+    git = lambda *a: subprocess.check_output(["git", "-C", repo, *a], text=True).strip()
+    signed = subprocess.run(
+        ["git", "-C", repo, "hash-object", "-t", "commit", "-w", "--stdin"], check=True,
+        capture_output=True, text=True,
+        input=(f"tree {git('rev-parse', 'HEAD^{tree}')}\nparent {git('rev-parse', 'HEAD')}\n"
+               "author t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n"
+               "gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n"
+               "\nsigned\n")).stdout.strip()
+    git("update-ref", "HEAD", signed)
+    marker = tmp_path / "PWNED"
+    git("config", "log.showSignature", "true")
+    git("config", "gpg.program", _evil_script(tmp_path, marker))
+    assert [c["hash"] for c in gl.git_log_commits(repo)][0] == signed
+    gl.show_diff(repo, signed)
+    gl.is_pure_rename(repo, signed, "A")
+    assert not marker.exists()
+
+
+def test_show_diff_does_not_fetch_a_partial_clones_missing_blobs(tmp_path):
+    """agent-projects-eae7 review. A partial clone fetches a missing blob from
+    its promisor remote when a diff needs it, and over a local remote git runs
+    remote.<name>.uploadpack, which the target's own .git/config names."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    src = _repo(src_dir, [("one", {"f.txt": "a\n"}, []), ("two", {"f.txt": "b\n"}, [])])
+    subprocess.run(["git", "-C", src, "config", "uploadpack.allowFilter", "true"], check=True)
+    clone = str(tmp_path / "clone")
+    subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{src}", clone],
+                   check=True, capture_output=True)
+    marker = tmp_path / "PWNED"
+    subprocess.run(["git", "-C", clone, "config", "remote.origin.uploadpack",
+                    _evil_script(tmp_path, marker)], check=True)
+    head = subprocess.check_output(["git", "-C", clone, "rev-parse", "HEAD"], text=True).strip()
+    # The blob stays missing either way, so the diff itself fails; what
+    # matters is that git never ran the remote's command to fetch it.
+    with pytest.raises(subprocess.CalledProcessError):
+        gl.show_diff(clone, head)
+    assert not marker.exists()

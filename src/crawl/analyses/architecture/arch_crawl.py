@@ -22,6 +22,7 @@ import subprocess
 import tomllib
 
 from crawl.core import DEFAULT_SKIP_DIR, readable, walk
+from crawl.core import gitcmd
 from crawl.core.gosrc import module_path
 from crawl.core.redact import Counts, redact_config_and_secrets
 
@@ -398,9 +399,9 @@ def _git_grep(repo, pattern, pathspecs):
     the output (empty on no match), unavailable a fixed phrase when the grep
     could not run; git's own message never travels."""
     try:
-        raw = subprocess.check_output(["git", "-C", repo, "grep", "-nE", pattern, "--", *pathspecs],
-                                      text=True, errors="replace", stderr=subprocess.PIPE,
-                                      timeout=SDK_GREP_TIMEOUT)
+        raw = gitcmd.output(repo, "grep", "-nE", pattern, "--", *pathspecs,
+                            text=True, errors="replace", stderr=subprocess.PIPE,
+                            timeout=SDK_GREP_TIMEOUT)
     except subprocess.TimeoutExpired:
         return "", "git grep timed out"
     except subprocess.CalledProcessError as e:
@@ -432,9 +433,9 @@ def _sdk_grep(repo, max_lines=SDK_GREP_MAX_LINES):
     can tell "these are all the imports" from "there are more, not shown"
     (coderay-5wu.7)."""
     try:
-        top = subprocess.check_output(["git", "-C", repo, "rev-parse", "--show-toplevel"],
-                                      text=True, errors="replace", stderr=subprocess.PIPE,
-                                      timeout=SDK_GREP_TIMEOUT).strip()
+        top = gitcmd.output(repo, "rev-parse", "--show-toplevel",
+                            text=True, errors="replace", stderr=subprocess.PIPE,
+                            timeout=SDK_GREP_TIMEOUT).strip()
     except FileNotFoundError:
         return "", "git is not installed", False
     except OSError as e:

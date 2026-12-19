@@ -1930,3 +1930,19 @@ def test_a_file_another_bucket_already_holds_is_not_bundled_twice(tmp_path):
     assert "GATEWAY / PLATFORM CONFIG: infra/next.config.js" in bundle
     assert "INFRASTRUCTURE-AS-CODE (Pulumi): infra/next.config.js" not in bundle
     assert stats["config_files"] == 3
+
+
+def test_sdk_grep_does_not_run_the_target_repos_fsmonitor_hook(tmp_path):
+    """agent-projects-eae7. `git grep` over the working tree runs
+    core.fsmonitor from the target's own .git/config, so architecture on a
+    downloaded checkout ran whatever command that config named."""
+    import subprocess
+    repo_dir = tmp_path / "repo"
+    repo = _repo(repo_dir, {"docker-compose.yml": "services: {}\n",
+                            "a.ts": 'import Stripe from "stripe";\n'})
+    _commit_all(repo)
+    marker = tmp_path / "PWNED"
+    subprocess.run(["git", "-C", repo, "config", "core.fsmonitor", f"touch {marker}; echo"], check=True)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert not marker.exists()
+    assert why is None and lines == "a.ts:1: stripe"
