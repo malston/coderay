@@ -749,23 +749,45 @@ def test_reading_history_does_not_run_the_target_repos_gpg_program(tmp_path):
     assert not marker.exists()
 
 
-def test_show_diff_does_not_fetch_a_partial_clones_missing_blobs(tmp_path):
-    """agent-projects-eae7 review. A partial clone fetches a missing blob from
-    its promisor remote when a diff needs it, and over a local remote git runs
-    remote.<name>.uploadpack, which the target's own .git/config names."""
+def _partial_clone(tmp_path, marker):
+    """A blob:none clone whose history renames and edits a file, with its
+    promisor remote's uploadpack pointed at a script that leaves `marker`."""
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    src = _repo(src_dir, [("one", {"f.txt": "a\n"}, []), ("two", {"f.txt": "b\n"}, [])])
+    lines = "".join(f"{i}\n" for i in range(200))
+    src = _repo(src_dir, [("one", {"a.txt": lines}, []),
+                          ("rename and edit", {"b.txt": lines + "extra\n"}, ["a.txt"])])
     subprocess.run(["git", "-C", src, "config", "uploadpack.allowFilter", "true"], check=True)
     clone = str(tmp_path / "clone")
     subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{src}", clone],
                    check=True, capture_output=True)
-    marker = tmp_path / "PWNED"
     subprocess.run(["git", "-C", clone, "config", "remote.origin.uploadpack",
                     _evil_script(tmp_path, marker)], check=True)
+    return clone
+
+
+@pytest.mark.parametrize("lazy_fetch_env", [True, False], ids=["git>=2.45", "older git"])
+def test_history_reads_a_partial_clone_without_fetching_a_blob(tmp_path, monkeypatch, lazy_fetch_env):
+    """agent-projects-eae7 review. A partial clone fetches a missing blob from
+    its promisor remote, running remote.<name>.uploadpack from the target's own
+    config. GIT_NO_LAZY_FETCH stops that only on git 2.45 and later, so the
+    history reader must not ask for a blob there at all: the log skips rename
+    detection, diffs become a note, and a rename cannot be told from a change."""
+    from crawl.core import gitcmd
+    if not lazy_fetch_env:   # what git before 2.45 does with the variable: nothing
+        monkeypatch.setattr(gitcmd, "_env", lambda: dict(os.environ))
+    marker = tmp_path / "PWNED"
+    clone = _partial_clone(tmp_path, marker)
     head = subprocess.check_output(["git", "-C", clone, "rev-parse", "HEAD"], text=True).strip()
-    # The blob stays missing either way, so the diff itself fails; what
-    # matters is that git never ran the remote's command to fetch it.
-    with pytest.raises(subprocess.CalledProcessError):
-        gl.show_diff(clone, head)
+
+    assert gl.is_partial_clone(clone) is True
+    commits = gl.git_log_commits(clone)
+    assert [c["subject"] for c in commits] == ["rename and edit", "one"]
+    assert gl.show_diff(clone, head) == gl.PARTIAL_CLONE_DIFF
+    assert gl.is_pure_rename(clone, head, "D") is False
     assert not marker.exists()
+
+
+def test_a_full_clone_is_not_a_partial_clone(tmp_path):
+    repo = _repo(tmp_path, [("one", {"a.txt": "x\n"}, [])])
+    assert gl.is_partial_clone(repo) is False

@@ -69,12 +69,35 @@ def has_commits(repo_path):
                       capture_output=True).returncode != _UNBORN_HEAD
 
 
+# What show_diff returns on a partial clone in place of a diff.
+PARTIAL_CLONE_DIFF = ("[diff not read: this is a partial clone, and reading a file's "
+                      "contents would fetch it from the clone's remote]")
+
+
+def is_partial_clone(repo_path):
+    """True for a partial clone (`--filter=blob:none` and the like), which
+    fetches a missing blob from its promisor remote when a command needs one.
+    That fetch runs remote.<name>.uploadpack from the target's own config,
+    and GIT_NO_LAZY_FETCH stops it only on git 2.45 and later, so nothing here
+    asks for a blob on one (agent-projects-eae7). git marks one with
+    remote.<name>.promisor, or extensions.partialClone before git 2.27-ish."""
+    probe = gitcmd.run(repo_path, "config", "--get-regexp",
+                       r"^(remote\..*\.promisor|extensions\.partialclone)$",
+                       capture_output=True, text=True, errors="replace")
+    return any(line.partition(" ")[2].strip().lower() != "false"
+               for line in probe.stdout.splitlines())
+
+
 def git_log_commits(repo_path):
-    """One dict per commit: hash, month, author, subject, files."""
+    """One dict per commit: hash, month, author, subject, files.
+
+    Rename detection compares blob contents, so a partial clone's log runs
+    with `--no-renames`: a moved file lists its old path as well as its new."""
     if not has_commits(repo_path):
         return []
+    renames = ["--no-renames"] if is_partial_clone(repo_path) else []
     raw = gitcmd.output(
-        repo_path, "log", f"--pretty=format:%x00%H|%at|%an|%s", "--name-only",
+        repo_path, "log", *renames, f"--pretty=format:%x00%H|%at|%an|%s", "--name-only",
         text=True, errors="replace",
     )
     commits = []
@@ -330,6 +353,8 @@ def show_diff(repo_path, commit_hash, max_chars=4000, stat=True):
     """
     # --no-textconv: a .gitattributes driver whose command the target's own
     # .git/config names would otherwise run for every diff read (agent-projects-eae7).
+    if is_partial_clone(repo_path):
+        return PARTIAL_CLONE_DIFF
     raw = redact_secret_files(gitcmd.output(
         repo_path, "show", "-p", "--no-color", "--no-textconv", *(["--stat"] if stat else []),
         "--end-of-options", f"{commit_hash}^{{commit}}", text=True, errors="replace"))
@@ -362,6 +387,8 @@ def is_pure_rename(repo_path, commit_hash, diff_filter):
     commit's (multiple base diffs, not one), so `is_pure_rename` must not be
     pointed at one without reviewing that difference first.
     """
+    if is_partial_clone(repo_path):
+        return False    # -M reads blob contents; without them a move reads as a real change
     raw = gitcmd.output(
         repo_path, "show", "-M", f"--diff-filter={diff_filter}", "--name-only",
         "--pretty=format:", "--end-of-options", f"{commit_hash}^{{commit}}",
