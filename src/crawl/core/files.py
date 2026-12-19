@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 import pathspec
 
+from crawl.core import gitcmd
 from crawl.core.redact import redact_for_path
 
 
@@ -301,13 +302,11 @@ def _ls_ignored(root, *args):
     listed, whatever .gitignore says, because git does not ignore what it
     already tracks."""
     try:
-        listed = subprocess.run(
-            # core.fsmonitor names a command git runs while it lists untracked
-            # files, and the target's own .git/config can set it: crawling a
-            # downloaded checkout would run its command (PR review).
-            ["git", "-c", "core.fsmonitor=false", "-C", root, "ls-files", "-z",
-             "--others", "--ignored", "--exclude-standard", *args],
-            capture_output=True, timeout=GIT_IGNORE_TIMEOUT)
+        # Through gitcmd: `ls-files --others` runs the target's own
+        # core.fsmonitor while it lists untracked files (PR 200 review).
+        listed = gitcmd.run(root, "ls-files", "-z", "--others", "--ignored",
+                            "--exclude-standard", *args,
+                            capture_output=True, timeout=GIT_IGNORE_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if listed.returncode != 0:
