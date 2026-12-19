@@ -19,7 +19,3 @@ Bad: "It's a scheduling platform leveraging modern web technologies for seamless
 Good: "It's Notion, but built around a local database that lives on your laptop, so it works on a plane and your data never leaves your machine". You could rebuild this from the description. After reading it you're halfway there.
 
 Respond with the single sentence. Nothing else. No fences, no commentary.
-
-Codebase:
-
-{codebase}

@@ -17,8 +17,8 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import (DETERMINISTIC_FAILURES, Counts, call_llm, prompt_label,
-                        read_prompt, fill, yaml_call)
+from crawl.core import (DETERMINISTIC_FAILURES, Counts, bundle_first, call_llm,
+                        prompt_label, read_prompt, fill, yaml_call)
 from crawl.core.render import printable
 from . import routes_find as rf
 
@@ -106,7 +106,7 @@ class ApiMenu(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return fill(load_prompt("api-menu.md"), routes=shared["routes"])
+        return bundle_first(shared["routes"], load_prompt("api-menu.md"))
 
     def exec(self, prompt):
         with prompt_label("api-menu"):
@@ -135,8 +135,7 @@ class TraceActions(Node):
 
     def prep(self, shared):
         groups = "\n".join(shared["group_names"]) or shared.get("groups_md", "")[:4000]
-        return fill(load_prompt("trace-action.md"),
-                    routes=shared["routes"], groups=groups)
+        return bundle_first(shared["routes"], fill(load_prompt("trace-action.md"), groups=groups))
 
     def exec(self, prompt):
         with prompt_label("trace-action"):
@@ -149,8 +148,8 @@ class TraceActions(Node):
         print(f"  Flows: {exec_res.count(chr(35) + '##')} actions traced")
 
 
-_PICK_PROMPT = """From this API surface and its feature menu, pick the SINGLE most
-illustrative endpoint to draw as a sequence diagram: one that fans out to several
+_PICK_PROMPT = """From the API surface above (the route files in `<untrusted_codebase>`) and
+its feature menu, pick the SINGLE most illustrative endpoint to draw as a sequence diagram: one that fans out to several
 services (a database write plus external calls), not a simple read.
 
 Return YAML in a ```yaml fence:
@@ -164,9 +163,6 @@ files:                              # repo-relative source paths whose code show
 
 Feature menu:
 {menu}
-
-API surface (route files):
-{routes}
 """
 
 
@@ -201,7 +197,7 @@ def _pick_endpoint(menu, routes):
         return endpoint, paths
 
     with prompt_label("endpoint-pick"):
-        return yaml_call(fill(_PICK_PROMPT, menu=menu, routes=routes), normalize)
+        return yaml_call(bundle_first(routes, fill(_PICK_PROMPT, menu=menu)), normalize)
 
 
 class EndpointSequence(Node):
@@ -293,9 +289,9 @@ class EndpointSequence(Node):
                 fallback = big if resolved else None
 
         # Step 2 — draw the diagram from the handler source.
-        prompt = fill(load_prompt("endpoint-sequence.md"),
-                      routes=ctx["routes"][:ROUTES_CAP], flow=ctx["flow"],
-                      handler_source=handler_source or "(handler source unavailable)")
+        prompt = bundle_first(ctx["routes"][:ROUTES_CAP], fill(
+            load_prompt("endpoint-sequence.md"), flow=ctx["flow"],
+            handler_source=handler_source or "(handler source unavailable)"))
         with prompt_label("endpoint-sequence"):
             md = call_llm(prompt).strip()
         assert "```mermaid" in md or "sequenceDiagram" in md, "no sequence diagram produced"

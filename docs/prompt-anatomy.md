@@ -188,10 +188,16 @@ prompt asks for 5 to 10. `CHAPTER_RANGE` in `tour/nodes.py` holds that range,
 and `tests/test_call_bounds.py` fails with the constant named if the prompt is
 reworded out from under it.
 
-`write-chapter.md` is the only template in the codebase carrying a cache
-breakpoint. Everything before the marker is the stable prefix the provider
-caches across the chapter calls, so repeated chapters cost less than the raw
-character count suggests.
+No template carries the bundle or a cache breakpoint itself. The node hands
+the template and the bundle to `crawl.core.bundle_first`, which puts the bundle
+first inside an untrusted-data boundary, then the breakpoint, then the template.
+Every prompt an analysis sends over one bundle therefore shares one prefix, and
+the provider caches it on the first call and reads it back on the rest: in
+tour, `identify-abstractions.md`, `analyze-relationships.md` and every chapter
+read the same entry. The same holds in backend, architecture, interfaces,
+schema and product-intent. So the later calls cost less than the raw character
+count suggests (agent-projects-p24x). The shell figures in these tables
+predate that change and leave out the boundary, about 265 characters a call.
 
 ## backend
 

@@ -308,14 +308,15 @@ def call_llm(prompt: str) -> str:
     model = _model_for(provider)
     max_out = max_output_tokens()
 
-    # The real breakpoint is the last occurrence of the marker in the
-    # *template* -- but write-chapter.md's volatile suffix includes
-    # {prev_chapters}, LLM-generated text derived from untrusted repo
-    # content. If a planted marker ever got echoed into a chapter, it would
-    # land after the real breakpoint and rpartition would split there
-    # instead, degrading to a cache miss at best and an empty content block
-    # at worst. Require both sides non-empty so a pathological split like
-    # that is ignored rather than sent to the provider.
+    # The real breakpoint is the one bundle_first places after the bundle, so
+    # a marker planted in the bundle sits before it and rpartition passes it
+    # by. The task after it can still carry LLM output derived from untrusted
+    # repo content ({prev_chapters}, the inventory, the feature menu). If a
+    # planted marker ever got echoed there, it would land after the real
+    # breakpoint and rpartition would split there instead, degrading to a
+    # cache miss at best and an empty content block at worst. Require both
+    # sides non-empty so a pathological split like that is ignored rather
+    # than sent to the provider.
     prefix, sep, suffix = prompt.rpartition(CACHE_BREAKPOINT)
     if sep and not (prefix and suffix):
         prefix, sep, suffix = "", "", prompt

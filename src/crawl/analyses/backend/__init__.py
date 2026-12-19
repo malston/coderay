@@ -208,7 +208,7 @@ def prompt_plan(args, crawled):
     from .nodes import PROMPTS_DIR
     bundle, _stats = crawled
     body = len(bundle)
-    return [Prompt(t, shell_chars(PROMPTS_DIR, t, ("codebase",)), body, (1, 1))
+    return [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1))
             for t in ("pipeline.md", "layer-code.md", "trace.md")] + [overview_prompt()]
 
 

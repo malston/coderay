@@ -15,6 +15,7 @@ from .call_llm import (  # noqa: F401
     resolve_provider_and_model,
 )
 from .llm import (  # noqa: F401
+    bundle_first,
     house_style,
     read_prompt,
     fill,

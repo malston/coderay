@@ -8,7 +8,7 @@ from importlib import resources
 
 import yaml
 
-from .call_llm import call_llm
+from .call_llm import CACHE_BREAKPOINT, call_llm
 from .text import printable
 
 HOUSE_STYLE_SLOT = "{house_style}"
@@ -47,6 +47,19 @@ def read_prompt(prompts_dir, name):
     if HOUSE_STYLE_SLOT in template:
         template = template.replace(HOUSE_STYLE_SLOT, house_style())
     return template
+
+
+def bundle_first(bundle, task):
+    """A prompt that leads with the repository text, then a cache breakpoint,
+    then the task (agent-projects-p24x).
+
+    Every call an analysis makes over the same bundle then shares one prefix,
+    so the provider caches the bundle on the first call and reads it back on
+    the rest. Anthropic's long-context guidance puts long documents above the
+    query anyway. The bundle is joined in, never filled: it is repository
+    text, and a `{slot}` inside it is a literal."""
+    head, _, tail = _core_prompt("untrusted-bundle.md").partition("{bundle}")
+    return f"{head}{bundle}{tail}\n\n{CACHE_BREAKPOINT}\n\n{task}"
 
 
 def fill(template, **kwargs):

@@ -8,10 +8,10 @@ long-running program and the connections between them.
 
 ## Input
 
-The architecture bundle — config files, env var names,
-dependency manifests, integration directories, and the SDK
-import lines that prove a connection is live:
-{codebase}
+The architecture bundle in `<untrusted_codebase>` above: config
+files, env var names, dependency manifests, integration
+directories, and the SDK import lines that prove a connection
+is live.
 
 ## Scaffold
 

@@ -27,8 +27,8 @@ from typing import TypedDict
 
 from pocketflow import Node, BatchNode
 
-from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, call_llm, fill,
-                        list_files, prompt_label, read_prompt, safe_read, yaml_call)
+from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, bundle_first, call_llm,
+                        fill, list_files, prompt_label, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.preview import PATH_LIMIT
@@ -420,10 +420,10 @@ class Analyze(Node):
     def prep(self, shared: PipelineState):
         selected = shared["selected_files"]
         files_list = "\n".join(f"- {f}" for f in selected)
-        prompt = fill(
+        prompt = bundle_first(shared["codebase"], fill(
             read_prompt(PROMPTS_DIR, "identify-abstractions.md"),
-            codebase=shared["codebase"], selected_files=files_list,
-        )
+            selected_files=files_list,
+        ))
         return prompt, set(selected)
 
     def exec(self, inputs):
@@ -475,10 +475,10 @@ class Relate(Node):
         listing = "\n".join(
             f"- {a['name']}: {a['description'].strip()}" for a in shared["abstractions"]
         )
-        prompt = fill(
+        prompt = bundle_first(shared["codebase"], fill(
             read_prompt(PROMPTS_DIR, "analyze-relationships.md"),
-            abstractions=listing, codebase=shared["codebase"],
-        )
+            abstractions=listing,
+        ))
         return prompt, shared["abstractions"], shared.get("symbol_graph", [])
 
     def exec(self, inputs):
@@ -550,7 +550,7 @@ class WriteChapters(Node):
             print(f"  Chapter {i+1}/{total}: {printable(name, 80)}")
             recent = prev_chapters[-window:] if window else prev_chapters
             prev = "\n\n---\n\n".join(recent) if recent else "(This is the first chapter.)"
-            prompt = fill(
+            prompt = bundle_first(ctx["codebase"], fill(
                 read_prompt(PROMPTS_DIR, "write-chapter.md"),
                 name=name,
                 description=ctx["by_name"][name]["description"],
@@ -558,9 +558,8 @@ class WriteChapters(Node):
                 total=total,
                 prev_chapters=prev,
                 chapter_list=ctx["chapter_list"],
-                codebase=ctx["codebase"],
                 instructions=ctx["instructions"],
-            )
+            ))
             try:
                 with prompt_label("write-chapter"):
                     content = call_llm(prompt)

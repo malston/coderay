@@ -15,7 +15,3 @@ Bad: "Users struggle with fragmented data across multiple analytics platforms."
 Good: "You're debugging why signups dropped, but your analytics are in Mixpanel, your errors are in Sentry, and your feature flags are in LaunchDarkly. Your real competitor isn't another dashboard, it's Alt-Tab."
 
 Respond as plain prose, no fences, no JSON.
-
-Codebase:
-
-{codebase}

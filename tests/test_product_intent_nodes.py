@@ -175,7 +175,9 @@ def test_surprises_retries_an_item_missing_a_key(monkeypatch):
 @pytest.mark.parametrize("name", ["pain-scene.md", "variant-sentence.md",
                                   "competitive-positioning.md", "surprises-and-absences.md"])
 def test_every_prompt_loads(name):
-    assert "{codebase}" in n.load_prompt(name)
+    text = n.load_prompt(name)
+    assert text.strip()
+    assert "{codebase}" not in text
 
 
 def test_bundle_counts_the_files_it_could_not_read(tmp_path, capsys):

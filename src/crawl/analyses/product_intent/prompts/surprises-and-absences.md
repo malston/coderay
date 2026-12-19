@@ -55,7 +55,3 @@ absent:
     evidence: "..."
     tradeoff: "..."
 ```
-
-Codebase:
-
-{codebase}

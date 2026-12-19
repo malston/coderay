@@ -7,8 +7,8 @@ it warm and concrete.
 {house_style}
 
 ## Input
-The crawled source files, grouped by layer:
-{codebase}
+The crawled source files in `<untrusted_codebase>` above,
+grouped by layer.
 
 ## Scaffold
 For each of the six layers (Route → Middleware → Handler →

@@ -66,7 +66,3 @@ Good verdicts are short, scannable, and obviously good or bad:
 - `One file` / `Many files` / `Whole framework`
 
 Bad verdicts ("Full opinionated configuration through CLI dial", "Strict minimalism with hackable internals") just repeat the detail. The verdict should be obvious at a glance.
-
-Codebase:
-
-{codebase}

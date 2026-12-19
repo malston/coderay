@@ -7,8 +7,8 @@ like walking a new teammate through it.
 {house_style}
 
 ## Input
-The crawled schema, and the core tables from the tour:
-{schema}
+The crawled schema in `<untrusted_codebase>` above, and the
+core tables from the tour:
 
 Core tables: {table_list}
 

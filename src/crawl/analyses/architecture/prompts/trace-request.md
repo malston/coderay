@@ -7,9 +7,8 @@ step. Keep it warm and concrete.
 {house_style}
 
 ## Input
-The architecture bundle, and the node inventory from the
-first prompt:
-{codebase}
+The architecture bundle in `<untrusted_codebase>` above, and
+the node inventory from the first prompt:
 
 Node inventory: {inventory}
 

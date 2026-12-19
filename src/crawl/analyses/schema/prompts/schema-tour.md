@@ -7,8 +7,8 @@ not a reference doc.
 {house_style}
 
 ## Input
-The crawled schema (every table, column, and relation):
-{schema}
+The crawled schema in `<untrusted_codebase>` above (every
+table, column, and relation).
 
 ## Scaffold
 Walk the schema as a story, in the order a new developer

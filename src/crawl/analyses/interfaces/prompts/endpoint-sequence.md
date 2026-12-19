@@ -7,9 +7,8 @@ back. Keep it friendly enough that a beginner follows it.
 {house_style}
 
 ## Input
-The route definition, the flow it belongs to, and the
-handler's source code:
-{routes}
+The route definitions in `<untrusted_codebase>` above, the
+flow it belongs to, and the handler's source code:
 
 The flow it belongs to: {flow}
 
