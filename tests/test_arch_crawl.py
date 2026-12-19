@@ -517,8 +517,7 @@ def test_sdk_grep_reports_when_the_line_cap_was_hit(tmp_path):
 def test_sdk_grep_finds_python_imports_of_a_listed_sdk(tmp_path):
     """agent-projects-toxr. `*.py` is in the grep's pathspec, but both import
     alternatives are JavaScript syntax (`import x from '...'`, `require('...')`),
-    so neither Python form can match. boto3 and openai are both in SDK_RE, so
-    this isolates the syntax gap from the list."""
+    so neither Python form could match."""
     repo = _repo(tmp_path, {
         "docker-compose.yml": "services: {}\n",
         "store.py": "import boto3\n",
@@ -544,6 +543,61 @@ def test_sdk_grep_finds_an_anthropic_import(tmp_path):
     found = lines.splitlines()
     assert len(found) == 1, found
     assert found[0].startswith("client.ts:1: ") and "anthropic" in found[0]
+
+
+def test_sdk_grep_names_python_sdks_by_their_python_module(tmp_path):
+    """PR 199 review. SDK_RE spells clients the npm way ('redis' quoted,
+    @sendgrid, @sentry, @google-cloud), so Python needs its own list."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "a.py": ("import redis\n"
+                 "from sendgrid import SendGridAPIClient\n"
+                 "import sentry_sdk\n"
+                 "from google.cloud import storage\n"
+                 "import psycopg2.extras\n"
+                 "import anthropic\n"),
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    assert lines.splitlines() == [
+        "a.py:1: redis", "a.py:2: sendgrid", "a.py:3: sentry_sdk",
+        "a.py:4: google.cloud", "a.py:5: psycopg2", "a.py:6: anthropic",
+    ]
+
+
+def test_sdk_grep_ignores_python_modules_that_only_start_like_an_sdk(tmp_path):
+    """PR 199 review. A repo's own package named `pgsync` or `slackbot_core`
+    is not a Postgres or Slack connection: the SDK name has to end where
+    the module's first segment does."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "a.py": ("from pgsync.models import User\n"
+                 "import slackbot_core\n"
+                 "import stripe_billing\n"),
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    assert lines == ""
+
+
+def test_sdk_grep_skips_python_files_in_a_committed_environment(tmp_path):
+    """PR 199 review. A committed virtualenv or vendored package is the SDK
+    importing itself, and its lines would fill the cap."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "app.py": "import boto3\n",
+        ".venv/lib/python3.11/site-packages/stripe/api.py": "import stripe\n",
+        "venv/lib/x.py": "import stripe\n",
+        "env/lib/x.py": "import stripe\n",
+        "vendor/pkg/x.py": "import stripe\n",
+        "lib/site-packages/x.py": "import stripe\n",
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    assert lines.splitlines() == ["app.py:1: boto3"]
 
 
 def test_build_bundle_overlays_the_four_sources_and_counts_them(tmp_path):

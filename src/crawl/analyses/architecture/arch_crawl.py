@@ -98,9 +98,21 @@ SDK_RE = (r"(stripe|twilio|@?aws-sdk|aws-sdk|googleapis|@google-cloud|ioredis|"
           r"@sentry|@prisma/client|mongodb|mysql2?|pg|kafkajs|bullmq|amqplib|"
           r"@aws-sdk/client-s3|boto3|sib-api|mailgun|postmark|hubspot|"
           r"@salesforce|algolia|elastic|pusher|ably|firebase|@?anthropic)")
-# Python names a module after `import` or `from`, with no quotes around it.
-# A literal tab sits in the class for the same reason as _GO_IMPORT_LINE.
-_PY_IMPORT_LINE = "^[ \t]*(import|from)[ \t]+" + SDK_RE
+# Python names a module after `import` or `from`, unquoted, and by its Python
+# name rather than its npm one (`sentry_sdk`, not `@sentry`), so it gets its
+# own list. Each name must end where the module's first segment ends, so a
+# repo's own `pgsync` or `stripe_billing` is not Postgres or Stripe (PR 199
+# review). A literal tab sits in the classes for the same reason as
+# _GO_IMPORT_LINE.
+PY_SDK_RE = (r"(stripe|twilio|boto3|botocore|aioboto3|openai|anthropic|"
+             r"google\.cloud|googleapiclient|firebase_admin|redis|sendgrid|"
+             r"slack_sdk|slack_bolt|sentry_sdk|psycopg2|psycopg|asyncpg|pymongo|"
+             r"motor|pymysql|MySQLdb|kafka|confluent_kafka|aiokafka|pika|aio_pika|"
+             r"elasticsearch|algoliasearch|pusher|ably|hubspot|simple_salesforce|"
+             r"postmarker|resend)")
+_PY_IMPORT_LINE = "^[ \t]*(import|from)[ \t]+" + PY_SDK_RE + "([ \t.,]|$)"
+# A committed virtualenv or vendored package is the SDK importing itself.
+_PY_ENV_DIRS = ("venv", ".venv", "env", "site-packages", "vendor")
 # Go imports name a module path, not a package, so they get their own pattern,
 # run over *.go only: the well-known clients, plus any module whose path says
 # it is an SDK (coderay-5wu.14). Every alternative ends at a segment boundary
@@ -444,7 +456,9 @@ def _sdk_grep(repo, max_lines=SDK_GREP_MAX_LINES):
     # fill the cap, so it is excluded here as the file walk already excludes it.
     js = _git_grep(repo, r"(import .*from ['\"]" + SDK_RE + r"|require\(['\"]" + SDK_RE
                    + r"|new (Stripe|Twilio|Redis|S3Client))", ["*.ts", "*.tsx", "*.js"])
-    py = _git_grep(repo, _PY_IMPORT_LINE, ["*.py"])
+    py = _git_grep(repo, _PY_IMPORT_LINE,
+                   ["*.py", *(spec for d in _PY_ENV_DIRS
+                              for spec in (f":(exclude){d}/", f":(exclude)*/{d}/*"))])
     go = _git_grep(repo, _GO_IMPORT_LINE, ["*.go", ":(exclude)vendor/", ":(exclude)*/vendor/"])
     for raw, why in (js, py, go):
         if why:
@@ -476,6 +490,9 @@ def _sdk_grep(repo, max_lines=SDK_GREP_MAX_LINES):
             name = go_sdk_name(module)
             if not _SDK_NAME_OK.match(name):
                 continue
+        elif path.endswith(".py"):
+            m = re.match(_PY_IMPORT_LINE, content)
+            name = m.group(2) if m else "sdk"
         else:
             m = re.search(SDK_RE, content) or re.search(r'new\s+(Stripe|Twilio|Redis|S3Client)', content)
             name = (m.group(1) if m else "sdk").strip("'\"@")
