@@ -55,7 +55,7 @@ def test_fetch_history_populates_the_commit_lists(tmp_path):
 
 def test_name_eras_stores_the_parsed_eras(monkeypatch, tmp_path):
     _fake_llm(monkeypatch, lambda p: "```json\n" + json.dumps(ERAS) + "\n```")
-    shared = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
+    shared = {"repo_path": "unused", "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [], "bulk_adds": []}
     n.NameEras().run(shared)
     assert shared["eras"] == ERAS
@@ -73,7 +73,7 @@ def test_name_eras_retries_an_era_missing_a_required_field(monkeypatch, tmp_path
         return "```json\n" + json.dumps(ERAS) + "\n```"
 
     _fake_llm(monkeypatch, reply)
-    shared = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
+    shared = {"repo_path": "unused", "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [], "bulk_adds": []}
     n.NameEras().run(shared)
     assert len(calls) == 3
@@ -83,7 +83,7 @@ def test_name_eras_retries_an_era_missing_a_required_field(monkeypatch, tmp_path
 def test_name_eras_unwraps_a_model_that_nests_the_list(monkeypatch):
     """Some models answer {"eras": [...]} rather than a bare list."""
     _fake_llm(monkeypatch, lambda p: '```json\n' + json.dumps({"eras": ERAS}) + '\n```')
-    shared = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
+    shared = {"repo_path": "unused", "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [], "bulk_adds": []}
     n.NameEras().run(shared)
     assert shared["eras"] == ERAS
@@ -102,7 +102,7 @@ def test_name_eras_survives_a_reply_that_is_a_list_of_scalars(monkeypatch):
         return "```json\n[1, 2, 3]\n```" if len(calls) < 3 else "```json\n" + json.dumps(ERAS) + "\n```"
 
     _fake_llm(monkeypatch, reply)
-    shared = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
+    shared = {"repo_path": "unused", "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [], "bulk_adds": []}
     n.NameEras().run(shared)
     assert len(calls) == 3
@@ -122,7 +122,7 @@ def test_profile_eras_carries_prior_summaries_into_the_next_prompt(monkeypatch, 
     from crawl.analyses.git_history import gitlog as gl
     real = gl.git_log_commits(repo)[0]
     shared = {"repo_path": repo,
-              "commits_asc": [dict(real, month="2019-06"), dict(real, month="2020-06")],
+              "commits_asc": [dict(real, period="2019-06"), dict(real, period="2020-06")],
               "eras": two}
     n.ProfileEras().run(shared)
     assert len(shared["profiles"]) == 2
@@ -267,7 +267,7 @@ def test_fetch_history_warns_when_the_clone_is_partial(tmp_path, capsys):
     assert n.PARTIAL_WARNING not in capsys.readouterr().out
 
 
-SHARED_ONE_COMMIT = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
+SHARED_ONE_COMMIT = {"repo_path": "unused", "commits": [{"period": "2019-01", "files": ["a.py"]}],
                      "bulk_dels": [], "bulk_adds": []}
 
 
@@ -302,7 +302,7 @@ def test_profile_eras_skips_an_era_that_matches_no_commits(monkeypatch, tmp_path
     calls = []
     _fake_llm(monkeypatch, lambda p: calls.append(p) or ("```json\n" + json.dumps(PROFILE) + "\n```"))
     empty = {"name": "Ghost", "start": "2030-01", "end": "2030-12", "description": "d", "turning_point": "t"}
-    shared = {"repo_path": repo, "commits_asc": [dict(real, month="2019-06")], "eras": ERAS + [empty]}
+    shared = {"repo_path": repo, "commits_asc": [dict(real, period="2019-06")], "eras": ERAS + [empty]}
     n.ProfileEras().run(shared)
     assert len(calls) == 1
     assert [p["era"]["name"] for p in shared["profiles"]] == ["Early"]
@@ -327,7 +327,7 @@ def test_profile_eras_retries_a_profile_whose_cast_or_mood_has_the_wrong_shape(m
         return "```json\n" + json.dumps(bad if len(calls) < 3 else PROFILE) + "\n```"
 
     _fake_llm(monkeypatch, reply)
-    shared = {"repo_path": repo, "commits_asc": [dict(real, month="2019-06")], "eras": ERAS}
+    shared = {"repo_path": repo, "commits_asc": [dict(real, period="2019-06")], "eras": ERAS}
     n.ProfileEras().run(shared)
     assert len(calls) == 3
     assert shared["profiles"][0]["profile"] == PROFILE
@@ -364,7 +364,7 @@ def test_profile_eras_records_the_commits_and_diffs_it_sent(monkeypatch, tmp_pat
     repo = _repo(tmp_path, [(f"c{i}", {"a.py": f"{i}\n"}, []) for i in range(5)])
     _fake_llm(monkeypatch, lambda p: "```json\n" + json.dumps(PROFILE) + "\n```")
     from crawl.analyses.git_history import gitlog as gl
-    asc = [dict(c, month="2019-06") for c in gl.commits_ascending(gl.git_log_commits(repo))]
+    asc = [dict(c, period="2019-06") for c in gl.commits_ascending(gl.git_log_commits(repo))]
     shared = {"repo_path": repo, "commits_asc": asc, "eras": ERAS, "profile_max_commits": 2}
     n.ProfileEras().run(shared)
     # the sample went as subject lines, not the whole window
@@ -393,9 +393,9 @@ def test_name_eras_records_the_bulk_change_commits_whose_subjects_it_sent(monkey
     # rename detection, which has its own dedicated tests below.
     monkeypatch.setattr(n.gl, "is_pure_rename", lambda repo_path, commit_hash, diff_filter: False)
     _fake_llm(monkeypatch, lambda p: "```json\n" + json.dumps(ERAS) + "\n```")
-    big = {"hash": "d" * 40, "date": "2019-02-01", "count": 12, "scope": "core", "subject": "drop", "month": "2019-02"}
-    add = {"hash": "a" * 40, "date": "2019-01-01", "count": 30, "scope": "core", "subject": "add", "month": "2019-01"}
-    shared = {"repo_path": "unused", "commits": [{"month": "2019-01", "files": ["a.py"]}],
+    big = {"hash": "d" * 40, "date": "2019-02-01", "count": 12, "scope": "core", "subject": "drop", "period": "2019-02"}
+    add = {"hash": "a" * 40, "date": "2019-01-01", "count": 30, "scope": "core", "subject": "add", "period": "2019-01"}
+    shared = {"repo_path": "unused", "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [big], "bulk_adds": [add]}
     n.NameEras().run(shared)
     assert shared["survey_commits_sent"] == ["d" * 40, "a" * 40]
@@ -411,7 +411,7 @@ def test_name_eras_excludes_a_directory_move_disguised_as_a_bulk_deletion(monkey
     repo = _repo(tmp_path, [("add", old, []), ("move the directory", new, list(old))])
     _fake_llm(monkeypatch, lambda p: "```json\n" + json.dumps(ERAS) + "\n```")
     shared = {"repo_path": repo,
-              "commits": [{"month": "2019-01", "files": ["a.py"]}],
+              "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": n.gl.bulk_changes(repo, "D", min_files=5),
               "bulk_adds": []}
     n.NameEras().run(shared)
@@ -439,7 +439,7 @@ def test_name_eras_excludes_a_directory_move_but_keeps_a_real_launch_disguised_a
     add_hash = next(c["hash"] for c in bulk_adds if c["subject"] == "add")
     launch_hash = next(c["hash"] for c in bulk_adds if c["subject"] == "launch the feature")
     shared = {"repo_path": repo,
-              "commits": [{"month": "2019-01", "files": ["a.py"]}],
+              "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [],
               "bulk_adds": bulk_adds}
     n.NameEras().run(shared)
@@ -451,7 +451,7 @@ def test_name_eras_tolerates_an_empty_bulk_dels_list(monkeypatch, tmp_path):
     when there is nothing to filter."""
     repo = _repo(tmp_path, [("first", {"a.py": "1\n"}, [])])
     _fake_llm(monkeypatch, lambda p: "```json\n" + json.dumps(ERAS) + "\n```")
-    shared = {"repo_path": repo, "commits": [{"month": "2019-01", "files": ["a.py"]}],
+    shared = {"repo_path": repo, "commits": [{"period": "2019-01", "files": ["a.py"]}],
               "bulk_dels": [], "bulk_adds": []}
     n.NameEras().run(shared)
     assert shared["survey_commits_sent"] == []
@@ -479,7 +479,7 @@ def test_profile_eras_keeps_finished_profiles_when_a_later_era_fails(monkeypatch
     two = ERAS + [{"name": "Later", "start": "2020-01", "end": "2020-12",
                    "description": "d2", "turning_point": "t2"}]
     shared = {"repo_path": repo,
-              "commits_asc": [dict(real, month="2019-06"), dict(real, month="2020-06")],
+              "commits_asc": [dict(real, period="2019-06"), dict(real, period="2020-06")],
               "eras": two}
 
     with pytest.raises(ResponseTruncated):
@@ -506,7 +506,7 @@ def test_profile_eras_resumes_after_the_profiles_it_already_bought(monkeypatch, 
     two = ERAS + [{"name": "Later", "start": "2020-01", "end": "2020-12",
                    "description": "d2", "turning_point": "t2"}]
     shared = {"repo_path": repo,
-              "commits_asc": [dict(real, month="2019-06"), dict(real, month="2020-06")],
+              "commits_asc": [dict(real, period="2019-06"), dict(real, period="2020-06")],
               "eras": two}
     n.ProfileEras().run(shared)
 
@@ -558,3 +558,86 @@ def test_fetch_history_refuses_a_checkout_with_no_commits(tmp_path):
                               n.FetchHistory().exec(repo))
 
     assert "no commits" in str(e.value)
+
+
+DAY_ERAS = [
+    {"name": "Start", "start": "2026-12-04", "end": "2026-12-08", "description": "d", "turning_point": "t"},
+    {"name": "Finish", "start": "2026-12-09", "end": "2026-12-14", "description": "d", "turning_point": "t"},
+]
+
+
+def test_name_eras_asks_for_day_bounds_on_a_history_read_by_day(monkeypatch):
+    """agent-projects-nm3y. A short history is read by day, so the eras must
+    be cut by day too; month bounds there would each cover the whole log."""
+    prompts = []
+
+    def reply(prompt):
+        prompts.append(prompt)
+        bounds = ("2026-12", "2026-12") if len(prompts) == 1 else None
+        eras = [dict(e, start=bounds[0], end=bounds[1]) for e in DAY_ERAS] if bounds else DAY_ERAS
+        return "```json\n" + json.dumps(eras) + "\n```"
+
+    _fake_llm(monkeypatch, reply)
+    shared = {"repo_path": "unused", "bulk_dels": [], "bulk_adds": [],
+              "commits": [{"period": "2026-12-14", "files": ["a.py"]}, {"period": "2026-12-04", "files": ["b.py"]}]}
+    n.NameEras().run(shared)
+    assert shared["eras"] == DAY_ERAS
+    assert len(prompts) == 2                     # the month-bounded reply was retried
+    assert "YYYY-MM-DD" in prompts[0] and "per-day" in prompts[0]
+
+
+def test_a_deletion_lands_in_the_day_bounded_era_that_holds_it():
+    assert n._era_for("2026-12-10", DAY_ERAS)["name"] == "Finish"
+    assert n._era_for("2026-12-04", DAY_ERAS)["name"] == "Start"
+    assert n._era_for("2026-12-20", DAY_ERAS) is None
+
+
+def test_a_deletions_full_date_lands_in_the_month_bounded_era_that_holds_it():
+    """The graveyard places a deletion by its full date. Against month bounds
+    the date is cut to the bound's length, or '2019-02-01' > '2019-02' would
+    put the last day of an era's final month outside it."""
+    eras = [{"name": "One", "start": "2019-01", "end": "2019-02"},
+            {"name": "Two", "start": "2019-03", "end": "2019-05"}]
+    assert n._era_for("2019-02-28", eras)["name"] == "One"
+    assert n._era_for("2019-03-01", eras)["name"] == "Two"
+
+
+def test_graveyard_places_a_deletion_in_its_day_bounded_era(monkeypatch, tmp_path):
+    """agent-projects-nm3y. On a history read by day the eras are cut by day,
+    and the graveyard places each deletion by its full date."""
+    gone = {f"core/feature/f{i}.py": "x\n" for i in range(10)}
+    repo = _repo(tmp_path, [("add", gone, []), ("drop feature", {}, list(gone))])
+    from crawl.analyses.git_history import gitlog as gl
+    _fake_llm(monkeypatch, lambda p: "entry")
+    dels = [dict(c, date="2026-12-10") for c in gl.bulk_changes(repo, "D", min_files=5)]
+    shared = {"repo_path": repo, "eras": DAY_ERAS, "bulk_dels": dels,
+              "grave_min_files": 8, "max_graves": 6}
+    n.Graveyard().run(shared)
+    assert [g["era"]["name"] for g in shared["graves"]] == ["Finish"]
+
+
+@pytest.mark.parametrize("periods,expected", [(1, (1, 1)), (2, (2, 2)), (4, (3, 4)), (12, (3, 5))])
+def test_era_range_asks_for_no_more_eras_than_the_history_has_periods(periods, expected):
+    """PR review. Two distinct days cannot hold three eras with different
+    windows; asking for 3-5 anyway made eras that shared one."""
+    commits = [{"period": f"2026-12-{d:02d}"} for d in range(1, periods + 1)]
+    assert n.era_range(commits) == expected
+
+
+def test_name_eras_asks_a_two_day_history_for_two_eras_and_retries_more(monkeypatch):
+    prompts = []
+    two = [dict(e) for e in DAY_ERAS]
+    two[0].update(start="2026-12-04", end="2026-12-04")
+    two[1].update(start="2026-12-05", end="2026-12-05")
+    three = two + [dict(two[1], name="Extra")]
+
+    def reply(prompt):
+        prompts.append(prompt)
+        return "```json\n" + json.dumps(three if len(prompts) == 1 else two) + "\n```"
+
+    _fake_llm(monkeypatch, reply)
+    shared = {"repo_path": "unused", "bulk_dels": [], "bulk_adds": [],
+              "commits": [{"period": "2026-12-05", "files": ["a.py"]}, {"period": "2026-12-04", "files": ["b.py"]}]}
+    n.NameEras().run(shared)
+    assert shared["eras"] == two
+    assert len(prompts) == 2 and "2 named ERAS" in prompts[0]

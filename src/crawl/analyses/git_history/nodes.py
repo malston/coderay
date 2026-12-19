@@ -44,10 +44,11 @@ def _is_noise_deletion(change):
     return noisy > len(files) * 0.5
 
 
-def _era_for(month, eras):
-    """The era whose [start, end] window contains a YYYY-MM month (or None)."""
+def _era_for(date, eras):
+    """The era whose [start, end] window contains a YYYY-MM-DD date, cut to
+    the bounds' length (gl.within), or None."""
     for e in eras:
-        if e["start"] <= month <= e.get("end", "9999-99"):
+        if gl.within(date, e["start"], e.get("end", "9999-99-99")):
             return e
     return None  # coderay-q2r.40: not the last era, which mislabels a gap
 
@@ -143,7 +144,7 @@ class FetchHistory(Node):
             # "(none)" and invented eras from it.
             raise SystemExit(NO_COMMITS)
         shared.update(exec_res)
-        span = f"{exec_res['commits_asc'][0]['month']}..{exec_res['commits_asc'][-1]['month']}" if c else "empty"
+        span = f"{exec_res['commits_asc'][0]['period']}..{exec_res['commits_asc'][-1]['period']}" if c else "empty"
         print(f"  Crawled {len(c):,} commits ({span}), "
               f"{len(exec_res['bulk_adds'])} bulk adds, {len(exec_res['bulk_dels'])} bulk deletions")
         if exec_res["shallow"]:
@@ -152,15 +153,34 @@ class FetchHistory(Node):
             print(f"  WARNING: {PARTIAL_WARNING}")
 
 
-_YEAR_MONTH = re.compile(r"\d{4}-\d{2}")
+# The time unit the commits were read in (gl.git_log_commits), told to the
+# model and enforced on its era bounds (agent-projects-nm3y).
+PERIOD_UNITS = {
+    "month": {"pattern": re.compile(r"\d{4}-\d{2}"), "format": "YYYY-MM",
+              "example_start": "2022-08", "example_end": "2023-04"},
+    "day": {"pattern": re.compile(r"\d{4}-\d{2}-\d{2}"), "format": "YYYY-MM-DD",
+            "example_start": "2022-08-03", "example_end": "2022-08-19"},
+}
+
+
+def era_range(commits):
+    """How many eras to ask for: ERA_RANGE, capped at the history's distinct
+    periods. Two days cannot hold three eras with different windows, and
+    asking anyway made eras that shared one (PR review)."""
+    periods = len({c["period"] for c in commits})
+    return min(ERA_RANGE[0], periods), min(ERA_RANGE[1], periods)
+
+
+def _period_unit(commits):
+    return "day" if commits and len(commits[0]["period"]) == len("YYYY-MM-DD") else "month"
 
 
 # Step 2. Name the eras from a bird's-eye survey.
 class NameEras(Node):
-    """The first LLM pass. Compresses the history into a directory-by-month
-    heatmap, the months activity pivoted, and the bulk additions and deletions
+    """The first LLM pass. Compresses the history into a directory-by-period
+    heatmap, the periods activity pivoted, and the bulk additions and deletions
     with pure renames dropped, then asks for three to five named eras, each with
-    a YYYY-MM window and a turning point. Parsed through json_call, so a
+    a window in the history's own unit (PERIOD_UNITS) and a turning point. Parsed through json_call, so a
     malformed reply retries. Writes `eras` and, for the manifest, the hashes of
     the commits the summaries quoted as `survey_commits_sent`."""
     def __init__(self):
@@ -171,8 +191,14 @@ class NameEras(Node):
         big_dels = _excluding_pure_renames(
             [c for c in shared["bulk_dels"] if c["count"] >= 10], shared["repo_path"], "D")
         big_adds = _excluding_pure_renames(shared["bulk_adds"], shared["repo_path"], "A")
+        unit = _period_unit(commits)
+        low, high = era_range(commits)
         prompt = fill(
             load_prompt("name-eras.md"),
+            era_count=f"{low}-{high}" if low != high else str(low),
+            period_unit=unit, period_format=PERIOD_UNITS[unit]["format"],
+            example_start=PERIOD_UNITS[unit]["example_start"],
+            example_end=PERIOD_UNITS[unit]["example_end"],
             heatmap_summary=gl.heatmap_summary(commits),
             pivots_summary=gl.pivots_summary(commits),
             deletions_summary=gl._changes_summary(big_dels) or "(none)",
@@ -180,22 +206,26 @@ class NameEras(Node):
         )
         # The bulk-change lines carry each commit's subject verbatim (coderay-3eu).
         listed = [c["hash"] for c in gl.top_changes(big_dels) + gl.top_changes(big_adds)]
-        return prompt, listed
+        return prompt, listed, unit, high
 
     def exec(self, inputs):
-        prompt, _listed = inputs
+        prompt, _listed, unit, most = inputs
+        pattern, fmt = PERIOD_UNITS[unit]["pattern"], PERIOD_UNITS[unit]["format"]
         def normalize(result):
             if isinstance(result, dict):
                 result = result.get("eras", [result])
             assert isinstance(result, list) and result, "expected a non-empty list of eras"
+            assert len(result) <= most, f"expected at most {most} eras, one per period at most, got {len(result)}"
             for e in result:
                 for k in ("name", "start", "end", "description", "turning_point"):
                     assert k in e, f"era missing {k!r}: {e!r}"
-                # coderay-q2r.39: era windows are YYYY-MM string comparisons;
-                # any other form selects no commits or raises outside the retry.
+                # coderay-q2r.39: era windows are string comparisons in the
+                # history's unit; any other form selects no commits or raises
+                # outside the retry, and month bounds on a history read by day
+                # each cover the whole log (agent-projects-nm3y).
                 for k in ("start", "end"):
-                    assert isinstance(e[k], str) and _YEAR_MONTH.fullmatch(e[k]), \
-                        f"era {k!r} must be YYYY-MM, got {e[k]!r}: {e!r}"
+                    assert isinstance(e[k], str) and pattern.fullmatch(e[k]), \
+                        f"era {k!r} must be {fmt}, got {e[k]!r}: {e!r}"
             return result
         with prompt_label("name-eras"):
             return json_call(prompt, normalize)
@@ -258,7 +288,7 @@ class ProfileEras(Node):
             for label in ("opening", "early", "mid", "late", "closing"):
                 c = diffs.get(label)
                 slot[f"{label}_hash"] = c["hash"][:7] if c else ""
-                slot[f"{label}_date"] = c["month"] if c else ""
+                slot[f"{label}_date"] = c["date"] if c else ""
                 slot[f"{label}_subject"] = c["subject"] if c else ""
                 slot[f"{label}_diff"] = (
                     gl.show_diff(ctx["repo_path"], c["hash"], max_chars=ctx["diff_chars"])
@@ -369,7 +399,7 @@ class Graveyard(Node):
             if c["hash"] in done:
                 continue  # written on an earlier attempt
             print(f"  Graveyard: {c['hash'][:7]} ({c['count']} files) {printable(c['subject'], 60)}")
-            era = _era_for(c["month"], ctx["eras"]) or {}
+            era = _era_for(c["date"], ctx["eras"]) or {}
             prompt = fill(
                 ctx["template"],
                 hash=c["hash"][:7], subject=c["subject"], author=c["author"], date=c["date"],
