@@ -42,8 +42,13 @@ BIG_FILE_SHARE = 0.10
 
 
 def _kind(repo, path, max_chars):
-    """0 a top-level file, 1 code, 2 anything else, 3 a file too big to go first."""
-    if os.path.getsize(path) > max_chars * BIG_FILE_SHARE:
+    """0 a top-level file, 1 code, 2 anything else, 3 a file too big to go first,
+    or one gone since the walk, which safe_read then counts as unreadable."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return 3
+    if size > max_chars * BIG_FILE_SHARE:
         return 3
     rel = os.path.relpath(path, repo)
     if os.sep not in rel:

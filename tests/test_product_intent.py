@@ -513,3 +513,17 @@ def test_bundle_keeps_walk_order_inside_each_kind(tmp_path):
     _text, stats = bundle(str(tmp_path))
     assert stats["files"] == [os.path.join("a", "y.py"), os.path.join("b", "z.py"),
                               os.path.join("a", "w.md"), os.path.join("b", "x.md")]
+
+
+def test_bundle_counts_a_file_gone_since_the_walk_as_unreadable(tmp_path, monkeypatch):
+    """PR 202 review. Ranking stats every file before it is read; a file
+    deleted after the walk listed it was counted unreadable by safe_read,
+    and the stat must not turn that into an OSError that loses the run."""
+    from crawl.analyses.product_intent import nodes
+    _write(tmp_path, {"src/app.py": "print(1)\n"})
+    gone = str(tmp_path / "src" / "gone.py")
+    monkeypatch.setattr(nodes, "list_files",
+                        lambda repo, **kw: [str(tmp_path / "src" / "app.py"), gone])
+    _text, stats = nodes.bundle(str(tmp_path))
+    assert stats["files"] == [os.path.join("src", "app.py")]
+    assert stats["unreadable"] == 1
