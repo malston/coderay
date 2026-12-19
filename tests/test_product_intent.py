@@ -161,10 +161,13 @@ def _drop_repo(tmp_path, n_more=30):
     before the budget ever sees them."""
     # A distinct extension from src/'s .py files, so the extension-level
     # candidate can't trivially subsume both and mask which directory won.
-    # Must be a kept extension (DEFAULT_KEEP_EXT) or list_files drops it.
+    # Must be a kept extension (DEFAULT_KEEP_EXT) or list_files drops it, and
+    # code rather than docs or data, which bundle() spends later
+    # (agent-projects-c9oy): generated JS, say. Many files, each under
+    # BIG_FILE_SHARE of the budget, since one bigger file is spent last.
     (tmp_path / "aaa_big").mkdir()
-    for i in range(3):
-        (tmp_path / "aaa_big" / f"f{i}.txt").write_text("z" * 2000, encoding="utf-8")
+    for i in range(12):
+        (tmp_path / "aaa_big" / f"f{i:02d}.js").write_text("z" * 400, encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "keep.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "zzz_more").mkdir()
@@ -179,12 +182,14 @@ def _args(repo_path, codebase_budget):
 
 
 def _budget_covering(repo, *prefixes):
-    """The exact budget that keeps every file under `prefixes` (sorted ahead
-    of everything else) and nothing past them, used to build a fixture with a
-    known included/dropped split without hardcoding bundle()'s block format."""
+    """The exact budget that keeps every file under `prefixes` and nothing
+    past them, used to build a fixture with a known included/dropped split
+    without hardcoding bundle()'s block format. The fixture must put those
+    files first in bundle() order, which this checks rather than assumes."""
     from crawl.analyses.product_intent.nodes import bundle
     _text, full = bundle(repo, max_chars=10 ** 9)
     kept = [f for f in full["files"] if f.startswith(prefixes)]
+    assert full["files"][:len(kept)] == kept, f"fixture order: {full['files']}"
     return sum(full["file_chars"][f] + 1 for f in kept)
 
 
@@ -215,12 +220,13 @@ def _source_tree(tmp_path, n_dropped=30):
     Python modules, so the largest group in the bundle is the source itself.
     web/ sorts last and is what a tight budget drops."""
     (tmp_path / "README.md").write_text("# Service\n\nWhat this does.\n" * 20, encoding="utf-8")
-    (tmp_path / "app" / "templates").mkdir(parents=True)
+    (tmp_path / "app").mkdir()
     for name in ("models", "services", "views", "forms", "signals", "tasks"):
         (tmp_path / "app" / f"{name}.py").write_text(f"# {name}\n" + "def f():\n    return 1\n" * 60,
                                                     encoding="utf-8")
-    (tmp_path / "app" / "templates" / "index.html").write_text("<main>{{ body }}</main>\n" * 30,
-                                                              encoding="utf-8")
+    # Source only: bundle() spends templates and docs after code
+    # (agent-projects-c9oy), so a template here would land behind web/.
+    (tmp_path / "app" / "urls.py").write_text("urls = []\n" * 30, encoding="utf-8")
     (tmp_path / "lib").mkdir()
     for name in ("clock", "ids", "retry", "text"):
         (tmp_path / "lib" / f"{name}.py").write_text(f"# {name}\n" + "x = 1\n" * 150, encoding="utf-8")
@@ -451,3 +457,59 @@ def test_preview_names_a_pattern_that_matched_nothing(tmp_path):
                               exclude=[], codebase_budget=650_000)
     notes = product_intent.preview(args)["notes"]
     assert any("--include 'pkg/**' matched no file" in n for n in notes)
+
+
+def _write(root, files):
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+
+def test_bundle_spends_the_budget_on_top_level_files_then_code_then_docs_and_data(tmp_path):
+    """agent-projects-c9oy. In walk order a data directory that sorts first
+    (evals/ before src/) spent the whole budget, and the four extractions
+    described the product from its fixtures without seeing its code."""
+    from crawl.analyses.product_intent.nodes import bundle
+    _write(tmp_path, {
+        "README.md": "what it does\n",
+        **{f"evals/e{i}.json": "x" * 200 for i in range(12)},
+        "notes/plan.md": "y" * 200,
+        "src/app.py": "print(1)\n", "src/cli.py": "print(2)\n",
+    })
+    _text, stats = bundle(str(tmp_path), max_chars=3000)
+    assert stats["files"][:3] == ["README.md", os.path.join("src", "app.py"), os.path.join("src", "cli.py")]
+    assert stats["dropped_files"] and all(f.startswith(("evals", "notes")) for f in stats["dropped_files"])
+
+
+def test_bundle_spends_stylesheets_templates_and_schema_with_docs_not_code(tmp_path):
+    """PR review. Only a programming language ranks as code: an assets/ of
+    stylesheets sorting ahead of src/ would otherwise take the budget again."""
+    from crawl.analyses.product_intent.nodes import bundle
+    _write(tmp_path, {
+        **{f"assets/s{i}.css": "a{}\n" * 60 for i in range(10)},
+        "db/seed.sql": "insert;\n" * 30, "views/page.j2": "{{ x }}\n" * 30,
+        "src/app.py": "print(1)\n",
+    })
+    _text, stats = bundle(str(tmp_path))
+    assert stats["files"][0] == os.path.join("src", "app.py")
+
+
+@pytest.mark.parametrize("big", ["package-lock.json", "src/generated.js"])
+def test_bundle_spends_a_file_over_a_tenth_of_the_budget_last(tmp_path, big):
+    """PR review. A root lockfile or a generated bundle is one file that can
+    take most of the budget; whatever its kind, it waits for everything else."""
+    from crawl.analyses.product_intent.nodes import bundle
+    _write(tmp_path, {"README.md": "what it does\n", big: "z" * 400,
+                      "src/app.py": "print(1)\n", "notes/plan.md": "y\n"})
+    _text, stats = bundle(str(tmp_path), max_chars=2000)
+    assert stats["files"][-1] == os.path.join(*big.split("/"))
+    assert len(stats["files"]) == 4
+
+
+def test_bundle_keeps_walk_order_inside_each_kind(tmp_path):
+    from crawl.analyses.product_intent.nodes import bundle
+    _write(tmp_path, {"b/z.py": "1\n", "a/y.py": "2\n", "b/x.md": "3\n", "a/w.md": "4\n"})
+    _text, stats = bundle(str(tmp_path))
+    assert stats["files"] == [os.path.join("a", "y.py"), os.path.join("b", "z.py"),
+                              os.path.join("a", "w.md"), os.path.join("b", "x.md")]

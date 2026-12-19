@@ -20,6 +20,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core import Counts, call_llm, fill, list_files, prompt_label, read_prompt, safe_read, yaml_call
+from crawl.core.files import CODE_EXT
 from crawl.core.render import printable
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.drop_advice import drop_pointer, significant_drop
@@ -34,20 +35,42 @@ def load_prompt(name):
 DEFAULT_MAX_CHARS = 650_000
 
 
+# One file past this share of the budget is spent last, whatever its kind: a
+# root lockfile or changelog, or a generated bundle, would otherwise take most
+# of the budget on its own (PR review).
+BIG_FILE_SHARE = 0.10
+
+
+def _kind(repo, path, max_chars):
+    """0 a top-level file, 1 code, 2 anything else, 3 a file too big to go first."""
+    if os.path.getsize(path) > max_chars * BIG_FILE_SHARE:
+        return 3
+    rel = os.path.relpath(path, repo)
+    if os.sep not in rel:
+        return 0
+    return 1 if os.path.splitext(rel)[1].lower() in CODE_EXT else 2
+
+
 def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     """Every kept file, whole, with a header, until the budget is spent.
 
     The port source concatenated the entire repo with no cap (coderay-q2r.47).
     The budget caps how many FILES go in, never how much of each: a file cut
-    mid-way reads as a finished one to the model. Files come in list_files
-    order, which already refuses symlinks that resolve outside the repo.
+    mid-way reads as a finished one to the model. Files come from list_files,
+    which already refuses symlinks that resolve outside the repo, and are
+    spent in four kinds, each in walk order: top-level files (the README,
+    the specs, the manifest), then code (CODE_EXT, programming languages
+    only), then everything else, then any one file bigger than
+    BIG_FILE_SHARE of the budget. In walk order alone a data directory that
+    sorted first took the whole budget, and on a real repo no file from src/
+    was sent (agent-projects-c9oy).
     """
     parts, total, files, dropped, unreadable = [], 0, [], [], 0
     file_chars = {}
     redactions = Counts()
     unmatched = []
-    for path in list_files(repo, include=include or None, exclude=exclude or None,
-                           unmatched=unmatched):
+    walked = list_files(repo, include=include or None, exclude=exclude or None, unmatched=unmatched)
+    for path in sorted(walked, key=lambda p: _kind(repo, p, max_chars)):
         text = safe_read(path, tally=redactions, repo=repo)
         if text is None:
             unreadable += 1

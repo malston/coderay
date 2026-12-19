@@ -37,7 +37,10 @@ from crawl.core.redact import redact_for_path
 
 
 # Source extensions across the common stacks.
-DEFAULT_KEEP_EXT = frozenset({
+# DEFAULT_KEEP_EXT in named groups, so a caller can tell a programming
+# language from a document, a stylesheet or a template without a second list
+# (agent-projects-c9oy).
+CODE_EXT = frozenset({
     # web / scripting
     '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx',
     '.vue', '.svelte', '.astro',
@@ -55,17 +58,17 @@ DEFAULT_KEEP_EXT = frozenset({
     '.ml', '.mli', '.r', '.jl', '.cr',
     # smart contracts
     '.sol',
-    # schema / IDL
-    '.sql', '.proto', '.graphql', '.gql', '.thrift',
-    # markup / docs / config (often the architecture)
+})
+SCHEMA_EXT = frozenset({'.sql', '.proto', '.graphql', '.gql', '.thrift'})
+# markup / docs / config (often the architecture)
+DOC_EXT = frozenset({
     '.md', '.mdx', '.rst', '.adoc', '.txt',
     '.yaml', '.yml', '.json', '.toml', '.ini', '.cfg', '.conf',
     '.xml', '.html', '.htm',
-    # styles
-    '.css', '.scss', '.sass', '.less', '.styl',
-    # templates
-    '.ejs', '.hbs', '.handlebars', '.erb', '.jinja', '.j2', '.liquid',
 })
+STYLE_EXT = frozenset({'.css', '.scss', '.sass', '.less', '.styl'})
+TEMPLATE_EXT = frozenset({'.ejs', '.hbs', '.handlebars', '.erb', '.jinja', '.j2', '.liquid'})
+DEFAULT_KEEP_EXT = CODE_EXT | SCHEMA_EXT | DOC_EXT | STYLE_EXT | TEMPLATE_EXT
 
 # Committed dotenv templates: variable names with placeholder values. The only
 # `.env*` files a crawler reads (coderay-q2r.60).
