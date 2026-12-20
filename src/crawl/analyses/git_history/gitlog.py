@@ -114,7 +114,7 @@ def git_log_commits(repo_path):
         return []
     renames = ["--no-renames"] if is_partial_clone(repo_path) else []
     raw = gitcmd.output(
-        repo_path, "log", *renames, f"--pretty=format:%x00%H|%at|%an|%s", "--name-only",
+        repo_path, "log", *renames, "--pretty=format:%x00%H|%at|%an|%s", "--name-only",
         text=True, errors="replace",
     )
     commits = []
@@ -170,7 +170,7 @@ def bulk_changes(repo_path, status, min_files=10):
         return []
     raw = gitcmd.output(
         repo_path, "log", "--no-renames", f"--diff-filter={status}",
-        "--name-only", f"--pretty=format:%x00%H|%at|%an|%s",
+        "--name-only", "--pretty=format:%x00%H|%at|%an|%s",
         text=True, errors="replace",
     )
     out = []

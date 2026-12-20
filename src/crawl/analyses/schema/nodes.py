@@ -10,7 +10,6 @@ One node per prompt:
 SchemaTour runs first because its ERD names the ~20 core tables that the flows
 and deep-dive passes then reuse. Each LLM node uses Node(max_retries=3, wait=2).
 """
-import os
 import re
 from importlib import resources
 

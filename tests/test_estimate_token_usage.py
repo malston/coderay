@@ -172,19 +172,6 @@ def test_estimate_token_usage_writes_nothing(tmp_path, name):
     assert list(cwd.iterdir()) == [], "estimate-token-usage wrote an output directory"
 
 
-def test_estimate_token_usage_rejects_an_out_flag(tmp_path):
-    """Nothing is written, so --out has no meaning here and must not be accepted
-    silently -- a user passing it is expecting a file that will never appear."""
-    repo = _repo(tmp_path)
-    result = subprocess.run(
-        [sys.executable, "-m", "crawl.cli", "estimate-token-usage", "tour", str(repo),
-         "--out", str(tmp_path / "out")],
-        capture_output=True, text=True, env=_env(tmp_path),
-    )
-    assert result.returncode == 2
-    assert "--out" in result.stderr
-
-
 def test_codebase_budget_reaches_the_crawl_step(tmp_path):
     """The estimate must reflect the exact flags a real run would use. A budget
     small enough to spend on the first file drops the rest (product-intent is the

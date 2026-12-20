@@ -1,4 +1,4 @@
-.PHONY: help install install-global uninstall pricing test spelling build clean
+.PHONY: help install install-global uninstall pricing test spelling lint build clean
 .DEFAULT_GOAL := help
 
 help: ## Show this help
@@ -21,6 +21,9 @@ test: ## Run the test suite
 
 spelling: ## Report British spellings in tracked text
 	uv run python scripts/find_british_spellings.py
+
+lint: ## Report pyflakes findings in src and tests
+	uv run ruff check src tests
 
 build: ## Build sdist and wheel
 	uv build

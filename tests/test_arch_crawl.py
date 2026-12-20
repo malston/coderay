@@ -4,7 +4,7 @@ import json
 import pytest
 
 from crawl.analyses.architecture import arch_crawl as ac
-from crawl.core.redact import Counts, REDACTED, redact_config_and_secrets
+from crawl.core.redact import REDACTED, redact_config_and_secrets
 
 
 def _redact(text):
@@ -488,7 +488,6 @@ def test_sdk_imports_say_so_when_git_cannot_be_run(tmp_path, monkeypatch):
 def test_sdk_grep_with_no_matches_is_not_reported_as_unavailable(tmp_path):
     """Exit 1 from `git grep` means it ran and found nothing; that is a real
     zero and must not carry the unavailable note."""
-    import subprocess
     repo = _repo(tmp_path, {"docker-compose.yml": "services: {}\n", "a.ts": "const x = 1;\n"})
     _commit_all(repo)
     bundle, stats = ac.build_bundle(repo)
@@ -1035,7 +1034,6 @@ def test_sdk_evidence_carries_the_path_and_the_sdk_but_not_the_source(tmp_path):
     catch it -- there is no key=value shape to key off. The evidence the section
     exists to give is that a file talks to a service, which survives here.
     """
-    import subprocess
     repo = _repo(tmp_path, {
         "docker-compose.yml": "services: {}\n",
         "pay.ts": 'import Stripe from "stripe";\nconst s = new Stripe("sk_live_HARDCODED");\n',
@@ -1114,7 +1112,6 @@ def test_sdk_evidence_reads_go_import_paths(tmp_path):
     """coderay-5wu.14. A Go import is a module path, not a package name, so it
     needs its own pattern; the evidence is the client's name, drawn from the
     path (the repo segment, or the owner when the repo is a generic sdk-go)."""
-    import subprocess
     repo = _repo(tmp_path, {
         "docker-compose.yml": "services: {}\n",
         "store.go": ('package hub\n\nimport (\n\t"database/sql"\n\t"modernc.org/sqlite"\n'
