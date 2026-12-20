@@ -186,3 +186,20 @@ def test_the_migration_note_says_which_of_the_two_reasons_applies():
     assert "300" in migration.skip_note(many)
     assert "too few" not in migration.md_skip_note(many)
     assert "300" in migration.md_skip_note(many)
+
+
+def test_the_footer_says_which_schema_files_the_budget_cut_and_when_it_truncated():
+    """coderay-2o3.3: the footer read 'Read from <path>' even when the budget
+    left schema files out or cut the one schema short."""
+    from crawl.analyses.schema import schema_find as sf
+    cut = schema._footer({"schema_path": "app/models", "table_list": [], "migration_names": [],
+                          "schema_files": ["a.py", "b.py"], "schema_budget_cut": ["c.py", "d.py"],
+                          "schema": "x"})
+    assert "2 schema files were cut by the codebase budget" in cut
+    short = schema._footer({"schema_path": "db/schema.rb", "table_list": [], "migration_names": [],
+                            "schema_files": ["db/schema.rb"], "schema_budget_cut": [],
+                            "schema": "x" + sf.TRUNCATION_MARKER})
+    assert "truncated at the codebase budget" in short
+    whole = schema._footer({"schema_path": "db/schema.rb", "table_list": [], "migration_names": [],
+                            "schema_files": ["db/schema.rb"], "schema_budget_cut": [], "schema": "x"})
+    assert "cut" not in whole and "truncated" not in whole

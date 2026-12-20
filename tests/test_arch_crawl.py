@@ -615,7 +615,7 @@ def test_build_bundle_overlays_the_four_sources_and_counts_them(tmp_path):
     zero_problems = {"unreadable": 0, "malformed": 0, "truncated": 0, "truncated_unparsable": 0}
     redactions = stats.pop("redactions")
     assert redactions.total() == 0
-    assert stats == {"config_files": 4, "config_files_found": 4,
+    assert stats == {"config_files": 4, "config_files_found": 4, "config_files_cut": 0,
                      "manifest_problems": {"package": dict(zero_problems), "go_mod": dict(zero_problems),
                                           "pyproject": dict(zero_problems), "requirements": dict(zero_problems)},
                      "env_files_unreadable": 0, "env_files_truncated": 0,
@@ -2029,3 +2029,28 @@ def test_sdk_grep_still_says_a_go_repo_has_no_go_mod(tmp_path, capsys):
     _commit_all(repo)
     ac._sdk_grep(repo)
     assert "no go.mod" in capsys.readouterr().out
+
+
+def test_env_vars_counts_only_the_names_that_reached_the_bundle(tmp_path):
+    """coderay-2o3.4. env_vars was counted before the budget slice, so a run
+    could print '2 env vars' right above the line saying their section was
+    cut. Same class as sdk_lines (coderay-5wu.8)."""
+    repo = _repo(tmp_path, {"docker-compose.yml": "s" * 5_000,
+                            ".env": "ALPHA=1\nBETA=2\n"})
+    _, full = ac.build_bundle(repo)
+    assert full["env_vars"] == 2
+    _, cut = ac.build_bundle(repo, max_chars=5_000)
+    assert cut["truncated"] and cut["env_vars"] == 0
+
+
+def test_config_files_counts_only_the_sections_inside_the_budget(tmp_path):
+    """coderay-2o3.3. 'Overlaid from N config files' counted every config
+    section built, including ones the budget slice cut before the model saw
+    them."""
+    repo = _repo(tmp_path, {"docker-compose.yml": "services:\n  api:\n    image: api\n",
+                            "deploy/k8s/a-big.yaml": "kind: Deployment\n" * 200,
+                            "deploy/k8s/b-late.yaml": "kind: Service\n"})
+    _, stats = ac.build_bundle(repo, max_chars=600)
+    assert stats["config_files_found"] == 3
+    assert stats["config_files"] == 2
+    assert stats["config_files_cut"] == 1

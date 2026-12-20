@@ -1026,7 +1026,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
             seen_any.add(rel)
 
     parts = []          # (files this section discloses, text)
-    included = 0        # files whose text actually reached the bundle
+    config_rels = []    # config files that became a section
     for kind, label in (('compose', 'PROCESS DECLARATION (compose / k8s)'),
                         ('k8s', 'KUBERNETES MANIFESTS'),
                         ('gateway', 'GATEWAY / PLATFORM CONFIG'),
@@ -1037,11 +1037,14 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 # which one rather than saying Terraform over a CDK stack.
                 head = f"{label} ({iac_labels[rel]})" if kind == 'iac' else label
                 parts.append(([rel], f"===== {head}: {rel} =====\n{text}\n"))
-                included += 1
+                config_rels.append(rel)
 
-    if env_names:
-        parts.append((env_files, "===== ENVIRONMENT VARIABLE NAMES (values omitted) =====\n"
-                      + "\n".join(sorted(env_names)) + "\n"))
+    env_header = "===== ENVIRONMENT VARIABLE NAMES (values omitted) =====\n"
+    # Held by identity rather than index: an SDK-unavailable note can be
+    # inserted at the top below, which shifts every index.
+    env_part = (env_files, env_header + "\n".join(sorted(env_names)) + "\n") if env_names else None
+    if env_part:
+        parts.append(env_part)
     if deps:
         parts.append((manifest_files, "===== DEPENDENCY MANIFESTS (name @ version) =====\n"
                       + "\n".join(f"{k} @ {v}" for k, v in sorted(deps.items())) + "\n"))
@@ -1079,10 +1082,29 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
     # here and not by subtracting `files` from the found count, because a config
     # file that was empty or unreadable never became a section at all and
     # belongs in neither set.
-    files, dropped, offset = [], [], 0
-    for rels, text in parts:
+    files, dropped, offset, env_start = [], [], 0, None
+    for part in parts:
+        rels, text = part
+        if part is env_part:
+            env_start = offset
         (files if offset < max_chars else dropped).extend(rels)
         offset += len(text) + 1
+    # A config section counts as read when it starts inside the budget, the
+    # rule `files` uses, so the footer cannot claim one the slice cut
+    # (coderay-2o3.3).
+    config_in_bundle = sum(1 for rel in config_rels if rel in set(files))
+
+    # Only the env names whose whole line fits inside the budget reached the
+    # model, as for sdk_lines below; counted before the slice, a run printed
+    # names the model never saw (coderay-2o3.4).
+    env_in_bundle = 0
+    if env_start is not None:
+        end = env_start + len(env_header)
+        for name in sorted(env_names):
+            end += len(name) + 1
+            if end > max_chars:
+                break
+            env_in_bundle += 1
 
     whole = "\n".join(text for _rels, text in parts)
     bundle = whole[:max_chars]
@@ -1118,7 +1140,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
         # What reached the bundle, not what was classified: an empty or
         # unreadable config file is skipped above and must not be counted
         # (coderay-q2r.27).
-        "config_files": included,
+        "config_files": config_in_bundle,
+        "config_files_cut": len(config_rels) - config_in_bundle,
         "config_files_found": sum(len(v) for v in buckets.values()),
         "manifest_problems": manifest_problems,
         "env_files_unreadable": env_files_unreadable,
@@ -1126,7 +1149,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
         "config_files_unreadable": config_files_unreadable,
         "config_files_truncated": config_files_truncated,
         "truncated": len(whole) > max_chars,
-        "env_vars": len(env_names),
+        "env_vars": env_in_bundle,
         "deps": len(deps),
         "integrations": len(isubs),
         # What the MODEL received, taken from the sections that survived the
