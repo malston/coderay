@@ -261,3 +261,14 @@ def test_footer_flags_a_filtered_walk():
     assert "filtered" in filtered.lower() and "manifest" in filtered.lower()
     plain = THEME.footer({"layer_counts": {"route": 1}})
     assert "filtered" not in plain.lower()
+
+
+def test_the_unreadable_refusal_does_not_blame_the_patterns():
+    """coderay-46b.10. When files matched and none had readable text, the
+    patterns matched them and are not the cause, so the refusal leaves them
+    out; when nothing matched, it names them."""
+    from crawl.analyses.backend.nodes import empty_bundle_reason
+    unreadable = empty_bundle_reason({"route": 2}, include=["src/**"], exclude=None)
+    assert "include=" not in unreadable and "none had readable text" in unreadable
+    nothing = empty_bundle_reason({}, include=["src/**"], exclude=None)
+    assert "include=['src/**']" in nothing
