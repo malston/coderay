@@ -6,6 +6,8 @@ into a series of {era_count} named ERAS, each with an identity, a
 bet, and a turning point that ends it.
 
 ## Input
+{untrusted_note}
+
 Commit-per-directory-per-{period_unit} activity:
 {heatmap_summary}
 

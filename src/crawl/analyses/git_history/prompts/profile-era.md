@@ -5,6 +5,8 @@ era {era_index} of {total_eras}, "{era_name}"
 the work) and its mood (what the work was).
 
 ## Input
+{untrusted_note}
+
 Era description from the narrative pass:
 {era_description}
 

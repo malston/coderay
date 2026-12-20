@@ -17,7 +17,8 @@ from importlib import resources
 
 from pocketflow import Node
 
-from crawl.core import call_llm, DEFAULT_SKIP_DIR, prompt_label, read_prompt, fill, json_call
+from crawl.core import (call_llm, DEFAULT_SKIP_DIR, prompt_label, read_prompt, fill,
+                        json_call, untrusted)
 from crawl.core.render import printable
 from . import gitlog as gl
 
@@ -26,6 +27,12 @@ PROMPTS_DIR = resources.files("crawl.analyses.git_history") / "prompts"
 
 def load_prompt(name):
     return read_prompt(PROMPTS_DIR, name)
+
+
+def _untrusted_or(text, kind, placeholder):
+    """Repository text marked untrusted, or our own placeholder when there is
+    none, which needs no marking."""
+    return untrusted(text, kind) if text else placeholder
 
 
 def _is_noise_deletion(change):
@@ -199,10 +206,10 @@ class NameEras(Node):
             period_unit=unit, period_format=PERIOD_UNITS[unit]["format"],
             example_start=PERIOD_UNITS[unit]["example_start"],
             example_end=PERIOD_UNITS[unit]["example_end"],
-            heatmap_summary=gl.heatmap_summary(commits),
-            pivots_summary=gl.pivots_summary(commits),
-            deletions_summary=gl._changes_summary(big_dels) or "(none)",
-            additions_summary=gl._changes_summary(big_adds) or "(none)",
+            heatmap_summary=untrusted(gl.heatmap_summary(commits), "activity"),
+            pivots_summary=untrusted(gl.pivots_summary(commits), "activity"),
+            deletions_summary=_untrusted_or(gl._changes_summary(big_dels), "changes", "(none)"),
+            additions_summary=_untrusted_or(gl._changes_summary(big_adds), "changes", "(none)"),
         )
         # The bulk-change lines carry each commit's subject verbatim (coderay-3eu).
         listed = [c["hash"] for c in gl.top_changes(big_dels) + gl.top_changes(big_adds)]
@@ -279,7 +286,7 @@ class ProfileEras(Node):
                 continue
             marks = gl.landmarks(window)
             sampled, was_sampled = gl.sample_commits(window, ctx["max_commits"])
-            stream = gl.commit_stream(sampled)
+            stream = _untrusted_or(gl.commit_stream(sampled), "commits", "")
             if was_sampled:
                 stream = (f"(showing {len(sampled)} of {len(window)} commits, evenly sampled "
                           f"across the era)\n" + stream)
@@ -289,9 +296,10 @@ class ProfileEras(Node):
                 c = diffs.get(label)
                 slot[f"{label}_hash"] = c["hash"][:7] if c else ""
                 slot[f"{label}_date"] = c["date"] if c else ""
-                slot[f"{label}_subject"] = c["subject"] if c else ""
+                slot[f"{label}_subject"] = untrusted(c["subject"], "subject") if c else ""
                 slot[f"{label}_diff"] = (
-                    gl.show_diff(ctx["repo_path"], c["hash"], max_chars=ctx["diff_chars"])
+                    untrusted(gl.show_diff(ctx["repo_path"], c["hash"],
+                                           max_chars=ctx["diff_chars"]), "diff")
                     if c else "(no commit)"
                 )
             prompt = fill(
@@ -402,11 +410,13 @@ class Graveyard(Node):
             era = _era_for(c["date"], ctx["eras"]) or {}
             prompt = fill(
                 ctx["template"],
-                hash=c["hash"][:7], subject=c["subject"], author=c["author"], date=c["date"],
+                hash=c["hash"][:7], subject=untrusted(c["subject"], "subject"),
+                author=untrusted(c["author"], "author"), date=c["date"],
                 era_name=era.get("name", "unknown"),
                 era_start=era.get("start", ""), era_end=era.get("end", ""),
                 era_description=era.get("description", ""),
-                diff=gl.show_diff(ctx["repo_path"], c["hash"], max_chars=GRAVE_DIFF_CHARS, stat=True),
+                diff=untrusted(gl.show_diff(ctx["repo_path"], c["hash"],
+                                            max_chars=GRAVE_DIFF_CHARS, stat=True), "diff"),
             )
             with prompt_label("graveyard-entry"):
                 entry_md = call_llm(prompt).strip()

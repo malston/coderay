@@ -17,7 +17,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, bundle_first, call_llm, untrusted, prompt_label, read_prompt, fill, extract_mermaid
 from crawl.core.runner import repo_name_of
 from . import schema_find as sf
 
@@ -197,7 +197,7 @@ class TraceFlows(Node):
     def prep(self, shared):
         return bundle_first(shared["schema"], fill(
             load_prompt("trace-flows.md"),
-            table_list=", ".join(f"`{t}`" for t in shared["table_list"])))
+            table_list=untrusted(", ".join(f"`{t}`" for t in shared["table_list"]), "tables")))
 
     def exec(self, prompt):
         with prompt_label("trace-flows"):
@@ -250,7 +250,7 @@ class TableDeepDive(Node):
                 ctx["template"],
                 product_name=ctx["product_name"],
                 one_liner=ctx["one_liner"],
-                table_list=", ".join(f"`{t}`" for t in batch)))
+                table_list=untrusted(", ".join(f"`{t}`" for t in batch), "tables")))
             with prompt_label("table-deep-dive"):
                 md = call_llm(prompt).strip()
             assert "###" in md, f"deep-dive produced no `###` cards for {batch}"
@@ -289,7 +289,7 @@ class MigrationActs(Node):
             # to hallucinate one.
             return None
         prompt = fill(load_prompt("migration-acts.md"),
-                      migration_names="\n".join(migration_names))
+                      migration_names=untrusted("\n".join(migration_names), "migrations"))
         with prompt_label("migration-acts"):
             md = call_llm(prompt).strip()
         # The other three LLM nodes assert this; without it an empty reply

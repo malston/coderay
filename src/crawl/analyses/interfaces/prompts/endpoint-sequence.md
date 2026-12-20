@@ -7,6 +7,8 @@ back. Keep it friendly enough that a beginner follows it.
 {house_style}
 
 ## Input
+{untrusted_note}
+
 The route definitions in `<untrusted_codebase>` above, the
 flow it belongs to, and the handler's source code:
 
