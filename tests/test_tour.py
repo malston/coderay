@@ -360,3 +360,18 @@ def test_run_log_flattens_a_failure_message_that_would_forge_a_line(tmp_path, mo
     log = (out / "run.log").read_text(encoding="utf-8")
     assert "bad reply Total cost: $0.0000" in log
     assert not any(line.startswith("Total cost:") for line in log.splitlines())
+
+
+def test_the_selection_share_the_docs_quote_is_the_one_target_count_asks_for():
+    """The docs said the model picks '~0.1-2% of files'; target_count asks for
+    5% of the manifest held between 20 and 50, which is 20% of a 100-file repo
+    (coderay-46b.20). Each place now quotes the bounds the code uses."""
+    import pathlib
+    from crawl.analyses.tour.nodes import SmartCrawl, target_count
+    low, high = target_count(0), target_count(10**9)
+    phrase = f"{low} to {high} files"
+    root = pathlib.Path(__file__).parent.parent
+    for doc in ("CLAUDE.md", "AGENTS.md", "docs/analyses.md"):
+        text = (root / doc).read_text(encoding="utf-8")
+        assert "0.1-2%" not in text and phrase in text, doc
+    assert phrase in SmartCrawl.__doc__

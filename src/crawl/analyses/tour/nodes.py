@@ -170,7 +170,8 @@ def slug(s):
 # Step 1. Smart crawl: pick the files that matter
 class SmartCrawl(Node):
     """First filter by extension and size (prune the obvious),
-    then ask the LLM to pick the ~0.1-2% of files that capture the architecture.
+    then ask the LLM to pick the 20 to 50 files that capture the architecture
+    (target_count: 5% of the manifest, held between those bounds).
 
     Two sizes govern that pick, and no flag or environment variable sets
     either: PREVIEW_BUDGET, which prep divides by PREVIEW_CHARS_PER_FILE into a
