@@ -74,14 +74,23 @@ def _output_hint():
 _usage_log = []
 
 # (provider, model) pairs already reported as having no recorded ceiling, so a
-# run says it once rather than once per LLM call.
+# run says it once rather than once per LLM call. Every run starts it empty:
+# tour through reset_usage, the other analyses through run_analysis, which
+# keeps the usage log for an embedder but not this (coderay-6dl).
 _unguarded_reported = set()
+
+
+def forget_unguarded_reports():
+    """Let the next call to an unguarded model warn again. Called at the start
+    of every run, so a long-lived process warns once per run rather than once
+    for its whole life."""
+    _unguarded_reported.clear()
 
 
 def reset_usage():
     """Clear accumulated usage records. Call once before a pipeline run."""
     _usage_log.clear()
-    _unguarded_reported.clear()
+    forget_unguarded_reports()
 
 
 def get_usage():
