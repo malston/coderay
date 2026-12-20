@@ -12,6 +12,7 @@ from .call_llm import CACHE_BREAKPOINT, call_llm
 from .text import printable
 
 HOUSE_STYLE_SLOT = "{house_style}"
+UNTRUSTED_NOTE_SLOT = "{untrusted_note}"
 
 
 def _core_prompt(name):
@@ -42,10 +43,15 @@ def read_prompt(prompts_dir, name):
 
     A prompt that writes prose carries `{house_style}` in its static prefix and
     gets the shared block filled here, so no prompt restates the voice rules; a
-    prompt whose reply is parsed (JSON, YAML) has no slot and is returned as is."""
+    prompt whose reply is parsed (JSON, YAML) has no slot and is returned as is.
+    A prompt that fills repository text through `untrusted()` carries
+    `{untrusted_note}`, filled here with the one sentence saying what those
+    tags mean."""
     template = (prompts_dir / name).read_text(encoding="utf-8")
     if HOUSE_STYLE_SLOT in template:
         template = template.replace(HOUSE_STYLE_SLOT, house_style())
+    if UNTRUSTED_NOTE_SLOT in template:
+        template = template.replace(UNTRUSTED_NOTE_SLOT, _core_prompt("untrusted-note.md"))
     return template
 
 
@@ -65,6 +71,19 @@ def escape_boundary(text):
     return _BOUNDARY_CLOSE.sub(r"<\\/\1", text)
 
 
+def untrusted(text, kind):
+    """Repository text marked as data where it sits in a prompt: wrapped in an
+    `untrusted_<kind>` tag, with closing tags inside escaped. A value of one
+    line stays inline; a longer one gets the tags on lines of their own. For
+    text filled into the task rather than joined in by `bundle_first`; the
+    template carries `{untrusted_note}` to say what the tags mean
+    (agent-projects-5iv6)."""
+    text = escape_boundary(str(text))
+    if "\n" in text:
+        return f"<untrusted_{kind}>\n{text}\n</untrusted_{kind}>"
+    return f"<untrusted_{kind}>{text}</untrusted_{kind}>"
+
+
 def bundle_first(bundle, task):
     """A prompt that leads with the repository text, then a cache breakpoint,
     then the task (agent-projects-p24x).
@@ -78,14 +97,18 @@ def bundle_first(bundle, task):
     return f"{head}{escape_boundary(bundle)}{tail}\n\n{CACHE_BREAKPOINT}\n\n{task}"
 
 
+_SLOT = re.compile(r"\{(\w+)\}")
+
+
 def fill(template, **kwargs):
-    """Fill {key} slots by literal replacement.
+    """Fill {key} slots by literal replacement, in one pass over the template.
 
     Unlike str.format, this leaves the prompts' literal JSON/Mermaid examples
-    (which contain `{ }`) untouched, so the prompt files stay clean copies."""
-    for k, v in kwargs.items():
-        template = template.replace("{" + k + "}", str(v))
-    return template
+    (which contain `{ }`) untouched, so the prompt files stay clean copies. A
+    slot is looked for in the template alone, never in a value already put in:
+    one at a time, a diff holding `{closing_diff}` had another diff's text
+    written into it (agent-projects-5iv6)."""
+    return _SLOT.sub(lambda m: str(kwargs[m[1]]) if m[1] in kwargs else m[0], template)
 
 
 def extract_mermaid(md, kind=None):

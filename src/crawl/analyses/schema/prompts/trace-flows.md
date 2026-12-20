@@ -7,6 +7,8 @@ like walking a new teammate through it.
 {house_style}
 
 ## Input
+{untrusted_note}
+
 The crawled schema in `<untrusted_codebase>` above, and the
 core tables from the tour:
 

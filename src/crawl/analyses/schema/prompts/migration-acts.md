@@ -6,6 +6,8 @@ retelling it as a story a new teammate can follow.
 {house_style}
 
 ## Input
+{untrusted_note}
+
 The timestamped migration folder names, oldest first:
 {migration_names}
 

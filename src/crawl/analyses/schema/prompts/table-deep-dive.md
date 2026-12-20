@@ -7,6 +7,8 @@ call.
 {house_style}
 
 ## Input
+{untrusted_note}
+
 The crawled schema in `<untrusted_codebase>` above, the
 product in one line, and the tables to review, in order:
 

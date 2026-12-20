@@ -18,7 +18,7 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import (DETERMINISTIC_FAILURES, Counts, bundle_first, call_llm,
-                        prompt_label, read_prompt, fill, yaml_call)
+                        prompt_label, read_prompt, fill, untrusted, yaml_call)
 from crawl.core.render import printable
 from . import routes_find as rf
 
@@ -291,7 +291,8 @@ class EndpointSequence(Node):
         # Step 2 — draw the diagram from the handler source.
         prompt = bundle_first(ctx["routes"][:ROUTES_CAP], fill(
             load_prompt("endpoint-sequence.md"), flow=ctx["flow"],
-            handler_source=handler_source or "(handler source unavailable)"))
+            handler_source=(untrusted(handler_source, "source") if handler_source
+                            else "(handler source unavailable)")))
         with prompt_label("endpoint-sequence"):
             md = call_llm(prompt).strip()
         assert "```mermaid" in md or "sequenceDiagram" in md, "no sequence diagram produced"

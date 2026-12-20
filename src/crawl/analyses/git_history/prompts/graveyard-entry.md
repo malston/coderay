@@ -6,6 +6,8 @@ team built and then chose to kill.
 {house_style}
 
 ## Input
+{untrusted_note}
+
 COMMIT
   Hash:    {hash}
   Subject: "{subject}" ({author}, {date})
