@@ -67,6 +67,16 @@ _TIERS = {
     ("anthropic", "claude-haiku-5-5"): (100_000, {
         "input": 0.50, "output": 2.50, "cache_read": 0.05, "cache_write": 0.625,
     }),
+    # developers.openai.com/api/docs/models/gpt-5.6-terra.md, read 2026-12-19:
+    # "Prompts with >272K input tokens are priced at 2x input and 1.5x output
+    # for the full request" (coderay-6ac). The page names no cached-input rate
+    # past the threshold, and crawl records no OpenAI cache reads anyway
+    # (call_llm books prompt_tokens as input), so cache_read keeps its base.
+    # Gemini 3.8 Flash and every Anthropic model but Haiku 5.5 are flat by
+    # prompt length.
+    ("openai", "gpt-5.6-terra"): (272_000, {
+        "input": 4.00, "output": 18.00, "cache_read": 0.20, "cache_write": 0.0,
+    }),
 }
 
 # The most input a model accepts, per model. Kept out of _PER_MILLION because
