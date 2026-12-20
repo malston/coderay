@@ -1,4 +1,3 @@
-import os
 
 import pytest
 import subprocess
@@ -403,47 +402,6 @@ def test_format_session_summary_handles_empty_usage():
     assert "Usage:                 0 input, 0 output, 0 cache read, 0 cache write" in out
 
 
-def _make_repo_files(tmp_path, count, size=500):
-    for i in range(count):
-        (tmp_path / f"file_{i}.py").write_text("x" * size, encoding="utf-8")
-
-
-
-
-
-
-def _dry_run_env(tmp_path, **extra):
-    """A subprocess environment with every knob this project reads cleared, so a
-    developer's shell cannot leak into the run, plus any values the test sets."""
-    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "config"))
-    for var in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "LLM_PROVIDER", "CODEBASE_BUDGET"):
-        env.pop(var, None)
-    env.update(extra)
-    return env
-
-
-def _one_file_repo(tmp_path):
-    repo = tmp_path / "sample_repo"
-    repo.mkdir()
-    (repo / "main.py").write_text("print('hello')\n", encoding="utf-8")
-    return repo
-
-
-
-
-
-    result = subprocess.run(
-        [sys.executable, "-m", "crawl.cli", "tour", str(repo), "--dry-run"],
-        capture_output=True, text=True, env=env,
-    )
-
-    assert result.returncode == 0
-    assert "Estimated cost (dry run)" in result.stdout
-
-
-
-
-
 # coderay-3le. The dry-run estimator sized the codebase from every readable
 # file, where a real run sends the ~20 the model picks, each wrapped in a
 # header block. Measured against five past runs whose selections are on
@@ -543,7 +501,7 @@ def test_the_ceiling_is_never_below_what_a_run_could_send(tmp_path):
     files, root = _repo(tmp_path, [2_000] * 200 + [150_000] * 20)
     sized = estimated_codebase_chars(files, root, budget=10_000_000)
     whole_repo = sum(len(p.read_text(encoding="utf-8")) for p in tmp_path.glob("*.py"))
-    assert sized.most >= sized.likely, f"the ceiling {sized.most:,} is under the expectation {likely:,}"
+    assert sized.most >= sized.likely, f"the ceiling {sized.most:,} is under the expectation {sized.likely:,}"
     assert sized.most >= whole_repo, (
         f"the ceiling {sized.most:,} is under the whole repository {whole_repo:,}, "
         "which a run could send in full")
