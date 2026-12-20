@@ -179,11 +179,13 @@ def _too_large(detail, hint=INPUT_HINT):
     return PromptTooLarge(f"{detail}; {hint}")
 
 
-# The two classes a size refusal arrives as: 400 for a prompt over the model's
-# input ceiling, 413 for a request over the transport's byte limit. They are
-# siblings under APIStatusError, not one a subclass of the other, so catching
-# either alone misses the other.
-_SIZE_REFUSAL_NAMES = ("BadRequestError", "RequestTooLargeError")
+# The two classes a size refusal arrives as: BadRequestError, a 400 for a
+# prompt over the model's input ceiling, and ContentTooLargeError, a 413 for a
+# request over the transport's byte limit. They are siblings under
+# APIStatusError, not one a subclass of the other, so catching either alone
+# misses the other. ContentTooLargeError was RequestTooLargeError before SDK
+# 2.18, which keeps the old name only as a deprecated alias.
+_SIZE_REFUSAL_NAMES = ("BadRequestError", "ContentTooLargeError")
 
 
 def _size_refusal_errors():
@@ -200,7 +202,7 @@ def _is_request_too_large(e):
     """Whether the refusal is the transport's byte-limit one, whose status is
     the whole diagnosis."""
     import anthropic
-    cls = getattr(anthropic, "RequestTooLargeError", None)
+    cls = getattr(anthropic, "ContentTooLargeError", None)
     return isinstance(cls, type) and isinstance(e, cls)
 
 

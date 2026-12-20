@@ -1023,10 +1023,13 @@ def _fake_anthropic_module_raising(api_message, status=400):
     class BadRequestError(APIStatusError):
         pass
 
-    class RequestTooLargeError(APIStatusError):
+    # The SDK's 413 class. Its old name, RequestTooLargeError, survives in SDK
+    # 2.18 only as a deprecated alias, so the fake leaves it out: a handler
+    # still matching the old name fails here (agent-projects-iaq1.3).
+    class ContentTooLargeError(APIStatusError):
         pass
 
-    raised = RequestTooLargeError if status == 413 else BadRequestError
+    raised = ContentTooLargeError if status == 413 else BadRequestError
     body = {"type": "error",
             "error": {"type": "invalid_request_error", "message": api_message}}
 
@@ -1040,7 +1043,7 @@ def _fake_anthropic_module_raising(api_message, status=400):
 
     fake.APIStatusError = APIStatusError
     fake.BadRequestError = BadRequestError
-    fake.RequestTooLargeError = RequestTooLargeError
+    fake.ContentTooLargeError = ContentTooLargeError
     fake.Anthropic = Anthropic
     return fake
 
@@ -1122,7 +1125,7 @@ def test_the_reported_refusal_carries_no_dict_repr(monkeypatch):
 
 
 def test_a_request_over_the_byte_limit_is_reported_as_a_size_problem(monkeypatch):
-    # 413 arrives as RequestTooLargeError, a sibling of BadRequestError rather
+    # 413 arrives as ContentTooLargeError, a sibling of BadRequestError rather
     # than a subclass, so catching the 400 alone misses it. Its status is the
     # whole diagnosis, so it needs no wording match.
     monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module_raising(
@@ -1166,6 +1169,9 @@ def test_sdk_size_refusal_classes_are_named(monkeypatch):
         cls = getattr(anthropic, name, None)
         assert isinstance(cls, type), f"anthropic.{name} is gone"
         assert issubclass(cls, Exception), f"anthropic.{name} is not an exception"
+        # A name the SDK keeps only as an alias is on its way out; RequestTooLargeError
+        # became one for ContentTooLargeError in SDK 2.18 (agent-projects-iaq1.3).
+        assert cls.__name__ == name, f"anthropic.{name} is an alias for {cls.__name__}"
 
     assert len(call_llm_module._size_refusal_errors()) == len(
         call_llm_module._SIZE_REFUSAL_NAMES)
