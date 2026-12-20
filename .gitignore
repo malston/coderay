@@ -16,5 +16,5 @@ output/
 *.db
 .beads-credential-key
 .beads.gate.lock
-.beads/proxieddb/
-.beads/interactions.jsonl
+# Beads lives in a workspace outside this repo; a local .beads/ is never committed.
+.beads/

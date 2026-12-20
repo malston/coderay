@@ -67,7 +67,7 @@ That is all it runs. There is no formatter, no type checker and no coverage gate
 
 ## Tracking work
 
-Issues live in the repo under `.beads/` and are managed with the `bd` command (Beads). `bd list --status=open` shows what is open, `bd show <id>` shows one issue with its notes and design field, and `bd human list` shows the issues waiting on a decision from a person. Larger pieces of work are epics with child issues. Claude Code sessions in this repo load the `beads` skill from `.claude/skills/beads/` and use `bd` the same way.
+Issues are managed with the `bd` command (Beads) in a beads workspace outside this repo, so a clone carries none of them. Where that workspace is set up, `bd list --status=open` shows what is open, `bd show <id>` shows one issue with its notes and design field, and `bd human list` shows the issues waiting on a decision from a person. Larger pieces of work are epics with child issues. Claude Code sessions in this repo load the `beads` skill from `.claude/skills/beads/` and use `bd` the same way.
 
 ## Working an epic unattended
 
