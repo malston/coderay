@@ -52,3 +52,8 @@ packages = [
 "crawl.analyses.schema" = ["prompts/*.md"]
 "crawl.analyses.git_history" = ["prompts/*.md"]
 "crawl.analyses.product_intent" = ["prompts/*.md"]
+
+[tool.pytest.ini_options]
+# This checkout's own source, ahead of wherever the editable install points:
+# in a git worktree that is the main checkout (coderay-46b.16).
+pythonpath = ["src"]
