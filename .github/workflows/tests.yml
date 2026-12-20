@@ -38,3 +38,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check spelling
         run: python3 scripts/find_british_spellings.py
+
+  lint:
+    # Pyflakes rules only (pyproject's [tool.ruff.lint]): an unused import or a
+    # redefined test name, the latter of which hid a test from the suite until
+    # this job existed (agent-projects-dkd9). Its own named check, like spelling.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Check for pyflakes findings
+        run: uv run ruff check src tests

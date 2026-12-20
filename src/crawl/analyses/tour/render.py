@@ -2,7 +2,6 @@
 import html
 import os
 import re
-from datetime import date
 from typing import NamedTuple
 
 from crawl.core.files import write_text_atomic

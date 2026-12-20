@@ -202,7 +202,6 @@ def test_tour_sizes_its_bundle_from_what_a_run_sends_not_the_repository(repo):
     model picks, not every readable file. The plan reads
     estimated_codebase_chars, so the two agree."""
     from crawl.analyses.tour.render import estimated_codebase_chars
-    from crawl.analyses.tour.nodes import target_count
     analysis = ANALYSES["tour"]
     args = _args(repo)
     crawled = analysis.crawl(args)
@@ -238,7 +237,6 @@ def test_tour_says_when_its_figure_rests_on_few_readable_files(tmp_path):
     """Ported from _dry_run_unreadable_note (PR #115). A run is not refused for
     this: post skips every file it cannot read and every call goes out against
     an empty codebase, paid for at the quoted figure. No other line says so."""
-    import subprocess
     (tmp_path / "a.py").write_bytes(b"\xff\xfe\x00bad")
     (tmp_path / "b.py").write_bytes(b"\xff\xfe\x00bad")
     analysis = ANALYSES["tour"]

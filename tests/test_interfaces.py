@@ -143,7 +143,6 @@ def test_endpoint_sequence_exec_retry_does_not_double_count(monkeypatch):
     tallies into a fresh local Counts() per attempt and post() merges once."""
     import crawl.analyses.interfaces.nodes as interfaces_nodes
     from crawl.analyses.interfaces.nodes import EndpointSequence
-    from crawl.core import Counts
 
     def fake_pick_endpoint(menu, routes):
         return "GET /api/x", ["handler.ts"]
@@ -163,7 +162,7 @@ def test_endpoint_sequence_exec_retry_does_not_double_count(monkeypatch):
     node = EndpointSequence()
     ctx = node.prep({"repo_path": "/tmp/x", "routes": "r", "menu_md": "m",
                      "flows_md": "", "route_files": []})
-    first = node.exec(ctx)
+    node.exec(ctx)
     second = node.exec(ctx)   # simulates pocketflow retrying the same ctx
 
     shared = {}

@@ -14,7 +14,7 @@ from crawl.core.runner import (append_run_log, format_session_summary,
                                 report_redactions, require_directory, run_flow,
                                 run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
-from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, ESTIMATING, NO_SOURCE,
+from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, ESTIMATING,
                                        PREVIEW_CHARS_PER_FILE, PipelineState,
                                        SmartCrawl)
 from crawl.core.drop_advice import drop_note, significant_drop

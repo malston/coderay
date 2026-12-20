@@ -12,7 +12,7 @@ from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, cached_prefix_chars, overview_prompt, shell_chars
-from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, PER_LAYER_SAMPLE, build_bundle
+from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, build_bundle
 from .nodes import BuildBundle, Pipeline, LayerCode, Trace, empty_bundle_reason
 
 NAME = "backend"
