@@ -28,7 +28,7 @@ from typing import TypedDict
 from pocketflow import Node, BatchNode
 
 from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, bundle_first, call_llm,
-                        fill, list_files, prompt_label, read_prompt, safe_read, yaml_call)
+                        escape_boundary, fill, list_files, prompt_label, read_prompt, safe_read, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.preview import PATH_LIMIT
@@ -270,9 +270,9 @@ class SmartCrawl(Node):
 
         prompt = fill(
             read_prompt(PROMPTS_DIR, "select-files.md"),
-            manifest=manifest,
             chars_per_file=chars_per_file,
             target_count=target,
+            manifest=escape_boundary(manifest),  # last, so no slot inside it is filled
         )
         return prompt, files, root
 

@@ -16,6 +16,7 @@ from .call_llm import (  # noqa: F401
 )
 from .llm import (  # noqa: F401
     bundle_first,
+    escape_boundary,
     house_style,
     read_prompt,
     fill,

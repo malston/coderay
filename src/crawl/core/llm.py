@@ -49,6 +49,22 @@ def read_prompt(prompts_dir, name):
     return template
 
 
+# A closing tag whose name starts with untrusted_, in any letter case and with
+# stray spaces around the slash, which a model could still read as a close.
+_BOUNDARY_CLOSE = re.compile(r"<\s*/\s*(untrusted_)", re.IGNORECASE)
+
+
+def escape_boundary(text):
+    """Repository text with every closing `untrusted_` tag escaped, so the
+    boundary it is joined into keeps its one real close (agent-projects-p17a).
+    `</untrusted_codebase>` in a repo file had ended the boundary early, and
+    the text after it read as instructions. Deterministic, so a cached prefix
+    stays the same on every call. Lookalikes are not handled: an HTML entity
+    (`&lt;/untrusted_codebase&gt;`), fullwidth brackets, or a hyphen for the
+    underscore."""
+    return _BOUNDARY_CLOSE.sub(r"<\\/\1", text)
+
+
 def bundle_first(bundle, task):
     """A prompt that leads with the repository text, then a cache breakpoint,
     then the task (agent-projects-p24x).
@@ -59,7 +75,7 @@ def bundle_first(bundle, task):
     query anyway. The bundle is joined in, never filled: it is repository
     text, and a `{slot}` inside it is a literal."""
     head, _, tail = _core_prompt("untrusted-bundle.md").partition("{bundle}")
-    return f"{head}{bundle}{tail}\n\n{CACHE_BREAKPOINT}\n\n{task}"
+    return f"{head}{escape_boundary(bundle)}{tail}\n\n{CACHE_BREAKPOINT}\n\n{task}"
 
 
 def fill(template, **kwargs):
