@@ -54,7 +54,11 @@ def _footer(shared):
     note = stats.get("sdk_unavailable")
     config_files = stats.get("config_files", 0)
     found = stats.get("config_files_found", config_files)
-    excluded = found - config_files
+    # config_files counts the sections that reached the model; the rest were
+    # cut by the budget or empty, and the footer says which (coderay-2o3.3).
+    cut = stats.get("config_files_cut", 0)
+    excluded = found - config_files - cut
+    of_found = "" if found == config_files else f" of {found} found"
     unreadable_config = _count_note(stats.get("config_files_unreadable", 0),
                                     "config file", "{be} unreadable or refused")
     manifest_notes = manifest_problem_notes(stats.get("manifest_problems", {}))
@@ -64,12 +68,16 @@ def _footer(shared):
                                 "env file", "{be} truncated by the read limit; only what fit was parsed")
     truncated_config = _count_note(stats.get("config_files_truncated", 0),
                                    "config file", "{be} truncated by the read limit; only what fit was parsed")
-    return (f"Overlaid from {config_files} config files, "
+    return (f"Overlaid from {config_files} config files{of_found}, "
             f"{stats.get('deps', 0)} dependencies, "
             f"{stats.get('integrations', 0)} integrations."
             + (f" {excluded} more config file{'s' if excluded != 1 else ''} "
                f"{'were' if excluded != 1 else 'was'} found but did not reach the bundle "
                "(empty)." if excluded > 0 else "")
+            + (f" {cut} more config file{'s' if cut != 1 else ''} "
+               f"{'were' if cut != 1 else 'was'} cut by the codebase budget." if cut > 0 else "")
+            + (" The bundle was cut at the codebase budget, so the last source in it is "
+               "incomplete." if stats.get("truncated") else "")
             + (f" {unreadable_config}." if unreadable_config else "")
             + (f" {truncated_config}." if truncated_config else "")
             + "".join(f" {manifest_note}." for manifest_note in manifest_notes)

@@ -440,3 +440,11 @@ def test_drop_note_custom_cause_reaches_every_branch(weights, dropped):
     note = drop_note(dropped, weights, cause="the test cause")
     assert "dropped by the test cause" in note
     assert "by the budget" not in note
+
+
+def test_a_schema_override_travels_into_the_pre_flight_command():
+    """coderay-2o3.5: without --schema the command would find the schema by
+    convention, a different bundle from the run's."""
+    assert "--schema db/my\\ schema.sql" not in convention_pointer("schema", "/r", 100)
+    cmd = convention_pointer("schema", "/r", 100, schema="db/my schema.sql")
+    assert "--schema 'db/my schema.sql'" in cmd

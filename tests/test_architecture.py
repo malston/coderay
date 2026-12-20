@@ -367,3 +367,22 @@ def test_the_footer_says_when_the_program_cap_was_reached():
         "config_files": 40, "deps": 0, "integrations": 0,
         "iac_frameworks": ["AWS CDK"], "iac_declared": ["AWS CDK"], "iac_capped": True}})
     assert "program files was reached" in footer
+
+
+def test_the_footer_says_how_many_config_files_the_budget_cut():
+    """coderay-2o3.3: interfaces' footer already says 'of N found'; the
+    architecture footer claimed every config file it found."""
+    stats = {"config_files": 6, "config_files_found": 40, "config_files_cut": 30,
+             "deps": 0, "integrations": 0, "truncated": True}
+    footer = architecture._footer({"arch_stats": stats})
+    assert "Overlaid from 6 config files of 40 found" in footer
+    assert "30 more config files were cut by the codebase budget" in footer
+    assert "4 more config files were found but did not reach the bundle (empty)" in footer
+    assert "incomplete" in footer
+
+
+def test_the_footer_says_nothing_extra_when_every_config_file_reached_the_model():
+    footer = architecture._footer({"arch_stats": {"config_files": 3, "config_files_found": 3,
+                                                  "deps": 0, "integrations": 0}})
+    assert "Overlaid from 3 config files," in footer
+    assert "cut by the codebase budget" not in footer and "incomplete" not in footer

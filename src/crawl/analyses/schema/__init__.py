@@ -73,9 +73,16 @@ def _hero_prefix(shared):
             '    </section>\n')
 
 def _footer(shared):
+    # The path already says "N files of M found" where files were left out; the
+    # footer adds why, as interfaces' does (coderay-2o3.3).
+    cut = len(shared.get("schema_budget_cut", []))
     return (f"Read from {esc(shared.get('schema_path', ''))} &middot; "
             f"{len(shared.get('table_list', []))} core tables &middot; "
-            f"{len(shared.get('migration_names', []))} migrations.")
+            f"{len(shared.get('migration_names', []))} migrations."
+            + (f" {cut} schema file{'s' if cut != 1 else ''} {'were' if cut != 1 else 'was'} "
+               "cut by the codebase budget." if cut else "")
+            + (" The schema was truncated at the codebase budget, so the model read less "
+               "than the whole file." if TRUNCATION_MARKER in shared.get("schema", "") else ""))
 
 def _md_preamble(shared):
     one_liner = shared.get("one_liner")

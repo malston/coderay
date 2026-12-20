@@ -351,3 +351,15 @@ def test_find_schema_names_the_truncation_a_single_file_schema_hides(tmp_path, c
     out = capsys.readouterr().out
     assert "truncated at the 200-char budget" in out
     assert "estimate-token-usage" not in out, "a single file has nothing an --exclude could free"
+
+
+def test_a_run_with_a_schema_override_points_at_a_command_carrying_it(monkeypatch, capsys):
+    """coderay-2o3.5. Latent today, since an override never reaches the
+    significance gate; the run passes its override through anyway."""
+    monkeypatch.setattr(n, "significant_drop", lambda dropped, total: True)
+    shared = {"repo_path": "/r"}
+    schema = {"kind": "sql", "path": "db/x.sql", "files": ["db/x.sql"], "dropped": [],
+              "budget_cut": ["db/y.sql"], "text": "CREATE TABLE t (id int);"}
+    n.FindSchema().post(shared, ("/r", "db/x.sql", 100, None), (schema, None, []))
+    assert "--schema db/x.sql" in capsys.readouterr().out
+    assert shared["schema_budget_cut"] == ["db/y.sql"]  # what the footer reads (coderay-2o3.3)

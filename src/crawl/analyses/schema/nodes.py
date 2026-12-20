@@ -127,6 +127,7 @@ class FindSchema(Node):
         shared["schema_kind"] = schema["kind"]
         shared["schema_path"] = schema["path"]
         shared["schema_files"] = schema["files"]
+        shared["schema_budget_cut"] = schema["budget_cut"]
         shared["migration_dir"] = mig_dir
         shared["migration_names"] = mig_names
         print(f"  Schema: {schema['path']} ({schema['kind']}, {len(schema['text']):,} chars); "
@@ -143,9 +144,10 @@ class FindSchema(Node):
         # already raised above, so the files list alone is that same number.
         cut = schema["budget_cut"]
         if significant_drop(len(cut), len(schema["files"])):
-            _repo, _override, budget, _tally = prep_res
+            _repo, override, budget, _tally = prep_res
             print(f"  {len(cut)} schema files were cut by the codebase budget. "
-                  + convention_pointer("schema", shared["repo_path"], budget), flush=True)
+                  + convention_pointer("schema", shared["repo_path"], budget, schema=override),
+                  flush=True)
 
 
 class SchemaTour(Node):

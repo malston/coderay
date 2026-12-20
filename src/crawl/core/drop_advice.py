@@ -278,7 +278,8 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
             "so there is no pattern worth naming.")
 
 
-def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude=None):
+def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude=None,
+                     schema=None):
     """The pre-flight command for THIS run, flags and all.
 
     Bare defaults would describe a different bundle than the one that just
@@ -295,13 +296,17 @@ def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude
     """
     argv = ["crawl", "estimate-token-usage", analysis, repo_path,
             "--codebase-budget", str(codebase_budget)]
+    # A schema override names a different bundle from the convention the
+    # command would otherwise use to find one (coderay-2o3.5).
+    if schema:
+        argv += ["--schema", schema]
     for flag, patterns in (("--include", include), ("--exclude", exclude)):
         for pattern in patterns or ():
             argv += [flag, pattern]
     return " ".join(shlex.quote(arg) for arg in argv) + " --verbose"
 
 
-def convention_pointer(analysis, repo_path, codebase_budget):
+def convention_pointer(analysis, repo_path, codebase_budget, schema=None):
     """The same job as drop_pointer, for the analyses that find their files by
     convention (architecture, interfaces, schema).
 
@@ -311,7 +316,7 @@ def convention_pointer(analysis, repo_path, codebase_budget):
     run say the same thing about a run that left files out (coderay-46b.18).
     """
     return (f"{CONVENTION_NOTE} Run "
-            f"'{estimate_command(analysis, repo_path, codebase_budget)}' "
+            f"'{estimate_command(analysis, repo_path, codebase_budget, schema=schema)}' "
             "before a real run to see which files go in.")
 
 
