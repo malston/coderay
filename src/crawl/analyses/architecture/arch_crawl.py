@@ -94,8 +94,10 @@ SDK_GREP_MAX_LINES = 400   # _sdk_grep's line cap; referenced again where a cap 
 SDK_GREP_TIMEOUT = 30      # seconds; a slow network mount must not hang the run with no message
 
 # Node and Python SDK / client imports that name an external node. Kept broad but specific.
+# The grep's prefix consumes the opening quote, so the plain redis client is
+# matched up to its closing one, which keeps redis-om out (agent-projects-w1se).
 SDK_RE = (r"(stripe|twilio|@?aws-sdk|aws-sdk|googleapis|@google-cloud|ioredis|"
-          r"'redis'|\"redis\"|nodemailer|@sendgrid|resend|@slack|slack|openai|"
+          r"redis['\"]|nodemailer|@sendgrid|resend|@slack|slack|openai|"
           r"@sentry|@prisma/client|mongodb|mysql2?|pg|kafkajs|bullmq|amqplib|"
           r"@aws-sdk/client-s3|boto3|sib-api|mailgun|postmark|hubspot|"
           r"@salesforce|algolia|elastic|pusher|ably|firebase|@?anthropic)")
