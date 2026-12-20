@@ -210,8 +210,9 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     parts = [header] + [block for _rel, block in ordered]
     files = [rel for rel, _block in ordered]  # what left the machine (coderay-3eu)
     # Measured here, after sampling and the budget, because only a bundled file
-    # spent anything: an --exclude recommendation grounded in a file the sample
-    # left out would free no room (coderay-0u7.2).
+    # spent anything: an --exclude recommendation (preview()'s drop note,
+    # coderay-0u7.3) grounded in a file the sample left out would free no room
+    # (coderay-0u7.2).
     file_chars = {rel: len(block) for rel, block in ordered}
     # A file can match a layer and still not reach the bundle: empty, unreadable,
     # past the budget, or past its layer's sample cap. They are named as one set

@@ -11,7 +11,8 @@ def test_pipeline_state_documents_every_key_the_nodes_use():
         "preview_budget", "target_files", "codebase_budget", "chapter_context_window",
         # Written by SmartCrawl.prep. previewed_files has been in sent() and the
         # manifest since coderay-3eu without ever being declared here;
-        # source_files_found joins it for the pre-flight preview.
+        # source_files_found joins it for the pre-flight preview, and
+        # preview_file_chars records each manifest entry's length (coderay-0u7.2).
         "previewed_files", "source_files_found", "preview_file_chars",
         "unmatched_patterns",
         "codebase", "selected_files", "selection_reasoning",

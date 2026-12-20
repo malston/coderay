@@ -80,9 +80,9 @@ class PipelineState(TypedDict, total=False):
     """The dict threaded through create_tour_flow()'s nodes (SmartCrawl >>
     ExtractGraph >> Analyze >> Relate >> WriteChapters), and read afterward by
     crawl.analyses.tour.render's renderers. Not validated at runtime -- documents the contract each node's
-    untyped `shared[...]` subscripts rely on. Every key past instructions is
-    optional at the type level since it's only present once the node that
-    writes it has run.
+    untyped `shared[...]` subscripts rely on. Every key is optional at the type
+    level (total=False): the caller's keys are there from the start, and the
+    rest only once the node that writes them has run.
 
     Set by the caller before the flow runs:
       repo_path               str   directory to analyze
@@ -107,7 +107,8 @@ class PipelineState(TypedDict, total=False):
       source_files_found       int        files list_files kept, before the preview cap
       preview_dropped_files    list[str]  files the preview cap kept out of that prompt
       preview_manifest_chars   int        length of the manifest those heads built
-      preview_file_chars       dict[str, int]  each previewed file's entry in that manifest
+      preview_file_chars       dict[str, int]  the length of each previewed file's entry in
+                                     that manifest; recorded, read by no node (coderay-46b.14)
       unmatched_patterns       list[UnmatchedPattern]  --include/--exclude patterns that matched
                                      no file, for preview() to name (coderay-46b.5)
 
