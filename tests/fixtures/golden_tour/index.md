@@ -1,3 +1,4 @@
+<!-- crawl tour index: lists the chapter files this run wrote -->
 # toy_repo <script>alert(1)</script>
 
 _Lens: beginner-tutorial_

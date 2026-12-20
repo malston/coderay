@@ -241,6 +241,25 @@ def test_run_does_not_sweep_a_directory_the_user_chose(tmp_path, monkeypatch, ca
     assert "Removed" not in capsys.readouterr().out
 
 
+def test_run_clears_only_the_chapters_crawls_last_index_listed_in_a_chosen_out(tmp_path, monkeypatch, capsys):
+    """coderay-2o3.7. Running a shorter tour into the same --out twice left the
+    earlier chapters beside the new index. The previous index.md crawl wrote is
+    the record of what it wrote, so only those go; the user's ADRs stay."""
+    from crawl.analyses.tour.render import write_index_md
+    out = tmp_path / "adr"
+    out.mkdir()
+    (out / "0001_use_postgres.md").write_text("theirs", encoding="utf-8")
+    (out / "01_gone.md").write_text("from the run before", encoding="utf-8")
+    write_index_md([{"name": "Gone", "filename": "01_gone.md", "content": ""}],
+                   "repo", "beginner-tutorial", "s", "graph TD", str(out), "2026-12-01")
+
+    _tour_run(tmp_path, monkeypatch, out_flag=str(out), default_dir=tmp_path / "unused")
+
+    assert not (out / "01_gone.md").exists()
+    assert (out / "0001_use_postgres.md").read_text(encoding="utf-8") == "theirs"
+    assert "Removed 1 chapter file an earlier run left" in capsys.readouterr().out
+
+
 def test_run_says_nothing_when_the_directory_held_no_earlier_chapters(tmp_path, monkeypatch, capsys):
     out = tmp_path / "o"
     out.mkdir()
