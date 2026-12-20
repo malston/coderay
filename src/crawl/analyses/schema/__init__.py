@@ -106,11 +106,12 @@ def add_arguments(parser):
 
 def crawl(args):
     """The crawl step, run once and projected two ways by preview and
-    prompt_plan. Returns the schema record and the migration names; the shape
-    stays private to this analysis (coderay-lfd)."""
+    prompt_plan. Returns the schema record, the migration names the prompt
+    carries, and the repo-relative file behind each; the shape stays private
+    to this analysis (coderay-lfd)."""
     schema = find_schema(args.repo_path, args.schema, args.codebase_budget)
-    _mig_dir, mig_names = find_migrations(args.repo_path)
-    return schema, mig_names
+    _mig_dir, mig_names, mig_paths = find_migrations(args.repo_path)
+    return schema, mig_names, mig_paths
 
 
 def preview(args, crawled=None) -> Preview:
@@ -121,7 +122,7 @@ def preview(args, crawled=None) -> Preview:
     find_schema names a file before it reads it, so a --schema path that is
     missing, unreadable or refused comes back named with empty text. Counting the
     name would report a file this command never read."""
-    schema, mig_names = crawl(args) if crawled is None else crawled
+    schema, mig_names, mig_paths = crawl(args) if crawled is None else crawled
     read = schema["files"] if schema["text"] else []
     notes = []
     if schema["files"] and not schema["text"]:
@@ -144,8 +145,8 @@ def preview(args, crawled=None) -> Preview:
     if mig_names and len(mig_names) < MIGRATION_FLOOR:
         notes.append(f"{len(mig_names)} migrations is below the floor of {MIGRATION_FLOOR}; "
                      "a real run skips the migration pass entirely.")
-    return {"counts": {"schema files read": len(read), "migrations found": len(mig_names)},
-            "files": {"schema": read, "migrations": mig_names,
+    return {"counts": {"schema files read": len(read), "migrations found": len(mig_paths)},
+            "files": {"schema": read, "migrations": mig_paths,
                       "left out of the schema": schema["dropped"]},
             "included": read, "dropped": schema["dropped"], "notes": notes}
 
@@ -192,7 +193,7 @@ def overview_spec(shared):
 
 def sample_text(crawled):
     """The repository text a token count samples."""
-    schema, _migrations = crawled
+    schema, _migrations, _paths = crawled
     return schema["text"]
 
 
@@ -206,7 +207,7 @@ def prompt_plan(args, crawled):
     but as names, not text, and they are sized separately below."""
     from .nodes import (BATCH_ESTIMATE, MIGRATION_FLOOR, PROMPTS_DIR,
                         TABLE_ESTIMATE, TableDeepDive)
-    schema, migrations = crawled
+    schema, migrations, _paths = crawled
     body = len(schema["text"])
     acts = 1 if len(migrations) >= MIGRATION_FLOOR else 0
     return [

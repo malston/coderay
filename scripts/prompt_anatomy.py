@@ -181,7 +181,7 @@ def assembled_chars(analysis, crawled):
     if analysis == "tour":
         return crawled.get("preview_manifest_chars", 0)
     if analysis == "schema":
-        schema, _migrations = crawled
+        schema, *_migrations = crawled
         return len(schema["text"])
     text, *_rest = crawled          # backend, architecture, interfaces, product_intent
     return len(text)
@@ -201,7 +201,9 @@ def crawled_chars(analysis, name, slots, preview, crawled, repo_path):
         return carried, (f"crawled part only, truncated at {caps[0]:,}; "
                          f"{', '.join(model_slots)} unknowable before the run")
     if analysis == "schema" and name == "migration-acts.md":
-        names = preview["files"].get("migrations", [])
+        # The names the prompt carries, from the crawl; the preview's group
+        # holds the file behind each, for a reader (coderay-878.6).
+        _schema, names, _paths = crawled
         return sum(len(x) + 1 for x in names), None
     if analysis == "tour":
         return assembled_chars(analysis, crawled), "manifest, not the bundle"
@@ -294,7 +296,7 @@ def report(analysis, args):
 
 def dump(analysis, which, args):
     """Print one prompt with its slots filled, so you can read what is sent."""
-    preview, _crawled, err = crawl_preview(analysis, args)
+    preview, crawled, err = crawl_preview(analysis, args)
     if err:
         sys.exit(f"{analysis}: crawl step failed: {err}")
     for name, slots in SLOTS[analysis].items():
@@ -311,7 +313,7 @@ def dump(analysis, which, args):
             elif kind == "small":
                 values[slot] = f"<<{slot}>>"
             else:
-                values[slot] = "\n".join(preview["files"].get("migrations", [])) \
+                values[slot] = "\n".join(crawled[1]) \
                     if slot == "migration_names" else f"<<{slot}: crawled text>>"
         print(fill(read_prompt(prompts_dir(analysis), name), **values))
         return
