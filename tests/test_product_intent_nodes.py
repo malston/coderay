@@ -58,12 +58,12 @@ def test_bundle_keeps_whole_files_and_reports_what_the_budget_dropped(tmp_path):
     file reads as a finished one to the model."""
     repo = _tree(tmp_path, {f"src/f{i}.py": f"x = {i}\n" * 20 for i in range(10)})
     bundle, stats = n.bundle(repo, max_chars=800)
-    assert stats["included"] < 10 and stats["dropped"] == 10 - stats["included"]
+    assert stats["included"] < 10 and len(stats["dropped_files"]) == 10 - stats["included"]
     assert all(block.count("x = ") % 20 == 0 for block in bundle.split("File: ")[1:])
     assert "File: src/f0.py" in bundle
     whole, whole_stats = n.bundle(repo, max_chars=10 ** 6)
     whole_stats.pop("redactions")
-    assert whole_stats == {"included": 10, "dropped": 0, "unreadable": 0,
+    assert whole_stats == {"included": 10, "unreadable": 0,
                            "files": [f"src/f{i}.py" for i in range(10)], "dropped_files": [],
                            "file_chars": whole_stats["file_chars"], "unmatched_patterns": []}
     # The count and the names are the same list, so they cannot disagree (coderay-05w.4)
@@ -187,7 +187,7 @@ def test_bundle_counts_the_files_it_could_not_read(tmp_path, capsys):
     pathlib.Path(repo, "src/b.py").write_bytes(b"\xff\xfe\x00binary")
     bundle, stats = n.bundle(repo)
     stats.pop("redactions")
-    assert stats == {"included": 1, "dropped": 0, "unreadable": 1, "files": ["src/a.py"],
+    assert stats == {"included": 1, "unreadable": 1, "files": ["src/a.py"],
                      "dropped_files": [], "file_chars": stats["file_chars"],
                      "unmatched_patterns": []}
     assert set(stats["file_chars"]) == {"src/a.py"}
@@ -198,7 +198,7 @@ def test_bundle_counts_the_files_it_could_not_read(tmp_path, capsys):
 def test_bundle_drop_line_tells_the_user_how_to_steer(tmp_path, capsys, monkeypatch):
     """The budget itself is tested above; this pins the message. Below the
     significant-drop threshold (coderay-9d0.3), the generic hint stays."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 5, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped_files": [f"d{i}.py" for i in range(5)], "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert "Dropped 5 files" in out and "--include" in out and "--exclude" in out
@@ -210,7 +210,7 @@ def test_bundle_drop_line_carries_the_runs_own_budget_and_filters(tmp_path, caps
     defaults when a custom budget or filter produced the drop sends the user
     to a different bundle than the one that just failed them, which is
     exactly when the advice is needed (Codex adversarial review)."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped_files": [f"d{i}.py" for i in range(30)], "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": ["src/**"],
                        "exclude": ["**/*_test.go", "gen/**"], "codebase_budget": 4242})
     out = capsys.readouterr().out
@@ -222,7 +222,7 @@ def test_bundle_drop_line_carries_the_runs_own_budget_and_filters(tmp_path, caps
 def test_bundle_drop_line_omits_filters_the_run_did_not_use(tmp_path, capsys, monkeypatch):
     """A run with no --include/--exclude gets a command with none: an empty
     flag would be noise, and a wrong one would change the bundle."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped_files": [f"d{i}.py" for i in range(30)], "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": [],
                        "codebase_budget": 4242})
     command = capsys.readouterr().out.split("Run '")[1].split("'\n")[0].split("' before")[0]
@@ -235,7 +235,7 @@ def test_bundle_drop_line_quotes_a_repo_path_with_a_space(capsys, monkeypatch, t
     with a space breaks it into two shell words."""
     spaced = tmp_path / "my repo"
     spaced.mkdir()
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped_files": [f"d{i}.py" for i in range(30)], "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(spaced), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert shlex.quote(str(spaced)) in out
@@ -245,7 +245,7 @@ def test_bundle_drop_line_points_to_estimate_token_usage_past_the_threshold(tmp_
     """coderay-9d0.3: once the drop is significant (repo_path already spent
     money on this run), the pointer is toward checking before the *next* one,
     not a generic --include/--exclude hint that arrives too late to act on."""
-    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped": 30, "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
+    monkeypatch.setattr(n, "bundle", lambda *a, **k: ("File: x\n", {"included": 1, "dropped_files": [f"d{i}.py" for i in range(30)], "unreadable": 0, "files": ["x"], "redactions": Counts(), "unmatched_patterns": []}))
     n.FetchRepo().run({"repo_path": str(tmp_path), "include": [], "exclude": []})
     out = capsys.readouterr().out
     assert "Dropped 30" in out
@@ -395,3 +395,10 @@ def test_sent_records_the_patterns_a_run_used():
     assert product_intent.sent({"bundle_files": ["src/a.py"], "exclude": ["tests/**"]}) == {
         "files": ["src/a.py"], "exclude": ["tests/**"]}
     assert product_intent.sent({"bundle_files": ["src/a.py"]}) == {"files": ["src/a.py"]}
+
+
+def test_bundle_stats_carry_the_dropped_list_and_no_count_beside_it(tmp_path):
+    """coderay-878.1. "dropped" was len(dropped_files) stored beside it."""
+    repo = _tree(tmp_path, {f"src/f{i}.py": "x = 1\n" * 50 for i in range(10)})
+    _, stats = n.bundle(repo, max_chars=600)
+    assert "dropped" not in stats and stats["dropped_files"]

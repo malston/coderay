@@ -240,10 +240,10 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     if not files:
         # The counts header alone tells the model nothing it can read a backend
         # from, and a truthy bundle hides "found nothing" from the caller.
-        return "", {"counts": dict(counts), "included": 0, "files": [], "dropped_files": dropped,
+        return "", {"counts": dict(counts), "files": [], "dropped_files": dropped,
                     "file_chars": {}, "redactions": redactions,
                     "budget_cut": sorted(budget_cut), "unmatched_patterns": unmatched}
 
-    return "".join(parts), {"counts": dict(counts), "included": len(files), "files": files,
+    return "".join(parts), {"counts": dict(counts), "files": files,
                             "dropped_files": dropped, "file_chars": file_chars, "redactions": redactions,
                             "budget_cut": sorted(budget_cut), "unmatched_patterns": unmatched}

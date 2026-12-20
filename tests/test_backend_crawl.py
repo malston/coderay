@@ -122,7 +122,7 @@ def test_build_bundle_counts_every_layer_and_includes_the_spine(tmp_path):
     assert "LAYER FILE COUNTS" in bundle
     assert "LAYER ROUTE: app/urls.py" in bundle
     assert "urlpatterns = []" in bundle
-    assert stats["included"] == 4
+    assert len(stats["files"]) == 4
 
 
 def test_build_bundle_redacts_and_counts(tmp_path):
@@ -148,7 +148,7 @@ def test_build_bundle_returns_an_empty_bundle_for_a_repo_with_no_backend(tmp_pat
     repo = _repo(tmp_path, {"README.md": "# hi\n", "index.html": "<p>x</p>\n"})
     bundle, stats = bc.build_bundle(repo)
     assert stats["counts"] == {}
-    assert stats["included"] == 0
+    assert len(stats["files"]) == 0
     assert stats["file_chars"] == {}
 
 
@@ -157,7 +157,7 @@ def test_build_bundle_caps_total_size(tmp_path):
     bundle, stats = bc.build_bundle(repo, max_chars=6000)
     assert len(bundle) <= 6000
     assert stats["counts"]["route"] == 20
-    assert stats["included"] < 20
+    assert len(stats["files"]) < 20
 
 
 def test_build_bundle_samples_handlers_and_prefers_core_names(tmp_path):
@@ -173,7 +173,7 @@ def test_build_bundle_samples_handlers_and_prefers_core_names(tmp_path):
     repo = _repo(tmp_path, files)
     bundle, stats = bc.build_bundle(repo, per_layer_sample=1)
     assert stats["counts"]["handler"] == 21
-    assert stats["included"] == 1
+    assert len(stats["files"]) == 1
     assert "app/views/message.py" in bundle
     assert "app/views/aaa0.py" not in bundle
 
@@ -293,7 +293,7 @@ def test_build_bundle_samples_from_readable_files_not_from_the_first_n_paths(tmp
     repo = _repo(tmp_path, files)
     bundle, stats = bc.build_bundle(repo)
     stats.pop("redactions")
-    assert stats == {"counts": {"handler": 19}, "included": 1, "files": ["app/views/zeta.py"],
+    assert stats == {"counts": {"handler": 19}, "files": ["app/views/zeta.py"],
                      "dropped_files": [f"app/views/a{i:02d}.py" for i in range(18)],
                      "file_chars": {"app/views/zeta.py": len(
                          bc._block("handler", "app/views/zeta.py", "def z(): pass\n"))},
@@ -632,3 +632,11 @@ def test_the_counts_header_says_whole_repo_when_nothing_narrowed_the_walk(tmp_pa
     repo = _repo(tmp_path, {"app/urls.py": "urlpatterns = []\n"})
     bundle, _ = bc.build_bundle(repo)
     assert bundle.splitlines()[0] == "===== LAYER FILE COUNTS (whole repo) ====="
+
+
+def test_the_stats_carry_the_bundled_list_and_no_count_beside_it(tmp_path):
+    """coderay-878.1. "included" was len(files) stored beside files; a reader
+    takes len() of the list, so the two cannot disagree."""
+    repo = _repo(tmp_path, {"app/urls.py": "urlpatterns = []\n"})
+    _, stats = bc.build_bundle(repo)
+    assert "included" not in stats and stats["files"] == ["app/urls.py"]

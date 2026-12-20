@@ -93,7 +93,7 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
         # exclude something has to be grounded in what actually costs
         # anything (coderay-9d0.3).
         file_chars[rel] = len(block)
-    return "\n".join(parts), {"included": len(files), "dropped": len(dropped), "unreadable": unreadable,
+    return "\n".join(parts), {"included": len(files), "unreadable": unreadable,
                               "files": files, "dropped_files": dropped, "file_chars": file_chars,
                               "redactions": redactions, "unmatched_patterns": unmatched}
 
@@ -144,17 +144,18 @@ class FetchRepo(Node):
         print(f"  Crawled {stats['included']} files ({len(codebase):,} chars) from {prep_res['repo_path']}")
         if stats["unreadable"]:
             print(f"  {stats['unreadable']} files could not be read (binary or unreadable) and were skipped")
-        if stats["dropped"]:
-            if significant_drop(stats["dropped"], stats["included"]):
+        dropped = len(stats["dropped_files"])
+        if dropped:
+            if significant_drop(dropped, stats["included"]):
                 # The money for this run is already spent; the useful thing
                 # left to say is how to check before the next one, not a
                 # generic hint that arrives too late to act on (coderay-9d0.3).
                 pointer = drop_pointer("product-intent", prep_res["repo_path"],
                                        prep_res["codebase_budget"],
                                        prep_res["include"], prep_res["exclude"])
-                print(f"  Dropped {stats['dropped']} files over the codebase budget. {pointer}")
+                print(f"  Dropped {dropped} files over the codebase budget. {pointer}")
             else:
-                print(f"  Dropped {stats['dropped']} files over the codebase budget; "
+                print(f"  Dropped {dropped} files over the codebase budget; "
                       "use --include/--exclude to steer what goes in")
 
 
