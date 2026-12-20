@@ -117,7 +117,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # target name too: with the defaults, `app/urls.py -> ../notes.md` would
     # pass and classify() would file the link as a route.
     for path in list_files(repo, keep_ext=SRC_EXT, skip_dirs=SKIP_DIRS, keep_names=frozenset(),
-                           include=include or None, exclude=exclude or None,
+                           include=include, exclude=exclude,
                            unmatched=unmatched):
         rel = os.path.relpath(path, repo)
         layer = classify(rel)

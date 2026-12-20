@@ -78,6 +78,10 @@ def test_build_bundle_prep_reads_the_budget_from_shared():
     # A shared dict built without going through init_shared (as unit tests do)
     # still gets the crawl module's own default, and no patterns.
     assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", DEFAULT_MAX_CHARS, None, None)
+    # The empty lists init_shared writes pass straight through: list_files
+    # treats [] as no filter, so no caller converts them (coderay-46b.1).
+    assert node.prep({"repo_path": "/tmp/x", "include": [], "exclude": []}) == (
+        "/tmp/x", DEFAULT_MAX_CHARS, [], [])
 
 
 def test_build_bundle_exec_hands_the_budget_to_build_bundle(monkeypatch):

@@ -33,8 +33,8 @@ def crawl(args):
     prompt_plan. Returns what bundle returns; the shape stays private to this
     analysis (coderay-lfd)."""
     include, exclude = pattern_flags(args)
-    return bundle(args.repo_path, include=include or None,
-                  exclude=exclude or None, max_chars=args.codebase_budget)
+    return bundle(args.repo_path, include=include,
+                  exclude=exclude, max_chars=args.codebase_budget)
 
 
 def preview(args, crawled=None) -> Preview:
