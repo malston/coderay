@@ -545,8 +545,26 @@ def test_sdk_grep_finds_an_anthropic_import(tmp_path):
     assert found[0].startswith("client.ts:1: ") and "anthropic" in found[0]
 
 
+def test_sdk_grep_finds_the_plain_redis_client_and_only_that_module(tmp_path):
+    """agent-projects-w1se. The Node grep's prefix consumes the opening quote,
+    and SDK_RE listed redis as 'redis' with quotes of its own, so neither
+    import form of the plain client ever matched. redis-om is a different
+    module and must not read as it."""
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": "services: {}\n",
+        "a.js": "const redis = require('redis');\n",
+        "b.ts": 'import { createClient } from "redis";\n',
+        "c.js": "const Redis = require('ioredis');\n",
+        "d.ts": "import { Repository } from 'redis-om';\n",
+    })
+    _commit_all(repo)
+    lines, why, _capped = ac._sdk_grep(repo)
+    assert why is None
+    assert lines.splitlines() == ["a.js:1: redis", "b.ts:1: redis", "c.js:1: ioredis"]
+
+
 def test_sdk_grep_names_python_sdks_by_their_python_module(tmp_path):
-    """PR 199 review. SDK_RE spells clients the npm way ('redis' quoted,
+    """PR 199 review. SDK_RE spells clients the npm way (quoted,
     @sendgrid, @sentry, @google-cloud), so Python needs its own list."""
     repo = _repo(tmp_path, {
         "docker-compose.yml": "services: {}\n",
