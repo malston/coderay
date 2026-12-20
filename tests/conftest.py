@@ -2,6 +2,14 @@ import os
 
 import pytest
 
+# pyproject's pytest pythonpath puts this checkout's src/ ahead of the editable
+# install for this process; a test's `python -m crawl.cli` subprocess sees only
+# the environment, which every subprocess env in tests/ is copied from
+# (coderay-46b.16).
+_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    p for p in (_SRC, os.environ.get("PYTHONPATH")) if p)
+
 
 @pytest.fixture(params=["as listed", "reversed"])
 def either_walk_order(request, monkeypatch):
