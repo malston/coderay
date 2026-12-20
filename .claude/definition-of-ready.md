@@ -4,9 +4,10 @@ Seeded by `bd-pm-init`. This copy lives in the repo it describes, at
 `.claude/definition-of-ready.md`, because half of it is project-specific: the
 test command, the layout, what counts as a reasonable slice here. Edit it.
 
-It sits under `.claude/` rather than `.beads/` because `.beads/` holds the Dolt
-database that `bd` manages. Foreign files in there are at the mercy of whatever
-`bd doctor` and the migrations decide to do with the directory.
+It sits under `.claude/` rather than in a beads directory because a beads
+directory holds the Dolt database that `bd` manages, and foreign files in there
+are at the mercy of whatever `bd doctor` and the migrations decide to do with
+it. This repo's issues now live in a beads workspace outside the repo.
 
 Everything that reads a bead reads this file: the filer before it writes one,
 the auditor when it judges one, the worker loop before it claims one. Change
