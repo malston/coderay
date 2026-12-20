@@ -184,9 +184,13 @@ def test_markdown_renderers_keep_bare_urls_and_file_names_as_text():
     import crawl.analyses.tour.render as tour
     import crawl.analyses.git_history.render as gh
     import crawl.analyses.product_intent.render as pi
-    for mod in (core, tour, gh, pi):
-        out = mod._MD.render("see https://example.com and engine.py")
-        assert "<a" not in out, mod.__name__
+    # git_history renders through core's own helpers (coderay-q2r.45), so it is
+    # checked through its md_rich rather than a parser of its own.
+    renders = [(mod.__name__, mod._MD.render) for mod in (core, tour, pi)]
+    renders.append((gh.__name__, gh.md_rich))
+    for name, render in renders:
+        out = render("see https://example.com and engine.py")
+        assert "<a" not in out, name
 
 
 def test_render_markdown_keeps_a_model_page_name_on_one_line():
