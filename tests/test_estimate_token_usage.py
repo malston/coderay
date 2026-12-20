@@ -931,7 +931,9 @@ def test_preview_never_names_a_credential_file(tmp_path, name):
 # entry per bullet so a rename that merges or drops one fails here rather than
 # passing on the bullet that survived.
 CONTRACT_BULLETS = ["- Every analysis declares `crawl(args)`",
-                    "- `preview` returns a `Preview`"]
+                    "- `preview` returns a `Preview`",
+                    # Drifted apart once, 1.2x against 2.6x (coderay-878.9).
+                    "- Tour's estimate (`crawl estimate-token-usage tour`)"]
 
 
 @pytest.mark.parametrize("opening", CONTRACT_BULLETS)
@@ -947,6 +949,14 @@ def test_the_two_agent_docs_describe_the_preview_identically(opening):
         return found[0]
 
     assert bullet(claude) == bullet(agents)
+
+
+def test_neither_agent_doc_names_the_removed_dry_run_flag():
+    """Tour's --dry-run was removed (7aac0e6); the estimate is
+    `crawl estimate-token-usage tour` now, and an agent reading the old flag
+    would go looking for it (coderay-878.9)."""
+    for doc in ("CLAUDE.md", "AGENTS.md"):
+        assert "--dry-run" not in pathlib.Path(doc).read_text(encoding="utf-8"), doc
 
 
 # ------------------------------------------ the estimate doc's claims
