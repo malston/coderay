@@ -1,4 +1,4 @@
-.PHONY: help install install-global uninstall pricing test spelling lint build clean
+.PHONY: help install install-global uninstall pricing test verify spelling lint build clean
 .DEFAULT_GOAL := help
 
 help: ## Show this help
@@ -18,6 +18,9 @@ pricing: ## Seed ~/.config/crawl/pricing.json with current model prices
 
 test: ## Run the test suite
 	uv run pytest tests/ -q
+
+verify: ## Run the suite and print a verdict read from pytest's own results
+	uv run python scripts/verify.py
 
 spelling: ## Report British spellings in tracked text
 	uv run python scripts/find_british_spellings.py
