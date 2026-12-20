@@ -27,7 +27,7 @@ openai = ["openai>=3.66.0,<4", "tiktoken>=0.14.0,<1"]
 gemini = ["google-genai>=2.34.0,<3"]
 
 [dependency-groups]
-dev = ["pytest>=9.2.0,<10", "packaging>=24"]  # packaging: tests parse the dependency ranges
+dev = ["pytest>=9.2.0,<10", "packaging>=26.4"]  # packaging: tests parse the dependency ranges
 
 [project.scripts]
 crawl = "crawl.cli:main"
