@@ -62,7 +62,7 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Build & Test
 
-Requires Python 3.11 or newer (`requires-python` in `pyproject.toml`). `make install`, `make test`, `make build`, and `make clean` cover the common dev loop via `uv`, matching CI (see `Makefile`). Equivalent raw commands, if you don't have `make`:
+Requires Python 3.11 or newer (`requires-python` in `pyproject.toml`). `make install`, `make test`, `make build`, and `make clean` cover the common dev loop via `uv`, matching CI (see `Makefile`). `make verify` runs the same suite through `scripts/verify.py`, which prints a verdict read from pytest's JUnit XML (no tests run counts as a failure), the differing lines of a failing golden test, and any golden fixture edits or test files deleted or renamed out of collection since the branch left `origin/main`; the `verify` skill in `.claude/skills/verify/` runs it after a code change (coderay-ful.8). Equivalent raw commands, if you don't have `make`:
 
 ```bash
 pip install -e .              # install this package (src/crawl/) in editable mode
