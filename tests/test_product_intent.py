@@ -125,7 +125,7 @@ def test_fetch_repo_exec_hands_the_budget_to_bundle(monkeypatch):
 
     def fake_bundle(repo, include, exclude, max_chars):
         seen.update(repo=repo, include=include, exclude=exclude, max_chars=max_chars)
-        return "text", {"included": 0, "dropped": 0, "unreadable": 0, "files": []}
+        return "text", {"included": 0, "unreadable": 0, "files": [], "dropped_files": []}
 
     monkeypatch.setattr(pi_nodes, "bundle", fake_bundle)
     FetchRepo().exec({"repo_path": "/tmp/x", "include": None, "exclude": None, "codebase_budget": 4242})
@@ -269,7 +269,7 @@ def test_preview_recommendation_sanitizes_a_hostile_directory_name(tmp_path, mon
     hostile = "ev\x1b[2K\x1b[31mil"
     files = [f"{hostile}/a.py", f"{hostile}/b.py"]
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
-        "x", {"included": 2, "dropped": 30, "unreadable": 0,
+        "x", {"included": 2, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
              "file_chars": {f: 100 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
@@ -281,7 +281,7 @@ def test_preview_recommendation_quotes_a_pattern_containing_a_quote(monkeypatch)
     pattern the user can paste as-is, not one a shell would split in two."""
     files = ["o'dir/a.py", "o'dir/b.py"]
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
-        "x", {"included": 2, "dropped": 30, "unreadable": 0,
+        "x", {"included": 2, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
              "file_chars": {f: 100 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
@@ -296,7 +296,7 @@ def test_preview_gives_no_recommendation_when_the_top_group_is_too_small_a_share
     (second-round review finding: a 0% share still claimed to help)."""
     files = ["schema.sql", "app/a.py", "app/b.py"]
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
-        "x", {"included": 3, "dropped": 60, "unreadable": 0,
+        "x", {"included": 3, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(60)],
              "file_chars": {"schema.sql": 300_000, "app/a.py": 100, "app/b.py": 100},
              "unmatched_patterns": []}))
@@ -317,7 +317,7 @@ def test_preview_recommends_a_pattern_exactly_at_the_meaningful_share_floor(monk
     file_chars = {"a/x.dat": big_chars, "small/x.py": small_chars // 2, "small/y.py": small_chars - small_chars // 2}
     files = list(file_chars)
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
-        "x", {"included": len(files), "dropped": 30, "unreadable": 0,
+        "x", {"included": len(files), "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
              "file_chars": file_chars, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))
@@ -333,7 +333,7 @@ def test_preview_names_no_pattern_when_display_would_mangle_it(monkeypatch):
     hostile = "ev\nil"
     files = [f"{hostile}/a.py", f"{hostile}/b.rb"]
     monkeypatch.setattr(product_intent, "bundle", lambda *a, **k: (
-        "x", {"included": 2, "dropped": 30, "unreadable": 0,
+        "x", {"included": 2, "unreadable": 0,
              "files": files, "dropped_files": [f"z{i}.py" for i in range(30)],
              "file_chars": {f: 500 for f in files}, "unmatched_patterns": []}))
     result = product_intent.preview(_args("ignored", codebase_budget=1))

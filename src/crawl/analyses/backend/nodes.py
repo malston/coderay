@@ -77,10 +77,10 @@ class BuildBundle(Node):
         shared["layer_counts"] = c
         shared["bundle_files"] = stats["files"]
         shared.setdefault("redactions", Counts()).merge(stats["redactions"])
-        print(f"  Bundle: {stats['included']} files ({len(bundle):,} chars). Layers — "
+        print(f"  Bundle: {len(stats['files'])} files ({len(bundle):,} chars). Layers — "
               + ", ".join(f"{k}:{c.get(k, 0)}" for k in bc.LAYERS))
         cut = stats["budget_cut"]
-        if significant_drop(len(cut), stats["included"]):
+        if significant_drop(len(cut), len(stats["files"])):
             # backend's crawl() calls build_bundle directly, so the estimate
             # never reaches this node: the pointer has to live here or a real
             # run says nothing (coderay-0u7.3).
