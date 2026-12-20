@@ -35,6 +35,18 @@ def test_codebase_budget_defaults_to_the_constant(monkeypatch):
     assert init_shared(args)["codebase_budget"] == CODEBASE_BUDGET
 
 
+def test_init_shared_carries_the_pattern_flags(monkeypatch):
+    """The estimate tests reach this only through the crawl; pin it directly
+    (coderay-46b.11)."""
+    from crawl.analyses.tour import init_shared
+    args = _parse(["--include", "src/**", "--exclude", "*.md", "--exclude", "vendor/"], monkeypatch)
+    shared = init_shared(args)
+    assert shared["include"] == ["src/**"]
+    assert shared["exclude"] == ["*.md", "vendor/"]
+    unfiltered = init_shared(_parse([], monkeypatch))
+    assert unfiltered["include"] == [] and unfiltered["exclude"] == []
+
+
 def test_an_empty_codebase_budget_env_var_means_unset(monkeypatch):
     """.env.example ships `CODEBASE_BUDGET=`; sourcing it exports the empty string,
     which the rest of the project reads as unset."""

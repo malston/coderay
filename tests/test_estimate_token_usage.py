@@ -235,12 +235,15 @@ def test_the_abort_note_names_the_patterns_that_left_nothing(tmp_path, name, fla
     assert f"{side}={[pattern]!r}" in stops[0], stops[0]
 
 
+@pytest.mark.parametrize("flag", ["--include", "--exclude"])
 @pytest.mark.parametrize("name", [n for n in ANALYSIS_NAMES if n not in TAKES_PATTERNS])
-def test_an_analysis_that_walks_nothing_refuses_the_pattern_flags(name):
+def test_an_analysis_that_walks_nothing_refuses_the_pattern_flags(name, flag, capsys):
     """A flag that parsed and filtered nothing would promise a narrower run than
-    the one that happens."""
+    the one that happens. Matched on argparse's own refusal, since a bare
+    SystemExit is what any parse error raises (coderay-46b.11)."""
     with pytest.raises(SystemExit):
-        _parser_for(name).parse_args(["repo", "--exclude", "*.py"])
+        _parser_for(name).parse_args(["repo", flag, "*.py"])
+    assert f"unrecognized arguments: {flag}" in capsys.readouterr().err
 
 
 def test_schema_override_reaches_the_crawl_step(tmp_path):
