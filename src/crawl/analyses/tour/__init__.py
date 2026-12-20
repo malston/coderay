@@ -86,8 +86,8 @@ def preview(args, crawled=None) -> Preview:
     into the file-selection prompt, and every file the preview cap kept out of it.
 
     "Source files found" is what list_files returned, not what is on disk: it has
-    already dropped unrecognized extensions, skipped directories and anything over
-    the size ceiling.
+    already dropped unrecognized extensions, skipped directories, anything over
+    the size ceiling, what git ignores, and anything --include/--exclude ruled out.
     The model cannot pick a file it never saw, so the cap is the number that
     decides whether this analysis reads the repo or a slice of it.
 

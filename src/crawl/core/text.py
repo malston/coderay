@@ -146,5 +146,6 @@ def unmatched_notes(unmatched):
 
 def describe_patterns(include, exclude):
     """The patterns a crawl ran with, for a message explaining why it found
-    nothing: a pattern that matched nothing is the likelier cause."""
+    nothing. When the run had patterns, one that matched nothing is the likelier
+    cause; with none, the message says so (include=all, exclude=none)."""
     return f"include={include or 'all'}, exclude={exclude or 'none'}"

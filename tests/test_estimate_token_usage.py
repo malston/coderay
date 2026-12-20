@@ -200,7 +200,8 @@ def test_codebase_budget_reaches_the_crawl_step(tmp_path):
 
 # The analyses that take --include/--exclude: the three whose crawl walks the
 # repository through list_files (coderay-0u7.1). The other four find their
-# files by convention, so there is no walk for a pattern to narrow.
+# files by convention, walking with their own os.walk rather than list_files, so
+# no pattern flag reaches their crawl.
 TAKES_PATTERNS = ["backend", "product-intent", "tour"]
 
 

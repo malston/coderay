@@ -446,7 +446,7 @@ def test_build_bundle_honors_include_and_exclude(tmp_path):
 
 
 def test_build_bundle_records_the_size_of_each_bundled_file_and_no_other(tmp_path):
-    """coderay-0u7.2. An --exclude recommendation has to rest on what a file
+    """coderay-0u7.2. An --exclude recommendation (coderay-0u7.3) has to rest on what a file
     cost the bundle, so the sizes are recorded after sampling: a file the sample
     left out spent nothing, and counting it would name a pattern that frees no
     room."""

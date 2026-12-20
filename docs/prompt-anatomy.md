@@ -92,8 +92,8 @@ token estimate reads the crawl result instead. The command
 `crawl estimate-token-usage <analysis> <repo>` prints it.
 
 **Budget.** A character cap on how much repository text reaches the prompts.
-`--codebase-budget` defaults to 650,000 characters and every analysis accepts
-it. Budgets are enforced by including fewer files, not by shortening each file.
+`--codebase-budget` defaults to 650,000 characters and every analysis but
+git-history accepts it. Budgets are enforced by including fewer files, not by shortening each file.
 
 ## How a prompt gets built
 
