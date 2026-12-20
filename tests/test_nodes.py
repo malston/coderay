@@ -701,3 +701,21 @@ def test_analyze_accepts_fewer_abstractions_than_the_prompt_asks_for(monkeypatch
     monkeypatch.setattr(llm_module, "call_llm", lambda prompt: calls.append(prompt) or _abstractions_reply(3))
     assert len(Analyze().exec(("prompt", set()))["abstractions"]) == 3
     assert len(calls) == 1
+
+
+def test_no_tour_node_degrades_on_exhausted_retries():
+    """coderay-nqw. Each step's output is the next one's input, so a fallback
+    result would carry into a report that reads as complete; exhausted retries
+    end the run instead. Pinned so adding a fallback is a decision."""
+    import inspect
+    from pocketflow import Node
+    import crawl.analyses.tour.nodes as tn
+    # Every Node the module defines, so ExtractGraph and any node added later
+    # are covered without a list to keep in step (PR review).
+    nodes = [cls for _, cls in inspect.getmembers(tn, inspect.isclass)
+             if issubclass(cls, Node) and cls.__module__ == tn.__name__]
+    assert {c.__name__ for c in nodes} >= {"SmartCrawl", "ExtractGraph", "Analyze",
+                                           "Relate", "WriteChapters"}
+    for cls in nodes:
+        assert "exec_fallback" not in vars(cls), cls.__name__
+    assert "exec_fallback" in tn.__doc__
