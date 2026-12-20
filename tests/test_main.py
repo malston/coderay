@@ -717,3 +717,14 @@ def test_write_chapter_files_does_not_sweep_on_its_own(tmp_path):
     (tmp_path / "09_gone.md").write_text("still here", encoding="utf-8")
     write_chapter_files(_chapters(), "myrepo", str(tmp_path), [], generated_at="2026-08-31")
     assert (tmp_path / "09_gone.md").read_text(encoding="utf-8") == "still here"
+
+
+def test_format_session_summary_says_how_many_of_a_labels_calls_were_cached():
+    """A local-cache hit is recorded as a zero-token call, so '6 calls' could
+    mean one live call and five cached ones with nothing on the line to say
+    so (coderay-fxs.1)."""
+    usage = [_usage("write-chapter", output_tokens=1_000)] + [
+        _usage("write-chapter", cached=True) for _ in range(5)] + [_usage("select-files")]
+    out = format_session_summary(usage, wall_seconds=1.0)
+    assert "6 calls (5 cached)" in _call_line(out, "write-chapter")
+    assert "cached" not in _call_line(out, "select-files")

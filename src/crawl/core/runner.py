@@ -208,6 +208,14 @@ def _token_counts(records):
             f"{sum(r['cache_write_tokens'] for r in records)} cache write")
 
 
+def _cached_note(records):
+    """How many of these calls the local response cache answered. call_llm
+    records a hit as a zero-token call, so without this '6 calls' could be one
+    live call and five cached ones (coderay-fxs.1)."""
+    cached = sum(1 for r in records if r.get("cached"))
+    return f" ({cached} cached)" if cached else ""
+
+
 def _by_call(usage_records):
     """One line per prompt label, in the order the labels first ran, so the
     list reads as the pipeline's own order (coderay-bz3). Grouped on the label
@@ -218,7 +226,7 @@ def _by_call(usage_records):
         groups.setdefault(r.get("label") or UNLABELED, []).append(r)
     rows = [(
         label,
-        f"{len(records)} call" + ("" if len(records) == 1 else "s"),
+        f"{len(records)} call" + ("" if len(records) == 1 else "s") + _cached_note(records),
         _cost_of(records),
         f"{sum(r['duration_s'] for r in records):.0f}s",
         _token_counts(records),

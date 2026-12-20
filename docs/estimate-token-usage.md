@@ -62,7 +62,7 @@ A real run sends the same bundle to every call an analysis makes over it, first 
 
 Without `--count-tokens`, tokens are sized at a fixed chars-per-token ratio for the provider: 2.5 for Anthropic and 4 for OpenAI and Gemini. Those come from measuring the bundles of six repositories in Python, Go, TypeScript and prose with each provider's own tokenizer: Claude read 2.0 to 2.9 characters per token, OpenAI 2.9 to 4.7. Gemini was not measured. Architecture's bundle, mostly config files and import lines, runs denser than that on both (1.4 to 1.9 on Claude), so its figure reads low; `--count-tokens` measures the real ratio.
 
-A real run prints a `Session` summary at the end with the actual token counts and cost, based on the usage each LLM call reported. Every analysis prints one. Under the totals it lists one line per kind of call (a tour's are `select-files`, `identify-abstractions`, `analyze-relationships` and `write-chapter`) with that kind's share of the cost, so a run that came in over this estimate says which call spent the money. The names are the ones `prompt_log.jsonl` uses.
+A real run prints a `Session` summary at the end with the actual token counts and cost, based on the usage each LLM call reported. Every analysis prints one. Under the totals it lists one line per kind of call (a tour's are `select-files`, `identify-abstractions`, `analyze-relationships` and `write-chapter`) with that kind's share of the cost, so a run that came in over this estimate says which call spent the money. A line whose calls the local response cache answered says how many, as in `6 calls (5 cached)`, since a cached call costs nothing and takes no time. The names are the ones `prompt_log.jsonl` uses.
 
 ## Measure the tokens instead of assuming them
 
