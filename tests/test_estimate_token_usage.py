@@ -19,6 +19,8 @@ from crawl.analyses import ANALYSES
 from crawl.analyses.tour import nodes as tour_nodes
 from crawl.core import files
 from crawl.core import get_usage, reset_usage
+# How format_preview capitalizes a label, imported rather than restated (coderay-878.8).
+from crawl.core.preview import _titled
 
 ANALYSIS_NAMES = sorted(ANALYSES)
 
@@ -146,7 +148,7 @@ def test_estimate_token_usage_dispatches_without_an_api_key(tmp_path, name):
     expected = ANALYSES[name].preview(_parser_for(name).parse_args([str(repo)]))
     label = next(iter(expected["counts"]))
     assert f"{name}: " in result.stdout
-    assert label[0].upper() + label[1:] in result.stdout
+    assert _titled(label) in result.stdout
 
 
 @pytest.mark.parametrize("name", ANALYSIS_NAMES)
@@ -988,7 +990,7 @@ def test_the_estimate_doc_quotes_tours_real_count_labels(tmp_path):
     result = ANALYSES["tour"].preview(_parser_for("tour").parse_args([str(_repo(tmp_path))]))
 
     for label in result["counts"]:
-        assert label[0].upper() + label[1:] in section, label
+        assert _titled(label) in section, label
 
 
 def test_the_estimate_doc_quotes_the_real_crawl_constants():
@@ -1471,7 +1473,7 @@ def test_verbose_prints_every_path_the_preview_named(tmp_path, name):
 
     assert result.returncode == 0, result.stderr
     for label, paths in expected["files"].items():
-        assert label[0].upper() + label[1:] in result.stdout, \
+        assert _titled(label) in result.stdout, \
             f"{name}: --verbose dropped the group {label!r}"
         for rel in paths:
             assert rel in result.stdout, f"{name}: --verbose omitted {rel} from {label!r}"
@@ -1541,7 +1543,7 @@ def test_verbose_names_a_group_that_is_empty_rather_than_hiding_it(tmp_path):
     out = _verbose_run(tmp_path, "backend", repo, "--verbose").stdout
 
     for label in empty:
-        heading = label[0].upper() + label[1:]
+        heading = _titled(label)
         assert heading in out
         assert "(none)" in out.split(heading, 1)[1].split("\n\n", 1)[0]
 
