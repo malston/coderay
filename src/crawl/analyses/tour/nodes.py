@@ -28,7 +28,8 @@ from typing import TypedDict
 from pocketflow import Node, BatchNode
 
 from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, bundle_first, call_llm,
-                        escape_boundary, fill, list_files, prompt_label, read_prompt, safe_read, yaml_call)
+                        escape_boundary, fill, list_files, prompt_label, read_prompt, safe_read,
+                        untrusted, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core.preview import PATH_LIMIT
@@ -422,7 +423,7 @@ class Analyze(Node):
         files_list = "\n".join(f"- {f}" for f in selected)
         prompt = bundle_first(shared["codebase"], fill(
             read_prompt(PROMPTS_DIR, "identify-abstractions.md"),
-            selected_files=files_list,
+            selected_files=untrusted(files_list, "paths"),
         ))
         return prompt, set(selected)
 
