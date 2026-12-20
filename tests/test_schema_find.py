@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from crawl.analyses.schema import schema_find as sf
@@ -86,7 +88,7 @@ def test_find_migrations_returns_the_names_oldest_first(tmp_path):
         "db/migrate/20210101120000_create_users.rb": "x\n",
         "db/migrate/20220202120000_add_email.rb": "x\n",
     })
-    reldir, names = sf.find_migrations(repo)
+    reldir, names, _paths = sf.find_migrations(repo)
     assert reldir == "db/migrate"
     assert names == ["20210101120000_create_users", "20220202120000_add_email"]
 
@@ -104,7 +106,7 @@ def test_find_migrations_reads_every_framework_numbering(tmp_path, name, expecte
     six-digit minimum drops every Django history silently, as "squashed"
     (coderay-q2r.21)."""
     repo = _repo(tmp_path, {f"app/migrations/{name}": "x\n"})
-    _reldir, names = sf.find_migrations(repo)
+    _reldir, names, _paths = sf.find_migrations(repo)
     assert names == [expected]
 
 
@@ -114,7 +116,7 @@ def test_find_migrations_ignores_files_with_no_timestamp(tmp_path):
         "app/migrations/__init__.py": "x\n",
         "app/migrations/helpers.py": "x\n",
     })
-    _reldir, names = sf.find_migrations(repo)
+    _reldir, names, _paths = sf.find_migrations(repo)
     assert names == ["0001_initial"]
 
 
@@ -133,13 +135,13 @@ def test_find_migrations_picks_the_directory_with_the_most_entries(tmp_path):
         "zzz/migrations/0002_more.py": "x\n",
         "zzz/migrations/0003_yet_more.py": "x\n",
     })
-    reldir, names = sf.find_migrations(repo)
+    reldir, names, _paths = sf.find_migrations(repo)
     assert reldir == "zzz/migrations"
     assert len(names) == 3
 
 
 def test_find_migrations_returns_nothing_when_there_is_no_history(tmp_path):
-    assert sf.find_migrations(_repo(tmp_path, {"README.md": "# hi\n"})) == (None, [])
+    assert sf.find_migrations(_repo(tmp_path, {"README.md": "# hi\n"})) == (None, [], [])
 
 
 def test_find_schema_refuses_a_schema_symlinked_out_of_the_repo(tmp_path):
@@ -337,7 +339,7 @@ def test_go_files_are_not_read_when_a_schema_file_wins(tmp_path, monkeypatch):
 def test_find_migrations_counts_a_golang_migrate_pair_once(tmp_path):
     repo = _repo(tmp_path, {"db/migrations/000001_init.up.sql": "x\n", "db/migrations/000001_init.down.sql": "x\n",
                             "db/migrations/000002_users.up.sql": "x\n", "db/migrations/000002_users.down.sql": "x\n"})
-    _reldir, names = sf.find_migrations(repo)
+    _reldir, names, _paths = sf.find_migrations(repo)
     assert names == ["000001_init", "000002_users"]
 
 
@@ -466,3 +468,17 @@ def test_find_schema_keeps_the_same_model_files_whatever_the_walk_order(tmp_path
     repo = _repo(tmp_path, {f"{app}/models.py": f"class M{app}(Model): pass\n" for app in "abc"})
     found = sf.find_schema(repo, budget=40)
     assert found["files"] == ["a/models.py"]
+
+
+def test_find_migrations_returns_the_file_behind_each_name(tmp_path):
+    """coderay-878.6. The names are display names: an extension stripped and an
+    up/down pair folded into one. --verbose lists paths a reader can open, one
+    per migration, so its count still equals the names'."""
+    repo = _repo(tmp_path, {"db/migrations/000001_init.up.sql": "CREATE TABLE t (id int);\n",
+                            "db/migrations/000001_init.down.sql": "DROP TABLE t;\n",
+                            "db/migrations/000002_users.up.sql": "CREATE TABLE u (id int);\n",
+                            "db/migrations/000002_users.down.sql": "DROP TABLE u;\n"})
+    reldir, names, paths = sf.find_migrations(repo)
+    assert names == ["000001_init", "000002_users"]
+    assert paths == [os.path.join("db", "migrations", "000001_init.up.sql"),
+                     os.path.join("db", "migrations", "000002_users.up.sql")]

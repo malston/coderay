@@ -115,7 +115,7 @@ class FindSchema(Node):
     def exec(self, inputs):
         repo, override, budget, redactions = inputs
         schema = sf.find_schema(repo, override, budget, tally=redactions)
-        mig_dir, mig_names = sf.find_migrations(repo)
+        mig_dir, mig_names, _mig_paths = sf.find_migrations(repo)
         return schema, mig_dir, mig_names
 
     def post(self, shared, prep_res, exec_res):

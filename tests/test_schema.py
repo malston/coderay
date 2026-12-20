@@ -113,7 +113,7 @@ def test_find_schema_exec_hands_the_budget_to_find_schema(monkeypatch):
         return {"kind": None, "path": None, "files": [], "text": "x"}
 
     monkeypatch.setattr(schema_nodes.sf, "find_schema", fake_find_schema)
-    monkeypatch.setattr(schema_nodes.sf, "find_migrations", lambda repo: (None, []))
+    monkeypatch.setattr(schema_nodes.sf, "find_migrations", lambda repo: (None, [], []))
     redactions = Counts()
     FindSchema().exec(("/tmp/x", None, 4242, redactions))
     assert (seen["repo"], seen["override"], seen["budget"]) == ("/tmp/x", None, 4242)
@@ -203,3 +203,24 @@ def test_the_footer_says_which_schema_files_the_budget_cut_and_when_it_truncated
     whole = schema._footer({"schema_path": "db/schema.rb", "table_list": [], "migration_names": [],
                             "schema_files": ["db/schema.rb"], "schema_budget_cut": [], "schema": "x"})
     assert "cut" not in whole and "truncated" not in whole
+
+
+def _args(repo):
+    return argparse.Namespace(repo_path=str(repo), schema=None, codebase_budget=200_000)
+
+
+def test_the_migrations_group_lists_repo_relative_paths(tmp_path):
+    """coderay-878.6: every other --verbose group holds repo-relative paths a
+    reader can open; migrations held bare names, with the directory the crawl
+    had already found thrown away."""
+    (tmp_path / "db" / "migrate").mkdir(parents=True)
+    for name in ("20240101000000_create_users.rb", "20240102000000_add_email.rb"):
+        (tmp_path / "db" / "migrate" / name).write_text("class M; end\n", encoding="utf-8")
+    (tmp_path / "db" / "schema.rb").write_text('create_table "users" do |t|\nend\n', encoding="utf-8")
+    result = ANALYSES["schema"].preview(_args(tmp_path))
+    migrations = result["files"]["migrations"]
+    assert migrations == ["db/migrate/20240101000000_create_users.rb",
+                          "db/migrate/20240102000000_add_email.rb"]
+    assert result["counts"]["migrations found"] == len(migrations)
+    for rel in migrations:
+        assert (tmp_path / rel).exists()

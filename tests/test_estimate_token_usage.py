@@ -1676,3 +1676,19 @@ def test_tour_crawl_prints_nothing_on_the_estimate_path(tmp_path, capsys):
     repo = _repo(tmp_path)
     ANALYSES["tour"].crawl(_parser_for("tour").parse_args([str(repo), "--include", "pkg/**"]))
     assert capsys.readouterr().out == ""
+
+
+def test_prompt_anatomy_sizes_migration_acts_from_the_names_the_prompt_carries(tmp_path):
+    """coderay-878.6 review: the preview's migrations group now holds the file
+    paths a reader can open, while migration-acts carries the bare names. The
+    script sized that slot from the preview group."""
+    from prompt_anatomy import crawled_chars
+    (tmp_path / "db" / "migrate").mkdir(parents=True)
+    (tmp_path / "db" / "migrate" / "20240101000000_create_users.rb").write_text("x\n", encoding="utf-8")
+    (tmp_path / "db" / "schema.rb").write_text('create_table "users" do |t|\nend\n', encoding="utf-8")
+    import argparse
+    args = argparse.Namespace(repo_path=str(tmp_path), schema=None, codebase_budget=200_000)
+    crawled = ANALYSES["schema"].crawl(args)
+    preview = ANALYSES["schema"].preview(args, crawled)
+    chars, _note = crawled_chars("schema", "migration-acts.md", {}, preview, crawled, str(tmp_path))
+    assert chars == len("20240101000000_create_users") + 1

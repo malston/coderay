@@ -209,26 +209,40 @@ def _left_out(candidates, kept):
 
 
 def find_migrations(repo):
-    """Return (dir_relpath, [names oldest-first]) for the repo's migration history.
+    """Return (dir_relpath, [names oldest-first], [paths]) for the repo's
+    migration history.
 
     Handles Prisma (a `migrations/` dir of timestamped subfolders), Rails
     (`db/migrate/*.rb`), Django (`**/migrations/0*.py`), and the goose and
     golang-migrate `.sql` layouts, counting an up/down pair once. Picks the
-    migration directory with the most timestamped entries."""
-    best = None  # (count, reldir, names)
+    migration directory with the most timestamped entries.
+
+    The names are for display and the prompt: an extension stripped and an
+    up/down pair folded into one. `paths` holds the repo-relative entry behind
+    each name, the `.up` file for a pair, so --verbose lists something a reader
+    can open and its count still equals the names' (coderay-878.6)."""
+    best = None  # (count, reldir, names, paths)
     for dirpath, _dirnames, filenames in _walk(repo):
         base = os.path.basename(dirpath)
         if base not in ("migrations", "migrate"):
             continue
-        entries = sorted(os.listdir(dirpath))
-        names = [e for e in entries if TIMESTAMP_RE.match(e)]
-        # Prisma: subdirs. Rails/Django: files. Strip a file extension for display.
-        names = [os.path.splitext(n)[0] if "." in n else n for n in names]
-        # golang-migrate: 000001_init.up.sql and .down.sql are one migration.
-        names = [n[:-3] if n.endswith(".up") else n for n in names if not n.endswith(".down")]
-        names = [n for n in names if n and not n.startswith("__")]
-        if len(names) > (best[0] if best else 0):
-            best = (len(names), os.path.relpath(dirpath, repo), names)
+        reldir = os.path.relpath(dirpath, repo)
+        found = []      # (name, entry)
+        for entry in sorted(os.listdir(dirpath)):
+            if not TIMESTAMP_RE.match(entry):
+                continue
+            # Prisma: subdirs. Rails/Django: files. Strip a file extension for display.
+            name = os.path.splitext(entry)[0] if "." in entry else entry
+            # golang-migrate: 000001_init.up.sql and .down.sql are one migration.
+            if name.endswith(".down"):
+                continue
+            if name.endswith(".up"):
+                name = name[:-3]
+            if name and not name.startswith("__"):
+                found.append((name, entry))
+        if len(found) > (best[0] if best else 0):
+            best = (len(found), reldir, [n for n, _ in found],
+                    [os.path.normpath(os.path.join(reldir, e)) for _, e in found])
     if not best:
-        return None, []
-    return best[1], best[2]
+        return None, [], []
+    return best[1], best[2], best[3]

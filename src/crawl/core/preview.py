@@ -28,10 +28,8 @@ class Preview(TypedDict):
             count, but not all: a dropped list can exist where no count says so.
             Not every count has a list (backend matches a layer without reading
             the file) and not every analysis reads files at all (git-history
-            reads commits). One group holds names rather than paths: schema's
-            "migrations" carries what find_migrations returned, and the crawl
-            discards the directory they sit in. `--verbose` prints them as it
-            finds them, and the user-facing doc calls them names (PR #127 review).
+            reads commits). Schema's "migrations" lists the file behind each
+            migration the prompt names, one per migration (coderay-878.6).
     notes:  what the counts alone would misstate: a budget that capped text
             rather than dropping files, a refusal, or a real run that stops here.
 
