@@ -241,12 +241,56 @@ def clear_chapter_files(out):
     Call this only on a directory crawl named itself. "NN_slug.md" is a shared
     namespace -- numbered notes, ADRs and tutorial steps are written that way
     too -- so in a directory the user chose, a file of that shape is as likely
-    to be theirs, and nothing here could tell (PR #143 review).
+    to be theirs, and nothing here could tell (PR #143 review). A --out the
+    user chose goes through clear_listed_chapter_files instead.
     """
     removed = []
     for name in sorted(os.listdir(out)):
         path = os.path.join(out, name)
         if _CHAPTER_FILE.fullmatch(name) and os.path.isfile(path):
+            os.remove(path)
+            removed.append(name)
+    return removed
+
+
+# The first line of every index.md write_index_md writes. Nothing the model
+# returns can reach line 1, since the repo's own name heads the file after it,
+# so an index that does not open with it is not a record of a crawl run: a
+# hand-written one, or one from a crawl version that wrote the model's chapter
+# names raw, where a newline in one could forge a list entry naming a user's
+# file, title and path both (PR review).
+INDEX_MARKER = "<!-- crawl tour index: lists the chapter files this run wrote -->"
+# One entry of the chapter list write_index_md ends with.
+_CHAPTER_ENTRY = re.compile(r"^- \[.*\]\(([^()]+)\)$", re.M)
+
+
+def clear_listed_chapter_files(out):
+    """Delete the chapters an earlier run's index.md in `out` lists, for a
+    caller about to write its own into a directory the user chose.
+
+    That index is the only record of what the last run wrote: write_index_md
+    runs after write_chapter_files, and run_state_writer has already removed
+    manifest.json. A file goes only if the index opens with INDEX_MARKER,
+    lists it under its last "## Chapters" heading (the model-written summary
+    above can hold links too), and it, or its .html twin, is a chapter-shaped
+    regular file directly in `out`. So no file a crawl run did not write is
+    touched, which is what clear_chapter_files cannot promise (coderay-2o3.7).
+
+    Returns the names removed, so the caller can say so.
+    """
+    try:
+        with open(os.path.join(out, "index.md"), encoding="utf-8") as f:
+            index = f.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if not index.startswith(INDEX_MARKER + "\n") or "\n## Chapters\n" not in index:
+        return []
+    listed = _CHAPTER_ENTRY.findall(index.rsplit("\n## Chapters\n", 1)[1])
+    removed = []
+    for name in sorted({n for md in listed for n in (md, chapter_html_name(md))}):
+        path = os.path.join(out, name)
+        if (_CHAPTER_FILE.fullmatch(name) and os.path.isfile(path)
+                and not os.path.islink(path)):
             os.remove(path)
             removed.append(name)
     return removed
@@ -293,6 +337,7 @@ def write_chapter_files(chapters, repo_name, out, relationships, generated_at):
 
 def write_index_md(chapters, repo_name, lens, summary, mermaid, out, generated_at):
     index_md_parts = [
+        INDEX_MARKER,
         f"# {repo_name}\n",
         f"_Lens: {lens}_\n",
         f"_{staleness_disclaimer(generated_at)}_\n",
@@ -303,7 +348,9 @@ def write_index_md(chapters, repo_name, lens, summary, mermaid, out, generated_a
         "## Chapters\n",
     ]
     for ch in chapters:
-        index_md_parts.append(f"- [{ch['name']}]({ch['filename']})")
+        # One line per chapter whatever the model put in the name: the list is
+        # what clear_listed_chapter_files reads back (coderay-2o3.7).
+        index_md_parts.append(f"- [{' '.join(ch['name'].split())}]({ch['filename']})")
     write_text(os.path.join(out, "index.md"), "\n".join(index_md_parts))
 
 

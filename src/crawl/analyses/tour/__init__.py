@@ -24,6 +24,7 @@ from crawl.analyses.tour.render import (
     available_lenses,
     build_mermaid,
     clear_chapter_files,
+    clear_listed_chapter_files,
     default_output_dir,
     write_chapter_files,
     write_index_html,
@@ -242,13 +243,12 @@ def run(args) -> None:
         chapters = shared["chapters"]
         mermaid = build_mermaid(shared["abstractions"], shared["relationships"])
         generated_at = date.today().isoformat()
-        if not args.out:
-            # Only where crawl named the directory: see clear_chapter_files for
-            # why a --out the user chose is not swept.
-            removed = clear_chapter_files(out)
-            if removed:
-                print(f"  Removed {len(removed)} chapter file{'s' if len(removed) != 1 else ''} "
-                      f"an earlier run left in {out}: {', '.join(printable(n, PATH_LIMIT) for n in removed)}")
+        # A --out the user chose loses only what crawl's last index listed:
+        # see clear_chapter_files for why it is not swept whole.
+        removed = clear_listed_chapter_files(out) if args.out else clear_chapter_files(out)
+        if removed:
+            print(f"  Removed {len(removed)} chapter file{'s' if len(removed) != 1 else ''} "
+                  f"an earlier run left in {out}: {', '.join(printable(n, PATH_LIMIT) for n in removed)}")
         write_chapter_files(chapters, name, out, shared["relationships"], generated_at)
         write_index_md(chapters, name, args.instructions, shared["summary"], mermaid, out, generated_at)
         write_index_html(

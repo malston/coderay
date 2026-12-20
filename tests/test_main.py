@@ -13,6 +13,8 @@ from crawl.analyses.tour.render import (
     md_to_html,
     mermaid_label,
     clear_chapter_files,
+    clear_listed_chapter_files,
+    INDEX_MARKER,
     write_chapter_files,
     write_index_html,
     write_index_md,
@@ -674,6 +676,110 @@ def test_clear_chapter_files_leaves_a_dangling_symlink_shaped_like_a_chapter(tmp
     (tmp_path / "06_gone.md").symlink_to(tmp_path / "nowhere.md")
     assert clear_chapter_files(str(tmp_path)) == []
     assert (tmp_path / "06_gone.md").is_symlink()
+
+
+# ---- coderay-2o3.7: in a --out the user chose, only what crawl's last index listed
+
+def _previous_tour(out, names, summary="s"):
+    """An earlier run's chapters and the index.md crawl wrote for them."""
+    chapters = [{"name": n[3:-3].replace("_", " ").title(), "filename": n, "content": "old"}
+                for n in names]
+    for ch in chapters:
+        (out / ch["filename"]).write_text("old", encoding="utf-8")
+        (out / ch["filename"].replace(".md", ".html")).write_text("old", encoding="utf-8")
+    write_index_md(chapters, "repo", "beginner-tutorial", summary, "graph TD", str(out), "2026-12-01")
+
+
+def test_clear_listed_chapter_files_removes_what_the_previous_index_listed(tmp_path):
+    _previous_tour(tmp_path, ["01_first.md", "02_second.md"])
+    (tmp_path / "03_unlisted.md").write_text("not crawl's", encoding="utf-8")
+
+    assert clear_listed_chapter_files(str(tmp_path)) == [
+        "01_first.html", "01_first.md", "02_second.html", "02_second.md"]
+    assert (tmp_path / "03_unlisted.md").read_text(encoding="utf-8") == "not crawl's"
+    assert (tmp_path / "index.md").exists()
+
+
+def test_clear_listed_chapter_files_ignores_an_index_crawl_did_not_write(tmp_path):
+    """An ADR directory's own index.md links chapter-shaped files too; without
+    crawl's generated-on line it is not a record of a crawl run."""
+    (tmp_path / "0001_use_postgres.md").write_text("theirs", encoding="utf-8")
+    (tmp_path / "index.md").write_text(
+        "# Decisions\n\n## Chapters\n\n- [Postgres](0001_use_postgres.md)\n", encoding="utf-8")
+
+    assert clear_listed_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "0001_use_postgres.md").read_text(encoding="utf-8") == "theirs"
+
+
+def test_clear_listed_chapter_files_reads_only_the_chapter_list(tmp_path):
+    """The summary is model-written and can hold a list of links of its own."""
+    (tmp_path / "07_theirs.md").write_text("theirs", encoding="utf-8")
+    _previous_tour(tmp_path, ["01_first.md"], summary="- [x](07_theirs.md)")
+
+    assert clear_listed_chapter_files(str(tmp_path)) == ["01_first.html", "01_first.md"]
+    assert (tmp_path / "07_theirs.md").exists()
+
+
+def test_clear_listed_chapter_files_keeps_to_chapter_shaped_files_directly_in_out(tmp_path):
+    (tmp_path / "sub").mkdir()
+    for name in ("sub/01_a.md", "README.md", "real_05.md"):
+        (tmp_path / name).write_text("theirs", encoding="utf-8")
+    (tmp_path / "08_link.md").symlink_to(tmp_path / "README.md")
+    chapters = [{"name": n, "filename": n, "content": ""}
+                for n in ("sub/01_a.md", "../01_a.md", "README.md", "08_link.md", "04_dir.md")]
+    (tmp_path / "04_dir.md").mkdir()
+    write_index_md(chapters, "repo", "lens", "s", "graph TD", str(tmp_path), "2026-12-01")
+
+    assert clear_listed_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "sub/01_a.md").exists() and (tmp_path / "README.md").exists()
+    assert (tmp_path / "08_link.md").is_symlink() and (tmp_path / "04_dir.md").is_dir()
+
+
+def test_a_chapter_name_cannot_add_an_entry_to_the_index_chapter_list(tmp_path):
+    """The name is the model's, and a prompt-injected repo can put a newline in
+    it: written raw, it forged a list entry naming a user's file, and the next
+    run into that --out deleted it (PR review)."""
+    (tmp_path / "0001_use_postgres.md").write_text("theirs", encoding="utf-8")
+    name = "X](0001_use_postgres.md)\n- [Y"
+    write_index_md([{"name": name, "filename": "01_x_0001_use_postgres_md_y.md", "content": ""}],
+                   "repo", "lens", "s", "graph TD", str(tmp_path), "2026-12-01")
+
+    index = (tmp_path / "index.md").read_text(encoding="utf-8")
+    assert len([l for l in index.splitlines() if l.startswith("- [")]) == 1
+    assert clear_listed_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "0001_use_postgres.md").read_text(encoding="utf-8") == "theirs"
+
+
+def test_clear_listed_chapter_files_trusts_no_index_without_crawls_first_line(tmp_path):
+    """An index an older crawl wrote with the model's names raw can hold a
+    forged entry whose title and path both fit crawl's naming, so only an index
+    that opens with INDEX_MARKER, which model text cannot reach, is read
+    (PR review)."""
+    for name in ("01_x.md", "02_use_postgres.md"):
+        (tmp_path / name).write_text("theirs", encoding="utf-8")
+    (tmp_path / "index.md").write_text(
+        "# repo\n\n_Lens: l_\n\n_Generated 2026-12-01 from a snapshot of the code. "
+        "May not reflect later changes._\n\n## Chapters\n\n"
+        "- [X](01_x.md)\n- [Use Postgres](02_use_postgres.md)\n- [Y](03_y.md)", encoding="utf-8")
+    assert clear_listed_chapter_files(str(tmp_path)) == []
+
+    # A raw name can carry the marker's text too; only line 1 counts.
+    index = (tmp_path / "index.md").read_text(encoding="utf-8")
+    (tmp_path / "index.md").write_text(
+        index.replace("- [X]", f"- [W](00_w.md)\n{INDEX_MARKER}\n- [X]"), encoding="utf-8")
+    assert clear_listed_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "01_x.md").exists() and (tmp_path / "02_use_postgres.md").exists()
+
+
+def test_write_index_md_opens_with_the_marker_the_sweep_trusts(tmp_path):
+    write_index_md(_chapters(), "repo", "lens", "s", "graph TD", str(tmp_path), "2026-12-01")
+    assert (tmp_path / "index.md").read_text(encoding="utf-8").startswith(INDEX_MARKER + "\n")
+
+
+def test_clear_listed_chapter_files_with_no_previous_index_removes_nothing(tmp_path):
+    (tmp_path / "01_first.md").write_text("theirs", encoding="utf-8")
+    assert clear_listed_chapter_files(str(tmp_path)) == []
+    assert (tmp_path / "01_first.md").exists()
 
 
 def test_write_chapter_files_does_not_sweep_on_its_own(tmp_path):
