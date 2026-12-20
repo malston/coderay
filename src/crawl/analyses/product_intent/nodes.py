@@ -74,7 +74,7 @@ def bundle(repo, include=None, exclude=None, max_chars=DEFAULT_MAX_CHARS):
     file_chars = {}
     redactions = Counts()
     unmatched = []
-    walked = list_files(repo, include=include or None, exclude=exclude or None, unmatched=unmatched)
+    walked = list_files(repo, include=include, exclude=exclude, unmatched=unmatched)
     for path in sorted(walked, key=lambda p: _kind(repo, p, max_chars)):
         text = safe_read(path, tally=redactions, repo=repo)
         if text is None:
@@ -116,8 +116,8 @@ class FetchRepo(Node):
     def prep(self, shared):
         return {
             "repo_path": shared["repo_path"],
-            "include": shared.get("include") or None,
-            "exclude": shared.get("exclude") or None,
+            "include": shared.get("include"),
+            "exclude": shared.get("exclude"),
             "codebase_budget": shared.get("codebase_budget", DEFAULT_MAX_CHARS),
         }
 

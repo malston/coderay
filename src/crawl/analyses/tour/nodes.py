@@ -208,7 +208,7 @@ class SmartCrawl(Node):
 
     def prep(self, shared: PipelineState):
         root = shared["repo_path"]
-        include, exclude = shared.get("include") or None, shared.get("exclude") or None
+        include, exclude = shared.get("include"), shared.get("exclude")
         unmatched = []
         all_files = list_files(root, include=include, exclude=exclude, unmatched=unmatched)
         shared["unmatched_patterns"] = unmatched

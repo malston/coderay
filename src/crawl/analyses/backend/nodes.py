@@ -51,7 +51,7 @@ class BuildBundle(Node):
     and `bundle_files`."""
     def prep(self, shared):
         return (shared["repo_path"], shared.get("codebase_budget", bc.DEFAULT_MAX_CHARS),
-                shared.get("include") or None, shared.get("exclude") or None)
+                shared.get("include"), shared.get("exclude"))
 
     def exec(self, ctx):
         repo, budget, include, exclude = ctx
