@@ -78,7 +78,7 @@ def _input_tokens(out):
 @pytest.mark.parametrize("name", SAMPLED)
 def test_a_sampled_analysis_is_measured_at_the_ratio_the_tokenizer_reports(
         name, tmp_path, monkeypatch, capsys):
-    """chars/4 is the default; a tokenizer reporting two chars to the token
+    """OpenAI's default is 4 chars per token; a tokenizer reporting two to the token
     must roughly double the input figure, for every analysis that can sample."""
     repo = _repo(tmp_path)
     monkeypatch.setenv("LLM_PROVIDER", "openai")
@@ -128,7 +128,7 @@ def test_an_analysis_with_no_body_text_falls_back_and_says_so(
 
     assert _input_tokens(counted) == _input_tokens(default)
     assert "not measured" in counted.lower()
-    assert "chars/4" in counted
+    assert "default chars-per-token ratio" in counted
 
 
 @pytest.mark.parametrize("name", ["schema", "tour"])
@@ -145,7 +145,7 @@ def test_the_flag_without_a_key_exits_naming_what_to_set_and_prints_nothing(
 
 
 def test_a_failed_count_exits_and_prints_no_number(tmp_path, monkeypatch, capsys):
-    """An opt-in that quietly downgraded itself would print a chars/4 figure
+    """An opt-in that quietly downgraded itself would print a default-ratio figure
     that looks measured."""
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setitem(sys.modules, "tiktoken", None)

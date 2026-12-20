@@ -12,7 +12,7 @@ from .schema_find import (SCHEMA_BUDGET, TRUNCATION_MARKER, find_migrations,
                           find_schema)
 from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
-from crawl.core.estimate import Prompt, overview_prompt, shell_chars
+from crawl.core.estimate import Prompt, cached_prefix_chars, overview_prompt, shell_chars
 from .nodes import (FindSchema, SchemaTour, TraceFlows, TableDeepDive,
                     MigrationActs, MIGRATION_FLOOR, NO_SCHEMA)
 
@@ -204,14 +204,15 @@ def prompt_plan(args, crawled):
     acts = 1 if len(migrations) >= MIGRATION_FLOOR else 0
     return [
         Prompt("schema-tour.md", shell_chars(PROMPTS_DIR, "schema-tour.md", (), bundled=True),
-               body, (1, 1)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body)),
         Prompt("trace-flows.md",
                shell_chars(PROMPTS_DIR, "trace-flows.md", ("table_list",), bundled=True),
-               body, (1, 1)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body)),
         Prompt("table-deep-dive.md",
                shell_chars(PROMPTS_DIR, "table-deep-dive.md",
                            ("table_list", "product_name", "one_liner"), bundled=True),
                body, (BATCH_ESTIMATE, BATCH_ESTIMATE),
+               cached_chars=cached_prefix_chars(body),
                note=f"assumes the {TABLE_ESTIMATE} core tables schema-tour.md asks for, "
                     f"{TableDeepDive.BATCH} per call; the real count is that pass's answer"),
         Prompt("migration-acts.md",

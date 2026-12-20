@@ -223,3 +223,50 @@ def test_the_estimate_counts_the_boundary_of_every_bundled_prompt(name, monkeypa
         left_out = (len(prompt.replace(CACHE_BREAKPOINT, "")) - len(BUNDLE)
                     - in_body.get(template, 0) - shells[template])
         assert 0 <= left_out < bundle_shell_chars(), (template, left_out)
+
+
+@pytest.mark.parametrize("name", ["product-intent", "backend"])
+def test_the_plan_declares_the_cached_prefix_each_prompt_sends(name, monkeypatch, tmp_path):
+    """The estimate prices these characters as one cache write and reads after
+    it (agent-projects-2iwc), so they have to be the prefix actually sent."""
+    from crawl.analyses import ANALYSES
+    sent, _ = ANALYSES_UNDER_TEST[name](monkeypatch, tmp_path)
+    plan = [p for p in ANALYSES[name].prompt_plan(None, (BUNDLE, {}))
+            if p.template != "(shared OverviewNode)"]
+    assert [p.cached_chars for p in plan] == [len(_cached_prefix(s)) for s in sent]
+
+
+@pytest.mark.parametrize("name", sorted(SENT_TEMPLATES))
+def test_every_prompt_sent_through_bundle_first_declares_a_cached_prefix(name, tmp_path):
+    from crawl.analyses import ANALYSES
+
+    class Args:
+        repo_path = str(tmp_path)
+        codebase_budget = 650_000
+        schema = None
+        instructions = "beginner-tutorial"
+        include = []
+        exclude = []
+
+    (tmp_path / "schema.sql").write_text("CREATE TABLE users (id int);\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    analysis = ANALYSES[name]
+    for p in analysis.prompt_plan(Args, analysis.crawl(Args)):
+        if p.template in SENT_TEMPLATES[name]:
+            assert p.cached_chars >= len(_cached_prefix(bundle_first("", "t"))), p.template
+        else:
+            assert p.cached_chars == 0, p.template
+
+
+def test_routes_past_the_cap_give_the_diagram_prompt_a_prefix_of_its_own():
+    """EndpointSequence sends at most ROUTES_CAP of the routes, so past the cap
+    its cached prefix is not the one the other three calls share, and the
+    estimate prices it as a write of its own."""
+    from crawl.analyses import ANALYSES
+    from crawl.analyses.interfaces.nodes import ROUTES_CAP
+    from crawl.core.estimate import cached_prefix_chars
+    routes = "r" * (ROUTES_CAP + 1000)
+    plan = {p.template: p.cached_chars
+            for p in ANALYSES["interfaces"].prompt_plan(None, (routes, [], [], []))}
+    assert plan["endpoint-sequence.md"] == cached_prefix_chars(ROUTES_CAP)
+    assert plan["api-menu.md"] == cached_prefix_chars(len(routes))

@@ -19,7 +19,7 @@ from crawl.analyses.tour.nodes import (CODEBASE_BUDGET, ESTIMATING, NO_SOURCE,
                                        SmartCrawl)
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import PATH_LIMIT, Preview, aborts
-from crawl.core.estimate import Prompt, shell_chars
+from crawl.core.estimate import Prompt, cached_prefix_chars, shell_chars
 from crawl.analyses.tour.render import (
     available_lenses,
     build_mermaid,
@@ -192,17 +192,20 @@ def prompt_plan(args, crawled):
         Prompt("identify-abstractions.md",
                shell_chars(PROMPTS_DIR, "identify-abstractions.md",
                            ("selected_files",), bundled=True),
-               bundle.likely, (1, 1), note=guess, body_max_chars=bundle.most),
+               bundle.likely, (1, 1), note=guess, body_max_chars=bundle.most,
+               cached_chars=cached_prefix_chars(bundle.likely)),
         Prompt("analyze-relationships.md",
                shell_chars(PROMPTS_DIR, "analyze-relationships.md",
                            ("abstractions",), bundled=True),
-               bundle.likely, (1, 1), body_max_chars=bundle.most),
+               bundle.likely, (1, 1), body_max_chars=bundle.most,
+               cached_chars=cached_prefix_chars(bundle.likely)),
         Prompt("write-chapter.md",
                shell_chars(PROMPTS_DIR, "write-chapter.md",
                            ("instructions", "name", "description", "chapter_num",
                             "total", "prev_chapters", "chapter_list"), bundled=True),
                bundle.likely + lens, CHAPTER_RANGE,
                body_max_chars=bundle.most + lens,
+               cached_chars=cached_prefix_chars(bundle.likely),
                note=f"one call per chapter; identify-abstractions.md asks for "
                     f"{CHAPTER_RANGE[0]} to {CHAPTER_RANGE[1]} abstractions"),
     ]

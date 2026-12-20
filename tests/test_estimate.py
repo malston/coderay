@@ -16,15 +16,15 @@ def test_input_tokens_count_every_call_of_every_prompt():
     from crawl.core.estimate import estimate
     e = estimate([_p(shell_chars=400, body_chars=400, calls=(3, 3))],
                  provider="anthropic", model="claude-sonnet-5", max_output_tokens=100)
-    # 800 chars a call at 4 chars per token, three calls.
-    assert e["input_tokens"] == (600, 600)
+    # 800 chars a call at Anthropic's 2.5 chars per token, three calls.
+    assert e["input_tokens"] == (960, 960)
 
 
 def test_a_call_range_becomes_an_input_token_range():
     from crawl.core.estimate import estimate
     e = estimate([_p(shell_chars=400, body_chars=400, calls=(2, 5))],
                  provider="anthropic", model="claude-sonnet-5", max_output_tokens=100)
-    assert e["input_tokens"] == (400, 1000)
+    assert e["input_tokens"] == (640, 1600)
 
 
 def test_worst_case_output_is_the_cap_times_the_highest_call_count():
@@ -91,7 +91,7 @@ def test_calls_low_may_be_zero_for_a_prompt_that_might_not_fire():
     e = estimate([_p(shell_chars=4000, calls=(0, 1))],
                  provider="anthropic", model="claude-sonnet-5", max_output_tokens=100)
     assert e["input_tokens"][0] == 0
-    assert e["input_tokens"][1] == 1000
+    assert e["input_tokens"][1] == 1600
 
 
 # ---- ported from tour's --dry-run tests, which covered the same behavior ----
@@ -147,14 +147,15 @@ def test_the_ceiling_check_uses_the_guards_own_divisor_not_the_pricing_one():
     """Ported from test_dry_run_sizes_prompts_with_the_guard_s_own_divisor
     (coderay-8vk). The refusal prediction answers "will call_llm's guard refuse
     this", so it has to use that guard's divisor. The cost figure beside it uses
-    chars/4, and the two are deliberately different."""
+    a ratio of its own. Anthropic's pricing ratio now equals the guard's
+    (agent-projects-2iwc), so OpenAI's tells the two apart."""
     from crawl.core import estimate as est
     from crawl.core.call_llm import CHARS_PER_TOKEN
-    assert est.PRICING_CHARS_PER_TOKEN != CHARS_PER_TOKEN
-    e = est.estimate([_p(shell_chars=10_000, body_chars=0)], "anthropic",
-                     "claude-sonnet-5", 1000)
+    assert est.PRICING_CHARS_PER_TOKEN["openai"] != CHARS_PER_TOKEN
+    e = est.estimate([_p(shell_chars=10_000, body_chars=0)], "openai",
+                     "gpt-5.6-terra", 1000)
     assert e["largest_prompt_tokens"] == int(10_000 / CHARS_PER_TOKEN)
-    assert e["input_tokens"][1] == 10_000 // est.PRICING_CHARS_PER_TOKEN
+    assert e["input_tokens"][1] == 10_000 // est.PRICING_CHARS_PER_TOKEN["openai"]
 
 
 def test_a_bigger_codebase_budget_makes_a_bigger_estimate(tmp_path):
@@ -175,3 +176,113 @@ def test_a_bigger_codebase_budget_makes_a_bigger_estimate(tmp_path):
         return estimate(plan, "anthropic", "claude-sonnet-5", 1000)["input_tokens"][1]
 
     assert sized(100) < sized(100_000)
+
+
+# agent-projects-2iwc: the default ratio and the prompt cache.
+
+def test_the_default_ratio_follows_the_provider():
+    """Measured with each provider's own tokenizer on six repositories: Claude
+    read 2.0 to 2.9 chars per token, OpenAI 2.9 to 4.7. Gemini is unmeasured
+    and keeps the old 4. A kestrel run had used 1.5x the tokens chars/4 said."""
+    from crawl.core.estimate import estimate
+    sized = {p: estimate([_p(shell_chars=10_000)], p, "m", 100)["input_tokens"]
+             for p in ("anthropic", "openai", "gemini")}
+    assert sized == {"anthropic": (4000, 4000), "openai": (2500, 2500),
+                     "gemini": (2500, 2500)}
+
+
+def _cost(**usage):
+    from crawl.core.pricing import cost_for
+    return cost_for("anthropic", "claude-sonnet-5-5", {
+        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+        "cache_write_tokens": 0, **usage})
+
+
+def test_anthropic_prices_a_repeated_bundle_as_one_cache_write_then_reads():
+    """crawl sends every call over one bundle with the same cached prefix, so
+    Anthropic bills it once at the write rate and after that at the read rate
+    (agent-projects-p24x)."""
+    from crawl.core.estimate import estimate
+    prompts = [_p(shell_chars=500, body_chars=5000, cached_chars=5250, calls=(1, 1))
+               for _ in range(4)]
+    e = estimate(prompts, "anthropic", "claude-sonnet-5-5", 0)
+    # 5,500 chars a call: 5,250 cached, 250 not, at 2.5 chars per token.
+    want = _cost(input_tokens=4 * 100, cache_write_tokens=2100, cache_read_tokens=3 * 2100)
+    assert e["cost"][0] == pytest.approx(want)
+    assert e["input_tokens"] == (8800, 8800)  # still every token sent
+
+
+def test_prompts_with_different_cached_prefixes_write_one_entry_each():
+    """interfaces caps the routes its diagram prompt carries, so past the cap
+    that prompt's prefix is not the others' and it writes its own entry."""
+    from crawl.core.estimate import estimate
+    e = estimate([_p(shell_chars=0, body_chars=5000, cached_chars=5000, calls=(2, 2)),
+                  _p(shell_chars=0, body_chars=3000, cached_chars=3000, calls=(1, 1))],
+                 "anthropic", "claude-sonnet-5-5", 0)
+    assert e["cost"][0] == pytest.approx(
+        _cost(cache_write_tokens=2000 + 1200, cache_read_tokens=2000))
+
+
+def test_the_high_end_prices_every_call_as_a_fresh_cache_write():
+    """The high end has every call run to the output cap, and a call that long
+    can outlast the cache's five minutes, so the next one misses and writes
+    the prefix again (code review of agent-projects-2iwc)."""
+    from crawl.core.estimate import estimate
+    e = estimate([_p(shell_chars=0, body_chars=5000, cached_chars=5000, calls=(0, 3))],
+                 "anthropic", "claude-sonnet-5-5", 0)
+    assert e["cost"][0] == 0
+    assert e["cost"][1] == pytest.approx(_cost(cache_write_tokens=3 * 2000))
+
+
+def test_a_prefix_too_short_to_cache_is_priced_at_full_input():
+    """Anthropic caches nothing below a minimum prefix length (512 tokens on
+    the current models, 1,024 on claude-sonnet-5), so a small bundle pays full
+    input on every call."""
+    from crawl.core.estimate import MIN_CACHEABLE_TOKENS, estimate
+    chars = int(MIN_CACHEABLE_TOKENS * 2.5) - 5  # two tokens short, at 2.5 a token
+    e = estimate([_p(shell_chars=0, body_chars=chars, cached_chars=chars, calls=(3, 3))],
+                 "anthropic", "claude-sonnet-5-5", 0)
+    assert e["cost"][0] == pytest.approx(_cost(input_tokens=3 * (MIN_CACHEABLE_TOKENS - 2)))
+
+
+@pytest.mark.parametrize("provider,model", [("openai", "gpt-5.6-terra"),
+                                            ("gemini", "gemini-3.8-flash")])
+def test_other_providers_price_the_bundle_at_full_input(provider, model):
+    """crawl places a cache breakpoint for Anthropic alone."""
+    from crawl.core.estimate import estimate
+    from crawl.core.pricing import cost_for
+    e = estimate([_p(shell_chars=0, body_chars=4000, cached_chars=4000, calls=(2, 2))],
+                 provider, model, 0)
+    assert e["cost"][0] == pytest.approx(cost_for(provider, model, {
+        "input_tokens": 2000, "output_tokens": 0, "cache_read_tokens": 0,
+        "cache_write_tokens": 0}))
+
+
+def test_the_report_says_how_it_priced_the_cache():
+    from crawl.core.estimate import estimate, format_estimate
+    cached = [_p(body_chars=5000, cached_chars=5000, calls=(2, 2))]
+    out = format_estimate(estimate(cached, "anthropic", "claude-sonnet-5-5", 100))
+    assert "cache write" in out and "does not account for prompt caching" not in out
+    out = format_estimate(estimate(cached, "openai", "gpt-5.6-terra", 100))
+    assert "does not account for prompt caching" in out
+    plain = format_estimate(estimate([_p()], "anthropic", "claude-sonnet-5-5", 100))
+    assert "caching" not in plain and "cache write" not in plain
+
+
+def test_no_caching_is_claimed_when_every_prefix_is_too_short():
+    from crawl.core.estimate import estimate, format_estimate
+    out = format_estimate(estimate([_p(body_chars=100, cached_chars=100, calls=(2, 2))],
+                                   "anthropic", "claude-sonnet-5-5", 100))
+    assert "cache" not in out
+
+
+def test_an_800_token_prefix_is_not_priced_as_cached_on_claude_sonnet_5():
+    """claude-sonnet-5 caches nothing under 1,024 tokens, so a floor set for
+    the newer models alone would price this bundle at read rates it never gets."""
+    from crawl.core.estimate import estimate
+    from crawl.core.pricing import cost_for
+    e = estimate([_p(shell_chars=0, body_chars=2000, cached_chars=2000, calls=(3, 3))],
+                 "anthropic", "claude-sonnet-5", 0)
+    assert e["cost"][0] == pytest.approx(cost_for("anthropic", "claude-sonnet-5", {
+        "input_tokens": 2400, "output_tokens": 0, "cache_read_tokens": 0,
+        "cache_write_tokens": 0}))

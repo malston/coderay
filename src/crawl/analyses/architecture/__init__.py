@@ -13,7 +13,7 @@ from .arch_crawl import (DEFAULT_MAX_CHARS, _count_note, build_bundle,
                          iac_note, manifest_problem_notes)
 from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
-from crawl.core.estimate import Prompt, overview_prompt, shell_chars
+from crawl.core.estimate import Prompt, cached_prefix_chars, overview_prompt, shell_chars
 from .nodes import (BuildBundle, Inventory, TechStack, TraceRequest,
                     empty_bundle_reason)
 
@@ -214,10 +214,10 @@ def prompt_plan(args, crawled):
     bundle, _stats = crawled
     body = len(bundle)
     plan = [Prompt("inventory.md", shell_chars(PROMPTS_DIR, "inventory.md", (), bundled=True),
-                   body, (1, 1))]
+                   body, (1, 1), cached_chars=cached_prefix_chars(body))]
     for t in ("tech-stack.md", "trace-request.md"):
         plan.append(Prompt(t, shell_chars(PROMPTS_DIR, t, ("inventory",), bundled=True),
-                           body, (1, 1),
+                           body, (1, 1), cached_chars=cached_prefix_chars(body),
                            note=f"{t} also carries Inventory's node list, which is that "
                                 "pass's own output and is not counted here"))
     return plan + [overview_prompt()]

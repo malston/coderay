@@ -13,7 +13,8 @@ from crawl.core.text import codebase_budget_argument
 from .routes_find import DEFAULT_MAX_CHARS, crawl_routes
 from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
-from crawl.core.estimate import Prompt, bundle_shell_chars, overview_prompt, shell_chars
+from crawl.core.estimate import (Prompt, bundle_shell_chars, cached_prefix_chars,
+                                  overview_prompt, shell_chars)
 from .nodes import (FindRoutes, ApiMenu, TraceActions, EndpointSequence,
                     NO_SURFACE)
 
@@ -258,18 +259,20 @@ def prompt_plan(args, crawled):
     body = len(routes)
     return [
         Prompt("api-menu.md", shell_chars(PROMPTS_DIR, "api-menu.md", (), bundled=True),
-               body, (1, 1)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body)),
         Prompt("trace-action.md",
                shell_chars(PROMPTS_DIR, "trace-action.md", ("groups",), bundled=True),
-               body, (1, 1)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body)),
         Prompt("_PICK_PROMPT (inline)",
                len(_PICK_PROMPT) - len("{menu}") + bundle_shell_chars(), body, (1, 1),
+               cached_chars=cached_prefix_chars(body),
                note="the pick prompt also carries ApiMenu's feature menu, which is "
                     "that pass's own output and is not counted here"),
         Prompt("endpoint-sequence.md",
                shell_chars(PROMPTS_DIR, "endpoint-sequence.md",
                            ("flow", "handler_source"), bundled=True),
                min(body, ROUTES_CAP), (1, 1),
+               cached_chars=cached_prefix_chars(min(body, ROUTES_CAP)),
                note="endpoint-sequence.md also carries the handler source the pick "
                     "names, read back off disk; no pre-flight step can size it"),
     ] + [overview_prompt()]
