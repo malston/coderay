@@ -421,6 +421,11 @@ def call_llm(prompt: str) -> str:
         text = text_block.text if text_block else None
 
     elif provider == "openai":
+        # Neither this branch nor Gemini's restates a size refusal as the
+        # Anthropic branch does, on purpose: that handler matches wording from a
+        # refusal actually observed, and none has been seen from these two, so a
+        # handler here would encode a guess (coderay-t47). One is added when a
+        # real refusal is captured (agent-projects-qszz).
         from openai import OpenAI
         # GPT-5-class models (the default here) reject the old `max_tokens` on
         # chat.completions and require `max_completion_tokens`. Every current
