@@ -30,7 +30,10 @@ def empty_bundle_reason(counts, include=None, exclude=None):
     if counts:
         # Files matched the layers but every body was left out: empty,
         # unreadable, or not UTF-8 (safe_read drops those whole,
-        # coderay-q2r.57).
+        # coderay-q2r.57). The patterns go unnamed here on purpose: they
+        # matched these files, so they are not the cause, and naming them
+        # would point the reader at the wrong flag. The branch below names
+        # them because there a pattern is the likelier cause (coderay-46b.10).
         found = ", ".join(f"{v} file{'s' if v != 1 else ''} in {k}" for k, v in sorted(counts.items()))
         return f"Found {found}, but none had readable text: each is empty, unreadable or not UTF-8."
     reason = ("No backend source found (no routes/views/models). This analysis "
