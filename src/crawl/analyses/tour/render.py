@@ -401,9 +401,10 @@ def estimated_codebase_chars(previewed, root, budget, target=None):
     # the estimate can otherwise get exactly right.
     skew = SELECTION_SKEW if target < len(sizes) else 1.0
     whole = sum(n + path for n, path in sizes) + len(sizes) * _BLOCK_CHROME
-    # post() tests the budget before appending, so the last block can carry
-    # the total past it. The ceiling has to allow for that or it is not one.
-    most = min(whole, budget + max(n + path for n, path in sizes) + _BLOCK_CHROME)
+    # post() tests each block against the budget before adding it, so a bundle
+    # never passes it, except that one file over the budget is sent alone when
+    # nothing fits: the ceiling is the larger of the two (coderay-op6).
+    most = min(whole, max(budget, max(n + path for n, path in sizes) + _BLOCK_CHROME))
     likely = min(budget, whole, target * mean_block * skew)
     return CodebaseEstimate(max(0, int(likely)), max(0, int(most)),
                             len(sizes), len(previewed))

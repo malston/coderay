@@ -303,16 +303,29 @@ class SmartCrawl(Node):
         included = []
         total_chars = 0
         tally = shared.setdefault("redactions", Counts())
+        # A hard cap: each block is tested before it goes in, so the bundle
+        # never passes the budget, as the other budget loops already ensure
+        # (coderay-op6). A block that does not fit is skipped and the later,
+        # smaller picks still go in: select-files.md does not ask the model to
+        # rank, so the order of its list gives no reason to stop at the first
+        # file that is too big. An over-budget file is sent alone only when
+        # nothing fits, rather than send nothing.
+        first = None
         for p in selected:
-            if total_chars >= budget:
-                break
             text = safe_read(p, tally=tally, repo=root)
             if text is None:
                 continue
             block = block_for(os.path.relpath(p, root), text)
+            first = first or (p, block)
+            grows_by = len(block) + (len(BLOCK_JOIN) if parts else 0)
+            if total_chars + grows_by > budget:
+                continue
             parts.append(block)
             included.append(p)
-            total_chars += len(block)
+            total_chars += grows_by
+        if not parts and first:
+            included.append(first[0])
+            parts.append(first[1])
         shared["codebase"] = BLOCK_JOIN.join(parts)
         shared["selected_files"] = [os.path.relpath(p, root) for p in included]
         shared["selection_reasoning"] = reasoning

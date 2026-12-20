@@ -507,13 +507,21 @@ def test_the_ceiling_is_never_below_what_a_run_could_send(tmp_path):
         "which a run could send in full")
 
 
-def test_the_ceiling_allows_for_the_block_that_crosses_the_budget(tmp_path):
-    """SmartCrawl.post tests the budget before appending, so the last file goes
-    in after the total has already reached it. A ceiling clamped exactly at the
-    budget would be under the real bundle by up to one block."""
+def test_the_ceiling_is_the_budget_once_every_file_fits_inside_it(tmp_path):
+    """SmartCrawl.post tests the next block against the budget (coderay-op6), so
+    a bundle never passes the budget and the ceiling need not either. It used to
+    allow one block over, for the overshoot the old loop had."""
     files, root = _repo(tmp_path, [40_000] * 60)
     sized = estimated_codebase_chars(files, root, budget=100_000)
-    assert sized.most > 100_000, f"the ceiling {sized.most:,} cannot be reached past the budget"
+    assert sized.most == 100_000
+
+
+def test_the_ceiling_covers_one_file_larger_than_the_budget(tmp_path):
+    """post keeps the first file even when it alone is over the budget, so the
+    ceiling allows for the largest one."""
+    files, root = _repo(tmp_path, [250_000] + [1_000] * 5)
+    sized = estimated_codebase_chars(files, root, budget=100_000)
+    assert 250_000 < sized.most < 260_000
 
 
 
