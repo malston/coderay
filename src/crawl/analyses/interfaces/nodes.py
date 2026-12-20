@@ -19,7 +19,7 @@ from pocketflow import Node
 from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import (DETERMINISTIC_FAILURES, Counts, bundle_first, call_llm,
                         prompt_label, read_prompt, fill, untrusted, yaml_call)
-from crawl.core.render import printable
+from crawl.core.text import printable
 from . import routes_find as rf
 
 PROMPTS_DIR = resources.files("crawl.analyses.interfaces") / "prompts"

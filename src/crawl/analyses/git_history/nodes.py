@@ -19,7 +19,7 @@ from pocketflow import Node
 
 from crawl.core import (call_llm, DEFAULT_SKIP_DIR, prompt_label, read_prompt, fill,
                         json_call, untrusted)
-from crawl.core.render import printable
+from crawl.core.text import printable
 from . import gitlog as gl
 
 PROMPTS_DIR = resources.files("crawl.analyses.git_history") / "prompts"

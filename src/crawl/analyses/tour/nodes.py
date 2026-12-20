@@ -25,15 +25,14 @@ import re
 from importlib import resources
 from typing import TypedDict
 
-from pocketflow import Node, BatchNode
+from pocketflow import Node
 
 from crawl.core import (Counts, DEFAULT_MAX_FILE_BYTES, ResponseTruncated, bundle_first, call_llm,
                         escape_boundary, fill, list_files, prompt_label, read_prompt, safe_read,
                         untrusted, yaml_call)
 from crawl.core.drop_advice import drop_pointer, significant_drop
-from crawl.core.text import describe_patterns, unmatched_notes
+from crawl.core.text import describe_patterns, printable, unmatched_notes
 from crawl.core.preview import PATH_LIMIT
-from crawl.core.render import printable
 from crawl.analyses.tour.graph.languages import REGISTRY, UnparsableSource
 
 PROMPTS_DIR = resources.files("crawl.analyses.tour") / "prompts"
