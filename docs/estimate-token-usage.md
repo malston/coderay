@@ -199,7 +199,7 @@ This budget applies to step 3 above, the files the model already chose. It does 
 
 ## Pricing overrides
 
-Built-in pricing covers the default model for each provider. For any other model, crawl prompts you once, interactively, for $/1M token pricing, and saves it to `~/.config/crawl/pricing.json`. That file is yours to edit directly; an entry there always takes priority over the built-in pricing table. `claude-haiku-5-5` is built in with both of its tiers: a request whose prompt, counting cache reads and writes, is over 100,000 tokens pays the higher rates on every token, its output included, and each request is tiered on its own, so the estimate prices each prompt at the rate its own length sets. An override for it is one flat price that replaces both tiers. Format:
+Built-in pricing covers the default model for each provider. For any other model, crawl prompts you once, interactively, for $/1M token pricing, and saves it to `~/.config/crawl/pricing.json`. That file is yours to edit directly; an entry there always takes priority over the built-in pricing table. `claude-haiku-5-5` is built in with both of its tiers: a request whose prompt, counting cache reads and writes, is over 100,000 tokens pays the higher rates on every token, its output included, and each request is tiered on its own, so the estimate prices each prompt at the rate its own length sets. An override for it is one flat price that replaces both tiers. `gpt-5.6-terra` is built in with its tier too: a request with over 272,000 input tokens pays 2x input and 1.5x output on the whole request. An override for it replaces both tiers the same way, which is why `make pricing` does not seed it. Format:
 
 ```json
 {

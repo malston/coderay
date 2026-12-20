@@ -457,3 +457,29 @@ def test_a_broken_haiku_override_keeps_both_built_in_tiers(entry, capsys):
     with open(pricing.OVERRIDE_FILE, "w", encoding="utf-8") as f:
         json.dump({"anthropic:claude-haiku-5-5": entry}, f)
     assert cost_for(*HAIKU, _usage(200_000)) == pytest.approx(200_000 * 0.50 / 1_000_000)
+
+
+# coderay-6ac: developers.openai.com/api/docs/models/gpt-5.6-terra.md, read
+# 2026-12-19: "Prompts with >272K input tokens are priced at 2x input and 1.5x
+# output for the full request."
+
+TERRA = ("openai", "gpt-5.6-terra")
+
+
+def test_gpt_5_6_terra_up_to_272k_input_tokens_pays_the_standard_rates():
+    assert cost_for(*TERRA, _usage(272_000, 1_000)) == pytest.approx(
+        (272_000 * 2.00 + 1_000 * 12.00) / 1_000_000)
+
+
+def test_gpt_5_6_terra_over_272k_input_tokens_pays_2x_input_and_1_5x_output():
+    assert cost_for(*TERRA, _usage(272_001, 1_000)) == pytest.approx(
+        (272_001 * 4.00 + 1_000 * 18.00) / 1_000_000)
+
+
+def test_the_estimate_agrees_with_the_vendor_rate_for_a_long_openai_prompt():
+    """The bead's acceptance: the estimate quotes the vendor's rate for a
+    prompt past the threshold, as the Session summary does."""
+    from crawl.core.estimate import Prompt, estimate
+    e = estimate([Prompt("t.md", 3_600_000, 0, (1, 1))], *TERRA, 1_000)  # 900k tokens at 4 a token
+    assert e["cost"] == (pytest.approx(900_000 * 4.00 / 1_000_000),
+                         pytest.approx((900_000 * 4.00 + 1_000 * 18.00) / 1_000_000))

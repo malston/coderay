@@ -55,6 +55,9 @@ GEMINI = "https://ai.google.dev/gemini-api/docs/pricing"
 # TODO(2026-12-31): every gemini entry is promotional through this date and
 # doubles on 2027-01-01. Reverify against the page and update, or remove them.
 #
+# gpt-5.6-terra is absent because it is built in with its two tiers, and an
+# override here would replace them with one flat price (coderay-6ac).
+#
 # Two families are deliberately absent. gpt-5.6-sol is promotional only through
 # 2026-11-21, sooner than anything else here. Every Gemini Pro model prices in
 # two tiers, at or under 200k tokens and above it, which one flat number cannot
@@ -78,10 +81,6 @@ CURATED = {
     },
     "openai:gpt-6-astra": {
         "input": 10.00, "output": 50.00, "cache_read": 1.00, "cache_write": 0.0,
-        "source": OPENAI, "verified": "2026-09-13",
-    },
-    "openai:gpt-5.6-terra": {
-        "input": 2.00, "output": 12.00, "cache_read": 0.20, "cache_write": 0.0,
         "source": OPENAI, "verified": "2026-09-13",
     },
     "openai:gpt-5.6-luna": {

@@ -74,8 +74,18 @@ def test_curated_numbers_match_the_figures_published_today():
     assert curated["anthropic:claude-fable-5-1"]["input"] == 10.00
     assert curated["anthropic:claude-opus-5"]["cache_read"] == 0.50
     assert curated["anthropic:claude-haiku-4-5"]["output"] == 5.00
-    assert curated["openai:gpt-5.6-terra"]["output"] == 12.00
+    assert curated["openai:gpt-6-astra"]["output"] == 50.00
     assert curated["gemini:gemini-3.8-flash"]["input"] == 0.75
+
+
+def test_no_curated_entry_shadows_a_built_in_tier():
+    """An override is one flat price that replaces a model's built-in tiers,
+    so seeding one for a tiered model would quietly undo them for everyone who
+    ran `make pricing`: gpt-5.6-terra was seeded flat (code review of
+    coderay-6ac)."""
+    from crawl.core.pricing import _TIERS
+    tiered = {f"{provider}:{model}" for provider, model in _TIERS}
+    assert not tiered & set(_load_script().CURATED)
 
 
 def test_openai_and_gemini_entries_record_no_cache_write_cost():
