@@ -379,8 +379,81 @@ def test_the_claude_5_5_generation_has_its_api_reported_ceiling(model):
     assert input_ceiling("anthropic", model) == 1_000_000
 
 
-def test_haiku_5_5_is_left_unpriced_rather_than_priced_flat():
-    """Its rates rise 5x for prompts over 100,000 tokens. The table holds one
-    price per model, so either flat figure would misreport every call on the
-    other side of the threshold; unpriced makes the run ask instead."""
-    assert get_price("anthropic", "claude-haiku-5-5") is None
+def test_haiku_5_5_is_not_priced_flat_across_its_threshold():
+    """Its rates rise 5x for prompts over 100,000 tokens, so either flat figure
+    would misreport every call on the other side of the threshold. It was left
+    unpriced until the table could hold both tiers (agent-projects-0w98)."""
+    def per_token(prompt_tokens):
+        return cost_for("anthropic", "claude-haiku-5-5", {
+            "input_tokens": prompt_tokens, "output_tokens": 0,
+            "cache_read_tokens": 0, "cache_write_tokens": 0}) / prompt_tokens
+    assert per_token(100_001) == pytest.approx(5 * per_token(100_000))
+
+
+# agent-projects-0w98: claude-haiku-5-5's rates rise 5x past a 100,000-token
+# prompt. platform.claude.com/docs/en/about-claude/pricing, read 2026-12-19:
+# "A request's prompt length counts all of its input tokens, including cache
+# reads and cache writes. Each request is priced on its own."
+
+HAIKU = ("anthropic", "claude-haiku-5-5")
+
+
+def _usage(input_tokens=0, output_tokens=0, read=0, write=0):
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens,
+            "cache_read_tokens": read, "cache_write_tokens": write}
+
+
+def test_haiku_up_to_100k_prompt_tokens_pays_the_lower_rates():
+    # 50k + 40k + 10k = 100,000 exactly: "up to 100,000 tokens" is the lower tier.
+    cost = cost_for(*HAIKU, _usage(50_000, 1_000, read=40_000, write=10_000))
+    assert cost == pytest.approx((50_000 * 0.10 + 1_000 * 0.50 + 40_000 * 0.01
+                                  + 10_000 * 0.125) / 1_000_000)
+
+
+def test_haiku_over_100k_prompt_tokens_pays_the_higher_rates_on_every_token():
+    cost = cost_for(*HAIKU, _usage(50_001, 1_000, read=40_000, write=10_000))
+    assert cost == pytest.approx((50_001 * 0.50 + 1_000 * 2.50 + 40_000 * 0.05
+                                  + 10_000 * 0.625) / 1_000_000)
+
+
+def test_haiku_counts_cache_reads_toward_the_threshold():
+    """A mostly cached prompt is still a long prompt."""
+    cost = cost_for(*HAIKU, _usage(10_000, read=95_000))
+    assert cost == pytest.approx((10_000 * 0.50 + 95_000 * 0.05) / 1_000_000)
+
+
+def test_a_total_over_several_requests_is_tiered_by_its_size_per_request():
+    """The estimate prices a prompt's calls together; three 60k-token calls are
+    three short prompts, not one long one."""
+    three = _usage(180_000, 3_000)
+    assert cost_for(*HAIKU, three, requests=3) == pytest.approx(
+        (180_000 * 0.10 + 3_000 * 0.50) / 1_000_000)
+    assert cost_for(*HAIKU, three) == pytest.approx(
+        (180_000 * 0.50 + 3_000 * 2.50) / 1_000_000)
+
+
+def test_an_override_for_haiku_replaces_both_tiers():
+    """An override is one flat price the user chose; the built-in tier is not
+    layered on top of it."""
+    from crawl.core.pricing import save_override
+    save_override(*HAIKU, {"input": 1.0, "output": 1.0, "cache_read": 0.0, "cache_write": 0.0})
+    assert cost_for(*HAIKU, _usage(200_000)) == pytest.approx(200_000 * 1.0 / 1_000_000)
+
+
+def test_haiku_is_priced_with_its_recorded_input_ceiling():
+    """max_input_tokens from GET /v1/models/claude-haiku-5-5, read 2026-12-19."""
+    from crawl.core.pricing import input_ceiling
+    assert get_price(*HAIKU) is not None
+    assert input_ceiling(*HAIKU) == 1_000_000
+
+
+@pytest.mark.parametrize("entry", [None, "not an object", {"input": "abc"}])
+def test_a_broken_haiku_override_keeps_both_built_in_tiers(entry, capsys):
+    """get_price ignores a malformed override and falls back to the built-in
+    price, so the tier has to apply too; skipping it on the key alone priced a
+    long prompt 5x low (code review of agent-projects-0w98)."""
+    import json
+    import crawl.core.pricing as pricing
+    with open(pricing.OVERRIDE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"anthropic:claude-haiku-5-5": entry}, f)
+    assert cost_for(*HAIKU, _usage(200_000)) == pytest.approx(200_000 * 0.50 / 1_000_000)

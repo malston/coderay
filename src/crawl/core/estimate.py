@@ -12,7 +12,7 @@ import textwrap
 from dataclasses import dataclass
 
 from .call_llm import CHARS_PER_TOKEN, DEFAULT_ANTHROPIC_MODEL
-from .pricing import cost_for, input_ceiling
+from .pricing import cost_for, get_price, input_ceiling
 
 # Chars per token for pricing, per provider, until --count-tokens measures the
 # real one. Measured with each provider's own tokenizer on the bundles of six
@@ -24,9 +24,11 @@ from .pricing import cost_for, input_ceiling
 PRICING_CHARS_PER_TOKEN = {"anthropic": 2.5, "openai": 4, "gemini": 4}
 
 # Anthropic caches no prefix shorter than this. The minimum is 512 tokens on
-# claude-sonnet-5-5, claude-opus-5-5 and claude-fable-5-2 and 1,024 on
-# claude-sonnet-5; the larger stands for all of them, so a prefix between the
-# two is priced at full input, the safe side for a cost floor.
+# claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2 and claude-haiku-5-5
+# and 1,024 on claude-sonnet-5 (platform.claude.com/docs/en/build-with-claude/
+# prompt-caching, "Cache limitations", read 2026-12-19); the larger stands for
+# all of them, so a prefix between the two is priced at full input, the safe
+# side for a cost floor.
 MIN_CACHEABLE_TOKENS = 1024
 
 
@@ -156,7 +158,9 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
     chars_per_token = _chars_per_token(measurement, provider)
     low = int(sum(p.chars_per_call * p.calls[0] for p in prompts) / chars_per_token)
     high = int(sum(p.chars_per_call * p.calls[1] for p in prompts) / chars_per_token)
-    cache = [_cache_split(prompts, end, provider, chars_per_token) for end in (0, 1)]
+    warm = [_allocate(prompts, end, provider, chars_per_token) for end in (0, 1)]
+    cold = _allocate(prompts, 1, provider, chars_per_token, warm=False)
+    cache = [_cache_split(rows, chars_per_token) for rows in warm]
     worst_case_output = max_output_tokens * sum(p.calls[1] for p in prompts)
 
     ceiling = input_ceiling(provider, model)
@@ -175,9 +179,8 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
         "output_tokens_worst_case": worst_case_output,
         # The high end has every call run to the output cap, which can outlast
         # the cache, so it prices every call as a fresh cache write.
-        "cost": (_cost(provider, model, low, 0, cache[0]),
-                 _cost(provider, model, high, worst_case_output,
-                       _cache_split(prompts, 1, provider, chars_per_token, warm=False))),
+        "cost": (_cost(provider, model, warm[0], 0, chars_per_token),
+                 _cost(provider, model, cold, max_output_tokens, chars_per_token)),
         "input_ceiling": ceiling,
         "largest_prompt_tokens": largest_tokens,
         # None, not False, when no ceiling is recorded: unchecked is not the
@@ -197,32 +200,49 @@ def _chars_per_token(measurement, provider):
     return PRICING_CHARS_PER_TOKEN[provider]
 
 
-def _cache_split(prompts, end, provider, chars_per_token, warm=True):
-    """(write, read) tokens of the cached prefixes at one end of the call
-    range. Warm, each distinct prefix is written by its first call and read by
-    the rest. Cold, every call misses and writes it again: what Anthropic bills
-    when a call starts more than five minutes after the one before. crawl
-    places a breakpoint for Anthropic alone, so any other provider is priced at
-    full input, and so is a prefix Anthropic is too short to cache."""
-    if provider != "anthropic":
-        return 0, 0
-    copies = {}
+def _allocate(prompts, end, provider, chars_per_token, warm=True):
+    """Per prompt, (calls, uncached chars, cache-write chars, cache-read chars)
+    at one end of the call range. Warm, each distinct prefix is written by the
+    first call that sends it, in plan order, and read by every later one. Cold,
+    every call misses and writes it again: what Anthropic bills when a call
+    starts more than five minutes after the one before. crawl places a
+    breakpoint for Anthropic alone, so any other provider is priced at full
+    input, and so is a prefix Anthropic is too short to cache. Kept per prompt
+    because a model like claude-haiku-5-5 prices each request by its own
+    length (agent-projects-0w98)."""
+    written = set()
+    rows = []
     for p in prompts:
-        if p.cached_chars / chars_per_token >= MIN_CACHEABLE_TOKENS:
-            copies[p.cached_chars] = copies.get(p.cached_chars, 0) + p.calls[end]
-    if not warm:
-        return int(sum(chars * n for chars, n in copies.items()) / chars_per_token), 0
-    write = sum(chars for chars, n in copies.items() if n)
-    read = sum(chars * (n - 1) for chars, n in copies.items() if n)
-    return int(write / chars_per_token), int(read / chars_per_token)
+        n = p.calls[end]
+        cached = p.cached_chars if (provider == "anthropic" and n and
+                                    p.cached_chars / chars_per_token >= MIN_CACHEABLE_TOKENS) else 0
+        if not cached:
+            write, read = 0, 0
+        elif not warm:
+            write, read = cached * n, 0
+        elif cached in written:
+            write, read = 0, cached * n
+        else:
+            written.add(cached)
+            write, read = cached, cached * (n - 1)
+        rows.append((n, p.chars_per_call * n - write - read, write, read))
+    return rows
 
 
-def _cost(provider, model, input_tokens, output_tokens, cache):
-    write, read = cache
-    return cost_for(provider, model, {
-        "input_tokens": input_tokens - write - read, "output_tokens": output_tokens,
-        "cache_read_tokens": read, "cache_write_tokens": write,
-    })
+def _cache_split(rows, chars_per_token):
+    """(write, read) tokens across every prompt."""
+    return (int(sum(write for _, _, write, _ in rows) / chars_per_token),
+            int(sum(read for _, _, _, read in rows) / chars_per_token))
+
+
+def _cost(provider, model, rows, output_per_call, chars_per_token):
+    """Each prompt's calls priced together, at the rate one call's length sets."""
+    if get_price(provider, model) is None:
+        return None
+    return sum(cost_for(provider, model, {
+        "input_tokens": uncached / chars_per_token, "output_tokens": output_per_call * n,
+        "cache_read_tokens": read / chars_per_token, "cache_write_tokens": write / chars_per_token,
+    }, requests=n) for n, uncached, write, read in rows if n)
 
 
 def format_estimate(e, codebase_budget=None):

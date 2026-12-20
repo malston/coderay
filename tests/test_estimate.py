@@ -286,3 +286,42 @@ def test_an_800_token_prefix_is_not_priced_as_cached_on_claude_sonnet_5():
     assert e["cost"][0] == pytest.approx(cost_for("anthropic", "claude-sonnet-5", {
         "input_tokens": 2400, "output_tokens": 0, "cache_read_tokens": 0,
         "cache_write_tokens": 0}))
+
+
+# agent-projects-0w98: Haiku 5.5 prices each request by its own prompt length,
+# so the estimate prices each prompt's calls by their per-call size.
+
+HAIKU = ("anthropic", "claude-haiku-5-5")
+
+
+def test_many_short_haiku_calls_stay_at_the_lower_rate():
+    """Three 60k-token calls add up past 100k, but each is a short prompt."""
+    from crawl.core.estimate import estimate
+    e = estimate([_p(shell_chars=150_000, calls=(3, 3))], *HAIKU, 0)
+    assert e["cost"][0] == pytest.approx(180_000 * 0.10 / 1_000_000)
+
+
+def test_each_haiku_prompt_pays_the_rate_its_own_size_sets():
+    from crawl.core.estimate import estimate
+    e = estimate([_p(shell_chars=125_000, calls=(1, 1)),    # 50k tokens: lower
+                  _p(shell_chars=300_000, calls=(1, 1))],   # 120k tokens: higher
+                 *HAIKU, 0)
+    assert e["cost"][0] == pytest.approx((50_000 * 0.10 + 120_000 * 0.50) / 1_000_000)
+
+
+def test_the_haiku_high_end_prices_output_at_each_prompts_own_rate():
+    from crawl.core.estimate import estimate
+    e = estimate([_p(shell_chars=125_000, calls=(1, 1)),
+                  _p(shell_chars=300_000, calls=(1, 1))], *HAIKU, 1000)
+    assert e["cost"][1] == pytest.approx(
+        (50_000 * 0.10 + 1000 * 0.50 + 120_000 * 0.50 + 1000 * 2.50) / 1_000_000)
+
+
+def test_a_cached_haiku_bundle_is_written_once_and_read_at_the_lower_rate():
+    from crawl.core.estimate import estimate
+    prompts = [_p(shell_chars=250, body_chars=200_000, cached_chars=200_000, calls=(1, 1))
+               for _ in range(4)]
+    e = estimate(prompts, *HAIKU, 0)
+    # 80,100 tokens a call: 80,000 cached and 100 not, under the threshold.
+    assert e["cost"][0] == pytest.approx(
+        (4 * 100 * 0.10 + 80_000 * 0.125 + 3 * 80_000 * 0.01) / 1_000_000)
