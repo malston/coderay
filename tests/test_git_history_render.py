@@ -93,3 +93,13 @@ def test_grave_placeholder_says_deletions_were_filtered_when_bulk_dels_is_non_em
     html = r.render_html("repo", shared)
     assert "No bulk deletions found." not in html
     assert "1 bulk deletion" in html
+
+
+def test_the_markdown_helpers_are_core_renders_own():
+    """git_history re-implemented md, md_rich, _mermaidize and esc from
+    crawl.core.render, identical bodies over the same parser; one fix landing
+    in only one copy would split the two pages' escaping (coderay-q2r.45)."""
+    from crawl.core import render as core
+    assert r.md is core.md
+    assert r.md_rich is core.md_rich
+    assert r._esc is core.esc
