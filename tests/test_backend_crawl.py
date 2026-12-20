@@ -614,3 +614,21 @@ def test_budget_cut_drops_a_file_that_lost_its_text_between_the_two_reads(tmp_pa
     # none of them is out because of the budget. Without that distinction the
     # layer's two remaining slots would have named the first two.
     assert stats["budget_cut"] == [], stats["budget_cut"]
+
+
+@pytest.mark.parametrize("flags", [{"include": ["app/**"]}, {"exclude": ["app/models.py"]}])
+def test_the_counts_header_does_not_claim_the_whole_repo_under_a_pattern_flag(tmp_path, flags):
+    """Under --include/--exclude the counts cover the filtered walk, and the
+    header is the model's only source for that (coderay-2o3.6)."""
+    repo = _repo(tmp_path, {"app/urls.py": "urlpatterns = []\n",
+                            "app/models.py": "class User: pass\n"})
+    bundle, _ = bc.build_bundle(repo, **flags)
+    header = bundle.splitlines()[0]
+    assert "whole repo" not in header
+    assert "--include/--exclude" in header
+
+
+def test_the_counts_header_says_whole_repo_when_nothing_narrowed_the_walk(tmp_path):
+    repo = _repo(tmp_path, {"app/urls.py": "urlpatterns = []\n"})
+    bundle, _ = bc.build_bundle(repo)
+    assert bundle.splitlines()[0] == "===== LAYER FILE COUNTS (whole repo) ====="

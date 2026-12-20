@@ -138,7 +138,11 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
         queues[layer] = sorted(files_by_layer[layer], key=lambda r: (_priority(r), r))
         limit[layer] = per_layer_sample
 
-    header = "===== LAYER FILE COUNTS (whole repo) =====\n" + "\n".join(
+    # Under a pattern flag the counts cover the files the flags kept, and this
+    # header is the model's only source for that (coderay-2o3.6).
+    scope = ("files the run's --include/--exclude patterns kept" if include or exclude
+             else "whole repo")
+    header = f"===== LAYER FILE COUNTS ({scope}) =====\n" + "\n".join(
         f"{layer}: {counts[layer]} files" for layer in LAYERS) + "\n"
 
     # Every populated layer gets an equal share of the budget first, filled in
