@@ -19,6 +19,11 @@ Notes on reliability:
   - File reads in the main path raise. The only swallowed errors are per file decode
     errors inside crawl.core.safe_read(), which is correct: we don't want one binary blob
     to kill a walk over 10,000 files.
+  - No node defines a PocketFlow exec_fallback, on purpose. Each step's output is
+    the next step's input, so a fallback result (no abstractions, no relationships,
+    a placeholder chapter) would carry into a report that reads as complete.
+    Exhausted retries end the run instead, and the run-state dump keeps what the
+    run had already paid for (coderay-nqw).
 """
 import os
 import re
