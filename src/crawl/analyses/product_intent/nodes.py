@@ -21,8 +21,7 @@ from pocketflow import Node
 
 from crawl.core import Counts, bundle_first, call_llm, list_files, prompt_label, read_prompt, safe_read, yaml_call
 from crawl.core.files import CODE_EXT
-from crawl.core.render import printable
-from crawl.core.text import describe_patterns, unmatched_notes
+from crawl.core.text import describe_patterns, printable, unmatched_notes
 from crawl.core.drop_advice import drop_pointer, significant_drop
 
 PROMPTS_DIR = resources.files("crawl.analyses.product_intent") / "prompts"

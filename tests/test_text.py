@@ -149,3 +149,15 @@ def test_unmatched_notes_says_git_ignores_the_patterns_files():
     note, = unmatched_notes([UnmatchedPattern("--include", "logs/**", None, False, True)])
     assert "matched no file" in note
     assert "git ignores" in note
+
+
+def test_the_nodes_modules_take_text_helpers_from_crawl_core_text():
+    """One import path for crawl.core.text's helpers across the nodes modules
+    (coderay-46b.4). core.render re-exports printable for the renderers'
+    callers; a nodes module that already imports from text took it from there
+    on one line and from render on the next."""
+    import pathlib
+    root = pathlib.Path(__file__).parent.parent / "src" / "crawl" / "analyses"
+    offenders = [str(p) for p in sorted(root.glob("*/nodes.py"))
+                 if "from crawl.core.render import printable" in p.read_text(encoding="utf-8")]
+    assert not offenders, offenders
