@@ -218,6 +218,30 @@ def test_smart_crawl_post_enforces_codebase_budget(tmp_path):
     assert len(shared["selected_files"]) < 10
 
 
+def test_smart_crawl_post_never_sends_more_than_the_budget(tmp_path):
+    """coderay-op6. post tested the running total before appending, so the last
+    file went in whole and carried the bundle past the budget; a recorded run
+    sent 1,056,827 chars against 1,000,000. It now tests the next block."""
+    _make_files(tmp_path, count=10, size=1000)
+    selected = sorted(tmp_path.glob("file_*.py"))
+    shared = {"repo_path": str(tmp_path), "codebase_budget": 3000}
+    SmartCrawl().prep(shared)
+    SmartCrawl().post(shared, None, (selected, "because"))
+    assert 0 < len(shared["codebase"]) <= 3000
+    assert len(shared["selected_files"]) >= 2  # every pick that fit, not one file
+
+
+def test_smart_crawl_post_keeps_the_first_file_even_when_it_alone_is_over_budget(tmp_path):
+    """A budget smaller than every file still sends the first one rather than
+    an empty bundle (coderay-op6)."""
+    _make_files(tmp_path, count=3, size=5000)
+    selected = sorted(tmp_path.glob("file_*.py"))
+    shared = {"repo_path": str(tmp_path), "codebase_budget": 1000}
+    SmartCrawl().prep(shared)
+    SmartCrawl().post(shared, None, (selected, "because"))
+    assert shared["selected_files"] == ["file_0.py"]
+
+
 def test_smart_crawl_post_points_a_spent_run_at_the_pre_flight_command(tmp_path, capsys):
     """coderay-0u7.3. The manifest cap has already decided what the model could
     pick from, and this run's money is gone. The pointer carries this run's own
@@ -719,3 +743,42 @@ def test_no_tour_node_degrades_on_exhausted_retries():
     for cls in nodes:
         assert "exec_fallback" not in vars(cls), cls.__name__
     assert "exec_fallback" in tn.__doc__
+
+
+def test_smart_crawl_post_counts_the_separator_between_blocks(tmp_path):
+    """One character short of two blocks and the join between them sends one
+    block: the separator is part of the bundle the budget caps (coderay-op6)."""
+    import os
+    from crawl.analyses.tour.nodes import BLOCK_JOIN, block_for
+    _make_files(tmp_path, count=3, size=1000)
+    selected = sorted(tmp_path.glob("file_*.py"))
+    blocks = [block_for(os.path.relpath(p, tmp_path), p.read_text(encoding="utf-8")) for p in selected[:2]]
+    budget = len(blocks[0]) + len(BLOCK_JOIN) + len(blocks[1]) - 1
+    shared = {"repo_path": str(tmp_path), "codebase_budget": budget}
+    SmartCrawl().prep(shared)
+    SmartCrawl().post(shared, None, (selected, "because"))
+    assert len(shared["codebase"]) <= budget
+    assert shared["selected_files"] == ["file_0.py"]
+
+
+def test_smart_crawl_post_skips_a_file_that_does_not_fit_and_keeps_packing(tmp_path):
+    """One large pick early in the model's list emptied the rest of the bundle
+    under a prefix cut; the list is unranked, so later picks that fit go in
+    (coderay-op6, PR review)."""
+    for name, size in (("a.py", 500), ("big.py", 5000), ("c.py", 500), ("d.py", 500)):
+        (tmp_path / name).write_text("x" * size, encoding="utf-8")
+    selected = [tmp_path / n for n in ("a.py", "big.py", "c.py", "d.py")]
+    shared = {"repo_path": str(tmp_path), "codebase_budget": 2500}
+    SmartCrawl().prep(shared)
+    SmartCrawl().post(shared, None, (selected, "because"))
+    assert shared["selected_files"] == ["a.py", "c.py", "d.py"]
+    assert len(shared["codebase"]) <= 2500
+
+
+def test_smart_crawl_post_sends_an_oversized_first_pick_only_when_nothing_fits(tmp_path):
+    for name, size in (("big.py", 5000), ("b.py", 500)):
+        (tmp_path / name).write_text("x" * size, encoding="utf-8")
+    shared = {"repo_path": str(tmp_path), "codebase_budget": 1000}
+    SmartCrawl().prep(shared)
+    SmartCrawl().post(shared, None, ([tmp_path / "big.py", tmp_path / "b.py"], "because"))
+    assert shared["selected_files"] == ["b.py"]
