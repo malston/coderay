@@ -11,9 +11,8 @@ def test_pipeline_state_documents_every_key_the_nodes_use():
         "preview_budget", "target_files", "codebase_budget", "chapter_context_window",
         # Written by SmartCrawl.prep. previewed_files has been in sent() and the
         # manifest since coderay-3eu without ever being declared here;
-        # source_files_found joins it for the pre-flight preview, and
-        # preview_file_chars records each manifest entry's length (coderay-0u7.2).
-        "previewed_files", "source_files_found", "preview_file_chars",
+        # source_files_found joins it for the pre-flight preview.
+        "previewed_files", "source_files_found",
         "unmatched_patterns",
         "codebase", "selected_files", "selection_reasoning",
         "symbol_graph",
@@ -618,22 +617,6 @@ def test_smart_crawl_honors_include_and_exclude(tmp_path):
     only = {"repo_path": str(tmp_path), "include": ["extra/**"]}
     SmartCrawl().prep(only)
     assert only["previewed_files"] == ["extra/lib.py"]
-
-
-def test_smart_crawl_records_each_previewed_files_share_of_the_manifest(tmp_path):
-    """coderay-0u7.2. Only a previewed file cost the manifest anything, and a
-    short file costs less than PREVIEW_CHARS_PER_FILE, so each entry is measured
-    rather than assumed."""
-    _make_files(tmp_path, count=10)
-    (tmp_path / "a_short.py").write_text("x")
-    shared = {"repo_path": str(tmp_path), "preview_budget": 4000}
-    SmartCrawl().prep(shared)
-    sizes = shared["preview_file_chars"]
-    assert shared["preview_dropped_files"], "the cap kept everything; this tests the split"
-    assert list(sizes) == shared["previewed_files"]
-    assert sizes["a_short.py"] < sizes["file_0.py"]
-    # The manifest joins its entries with one newline each.
-    assert sum(sizes.values()) + len(sizes) - 1 == shared["preview_manifest_chars"]
 
 
 def test_smart_crawl_refusal_names_the_patterns_that_left_nothing(tmp_path):

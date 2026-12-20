@@ -111,8 +111,6 @@ class PipelineState(TypedDict, total=False):
       source_files_found       int        files list_files kept, before the preview cap
       preview_dropped_files    list[str]  files the preview cap kept out of that prompt
       preview_manifest_chars   int        length of the manifest those heads built
-      preview_file_chars       dict[str, int]  the length of each previewed file's entry in
-                                     that manifest; recorded, read by no node (coderay-46b.14)
       unmatched_patterns       list[UnmatchedPattern]  --include/--exclude patterns that matched
                                      no file, for preview() to name (coderay-46b.5)
 
@@ -150,7 +148,6 @@ class PipelineState(TypedDict, total=False):
     estimating: bool
     previewed_files: list
     source_files_found: int
-    preview_file_chars: dict
     unmatched_patterns: list
     codebase: str
     selected_files: list
@@ -260,20 +257,13 @@ class SmartCrawl(Node):
         shared["target_files_used"] = target
 
         manifest_parts = []
-        # Each entry measured, not assumed at chars_per_file: a short file costs
-        # the manifest less, and only a previewed file cost it anything
-        # (coderay-0u7.2).
-        file_chars = {}
         tally = shared.setdefault("redactions", Counts())
         for i, path in enumerate(files):
             preview = safe_read(path, max_chars=chars_per_file, tally=tally, repo=root) or ""
             rel = os.path.relpath(path, root)
-            entry = f"  [{i}] {rel}\n{preview}\n"
-            manifest_parts.append(entry)
-            file_chars[rel] = len(entry)
+            manifest_parts.append(f"  [{i}] {rel}\n{preview}\n")
         manifest = "\n".join(manifest_parts)
         shared["preview_manifest_chars"] = len(manifest)
-        shared["preview_file_chars"] = file_chars
 
         prompt = fill(
             read_prompt(PROMPTS_DIR, "select-files.md"),
