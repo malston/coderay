@@ -512,3 +512,36 @@ def test_run_analysis_asks_for_an_unpriced_models_price_before_the_flow(tmp_path
     analysis.build_flow = staticmethod(Flow)
     run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / "o")))
     assert ran_after == [[("openai", "no-such-model-x1")]]
+
+
+def test_run_analysis_warns_about_an_unguarded_model_once_per_run(tmp_path, monkeypatch):
+    """coderay-6dl. The 'no input ceiling recorded' warning prints once per
+    (provider, model), remembered in a set only reset_usage cleared, and
+    run_analysis never calls reset_usage, so in an embedding process runs
+    after the first said nothing. Each run now starts with the set empty,
+    while the usage log is left alone."""
+    call_llm = sys.modules["crawl.core.call_llm"]
+    monkeypatch.setattr(call_llm, "_unguarded_reported", {("anthropic", "earlier-run-model")})
+    monkeypatch.setattr(call_llm, "_usage_log", [_usage_record("an-earlier-run")])
+    seen = {}
+
+    class Flow:
+        def run(self, shared):
+            seen["reported"] = set(call_llm._unguarded_reported)
+            seen["usage"] = len(call_llm._usage_log)
+            shared["body_md"] = "### A\ntext"
+
+    analysis = _fake_analysis()
+    analysis.build_flow = staticmethod(Flow)
+    run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / "o")))
+    assert seen == {"reported": set(), "usage": 1}
+
+
+def test_reset_usage_lets_an_unguarded_model_warn_again(monkeypatch):
+    """tour's run starts with reset_usage rather than run_analysis, so the
+    per-run warning depends on it clearing the set too (coderay-6dl)."""
+    call_llm = sys.modules["crawl.core.call_llm"]
+    monkeypatch.setattr(call_llm, "_unguarded_reported", {("anthropic", "x")})
+    monkeypatch.setattr(call_llm, "_usage_log", [])
+    call_llm.reset_usage()
+    assert call_llm._unguarded_reported == set()

@@ -5,7 +5,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from .call_llm import get_usage, open_prompt_log, resolve_provider_and_model
+from .call_llm import (forget_unguarded_reports, get_usage, open_prompt_log,
+                       resolve_provider_and_model)
 from .env import env_defaults
 from .files import write_text_atomic
 from .preview import PATH_LIMIT
@@ -289,6 +290,7 @@ def run_analysis(analysis, args):
     shared = analysis.init_shared(args)
     dump = run_state_writer(out_dir, shared, getattr(analysis, "INPUT_KEYS", frozenset()))
     first_call = len(get_usage())  # the manifest records this run's calls, not an embedder's
+    forget_unguarded_reports()  # the ceiling warning is per run (coderay-6dl)
     wall_start = time.perf_counter()
 
     def run_and_report():
