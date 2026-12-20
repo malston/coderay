@@ -9,7 +9,7 @@ from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, unmatched_notes)
 from crawl.core.preview import Preview, aborts
 from crawl.core.drop_advice import drop_note, significant_drop
-from crawl.core.estimate import Prompt, shell_chars
+from crawl.core.estimate import Prompt, cached_prefix_chars, shell_chars
 from .nodes import (DEFAULT_MAX_CHARS, FetchRepo, PainScene, VariantSentence,
                     CompetitivePositioning, SurprisesAndAbsences, bundle,
                     no_source_reason)
@@ -110,7 +110,8 @@ def prompt_plan(args, crawled):
     from .nodes import PROMPTS_DIR
     codebase, _stats = crawled
     body = len(codebase)
-    return [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1))
+    return [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1),
+                   cached_chars=cached_prefix_chars(body))
             for t in ("pain-scene.md", "variant-sentence.md",
                       "competitive-positioning.md", "surprises-and-absences.md")]
 

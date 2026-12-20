@@ -14,11 +14,20 @@ from dataclasses import dataclass
 from .call_llm import CHARS_PER_TOKEN, DEFAULT_ANTHROPIC_MODEL
 from .pricing import cost_for, input_ceiling
 
-# Input tokens for pricing use a plain chars/4 heuristic. The ceiling check
-# below uses call_llm's own CHARS_PER_TOKEN instead: the point there is to
-# predict that guard's verdict rather than to price the run, and the guard is
-# deliberately more conservative.
-PRICING_CHARS_PER_TOKEN = 4
+# Chars per token for pricing, per provider, until --count-tokens measures the
+# real one. Measured with each provider's own tokenizer on the bundles of six
+# repositories in Python, Go, TypeScript and prose (agent-projects-2iwc):
+# Claude read 2.0 to 2.9, OpenAI 2.9 to 4.7. A kestrel run had used 1.5x the
+# tokens the old flat 4 predicted. Gemini was not measured and keeps 4. The
+# ceiling check below uses call_llm's own CHARS_PER_TOKEN instead: the point
+# there is to predict that guard's verdict rather than to price the run.
+PRICING_CHARS_PER_TOKEN = {"anthropic": 2.5, "openai": 4, "gemini": 4}
+
+# Anthropic caches no prefix shorter than this. The minimum is 512 tokens on
+# claude-sonnet-5-5, claude-opus-5-5 and claude-fable-5-2 and 1,024 on
+# claude-sonnet-5; the larger stands for all of them, so a prefix between the
+# two is priced at full input, the safe side for a cost floor.
+MIN_CACHEABLE_TOKENS = 1024
 
 
 @dataclass(frozen=True)
@@ -33,6 +42,11 @@ class Prompt:
     `note` carries what the numbers alone would misstate: repository text this
     prompt carries that no pre-flight step can size, most of all.
 
+    `cached_chars` is how much of each call sits before the cache breakpoint
+    `bundle_first` places: the bundle and its boundary. Prompts in one plan
+    with the same figure send the same prefix, so on Anthropic it is priced
+    as one cache write and reads after that (agent-projects-2iwc).
+
     `body_max_chars` is the most this prompt could carry where that differs
     from what it likely will. The cost figure wants the expectation and the
     refusal prediction wants the ceiling, so a guard whose whole job is to
@@ -46,6 +60,7 @@ class Prompt:
     calls: tuple[int, int]
     note: str = ""
     body_max_chars: int | None = None
+    cached_chars: int = 0
 
     @property
     def chars_per_call(self):
@@ -71,6 +86,14 @@ def shell_chars(prompts_dir, name, slots, bundled=False):
     text = read_prompt(prompts_dir, name)
     shell = len(text) - sum(len("{%s}" % s) for s in slots)
     return shell + bundle_shell_chars() if bundled else shell
+
+
+def cached_prefix_chars(bundle_chars):
+    """What `bundle_first` puts before the cache breakpoint for a bundle of
+    this size: the bundle and the boundary around it."""
+    from .call_llm import CACHE_BREAKPOINT
+    from .llm import bundle_first
+    return len(bundle_first("", "").partition(CACHE_BREAKPOINT)[0]) + bundle_chars
 
 
 def bundle_shell_chars():
@@ -125,14 +148,15 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
     Reading the ambient value would report the wrong worst case for those four.
 
     `measurement` is a token_count.Measurement. Given one, its ratio replaces
-    the chars/4 assumption for every input figure. Whether the run would be
+    the default ratio for every input figure. Whether the run would be
     refused stays call_llm's own verdict at its own divisor; a measured ratio
     that puts the largest prompt over the ceiling is reported apart from that,
     as a risk the provider may reject.
     """
-    chars_per_token = _chars_per_token(measurement)
+    chars_per_token = _chars_per_token(measurement, provider)
     low = int(sum(p.chars_per_call * p.calls[0] for p in prompts) / chars_per_token)
     high = int(sum(p.chars_per_call * p.calls[1] for p in prompts) / chars_per_token)
+    cache = [_cache_split(prompts, end, provider, chars_per_token) for end in (0, 1)]
     worst_case_output = max_output_tokens * sum(p.calls[1] for p in prompts)
 
     ceiling = input_ceiling(provider, model)
@@ -145,10 +169,15 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
         "model": model,
         "assumed": assumed,
         "measurement": measurement,
+        "chars_per_token": chars_per_token,
         "input_tokens": (low, high),
+        "cache_tokens": cache,
         "output_tokens_worst_case": worst_case_output,
-        "cost": (_cost(provider, model, low, 0),
-                 _cost(provider, model, high, worst_case_output)),
+        # The high end has every call run to the output cap, which can outlast
+        # the cache, so it prices every call as a fresh cache write.
+        "cost": (_cost(provider, model, low, 0, cache[0]),
+                 _cost(provider, model, high, worst_case_output,
+                       _cache_split(prompts, 1, provider, chars_per_token, warm=False))),
         "input_ceiling": ceiling,
         "largest_prompt_tokens": largest_tokens,
         # None, not False, when no ceiling is recorded: unchecked is not the
@@ -162,14 +191,37 @@ def estimate(prompts, provider, model, max_output_tokens, assumed=False, measure
     }
 
 
-def _chars_per_token(measurement):
-    return PRICING_CHARS_PER_TOKEN if measurement is None else measurement.chars_per_token
+def _chars_per_token(measurement, provider):
+    if measurement is not None:
+        return measurement.chars_per_token
+    return PRICING_CHARS_PER_TOKEN[provider]
 
 
-def _cost(provider, model, input_tokens, output_tokens):
+def _cache_split(prompts, end, provider, chars_per_token, warm=True):
+    """(write, read) tokens of the cached prefixes at one end of the call
+    range. Warm, each distinct prefix is written by its first call and read by
+    the rest. Cold, every call misses and writes it again: what Anthropic bills
+    when a call starts more than five minutes after the one before. crawl
+    places a breakpoint for Anthropic alone, so any other provider is priced at
+    full input, and so is a prefix Anthropic is too short to cache."""
+    if provider != "anthropic":
+        return 0, 0
+    copies = {}
+    for p in prompts:
+        if p.cached_chars / chars_per_token >= MIN_CACHEABLE_TOKENS:
+            copies[p.cached_chars] = copies.get(p.cached_chars, 0) + p.calls[end]
+    if not warm:
+        return int(sum(chars * n for chars, n in copies.items()) / chars_per_token), 0
+    write = sum(chars for chars, n in copies.items() if n)
+    read = sum(chars * (n - 1) for chars, n in copies.items() if n)
+    return int(write / chars_per_token), int(read / chars_per_token)
+
+
+def _cost(provider, model, input_tokens, output_tokens, cache):
+    write, read = cache
     return cost_for(provider, model, {
-        "input_tokens": input_tokens, "output_tokens": output_tokens,
-        "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "input_tokens": input_tokens - write - read, "output_tokens": output_tokens,
+        "cache_read_tokens": read, "cache_write_tokens": write,
     })
 
 
@@ -191,8 +243,12 @@ def format_estimate(e, codebase_budget=None):
         # coderay-5wu.15: a user comparing budgets needs to see which one
         # produced the number in front of them.
         lines.append(f"  Codebase budget: {codebase_budget:,} chars")
-    lines += [f"  Input tokens:    {_range(low, high)}",
-              f"  Output tokens:   up to {e['output_tokens_worst_case']:,} (worst case: "
+    lines.append(f"  Input tokens:    {_range(low, high)}")
+    (write_low, read_low), (write_high, read_high) = e["cache_tokens"]
+    if write_high:
+        lines.append(f"    of which:      {_range(write_low, write_high)} cache write, "
+                     f"{_range(read_low, read_high)} cache read")
+    lines += [f"  Output tokens:   up to {e['output_tokens_worst_case']:,} (worst case: "
               "every call hits the cap)"]
 
     cost_low, cost_high = e["cost"]
@@ -204,17 +260,33 @@ def format_estimate(e, codebase_budget=None):
     lines.append("")
     lines.append("  Prompt                          calls     tokens each")
     for p in e["prompts"]:
-        tokens = int(p.chars_per_call / _chars_per_token(m))
+        tokens = int(p.chars_per_call / e["chars_per_token"])
         lines.append(f"    {p.template:<28}{_range(*p.calls):>9}{tokens:>14,}")
 
     for note in (*e["notes"], *_verdict(e)):
         lines += ["", *textwrap.wrap(note, width=76, initial_indent="  NOTE: ",
                                      subsequent_indent="        ")]
-    lines += ["", *textwrap.wrap(
-        "This estimate does not account for prompt caching: a run reuses the same "
-        "text across calls, so the real cost is often under the low end.",
-        width=76, initial_indent="  ", subsequent_indent="  ")]
+    caching = _caching_note(e)
+    if caching:
+        lines += ["", *textwrap.wrap(caching, width=76, initial_indent="  ",
+                                     subsequent_indent="  ")]
     return "\n".join(lines)
+
+
+def _caching_note(e):
+    if not any(p.cached_chars for p in e["prompts"]):
+        return ""
+    if e["provider"] == "anthropic":
+        if not e["cache_tokens"][1][0]:
+            return ""  # every prefix too short to cache: priced at full input
+        return ("The low end prices the repository text this analysis repeats "
+                "across calls as one cache write and cache reads after it, which "
+                "needs each call to start within five minutes of the one before. "
+                "The high end prices every call as a fresh cache write, since a "
+                "call that runs to the output cap can outlast the cache.")
+    return (f"This estimate does not account for prompt caching on {e['provider']}: "
+            "a run reuses the same text across calls, so the real cost can be "
+            "under the low end.")
 
 
 def _range(low, high):

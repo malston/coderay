@@ -1,6 +1,6 @@
 """Measure a provider's tokens-per-char on a sample of the repository text.
 
-`crawl estimate-token-usage --count-tokens` replaces the chars/4 assumption with
+`crawl estimate-token-usage --count-tokens` replaces the default chars-per-token ratio with
 the ratio this reports. Anthropic and Gemini count through their own endpoints,
 so those two need a key and the network; OpenAI counts locally with tiktoken.
 Every failure is a CountError carrying a message fit to print, never a traceback.

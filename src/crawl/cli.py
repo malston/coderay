@@ -16,7 +16,8 @@ ESTIMATE = "estimate-token-usage"
 
 UNMEASURED_NOTE = (
     "Token counts are not measured: this analysis has no repository text to "
-    "sample before a run, so --count-tokens fell back to chars/4.")
+    "sample before a run, so --count-tokens fell back to the provider's default "
+    "chars-per-token ratio.")
 
 # A flag a real run takes that has no meaning here: nothing is written, so
 # accepting it would promise the user an output that never appears.
@@ -42,7 +43,8 @@ def _add_analysis_parsers(subparsers, previewing):
             sub.add_argument("--count-tokens", action="store_true",
                              help="measure tokens-per-char on a sample of the repository "
                                   "text with the provider's own tokenizer, instead of "
-                                  "assuming 4 chars per token. Needs the provider's API key "
+                                  "assuming the provider's default chars-per-token "
+                                  "ratio. Needs the provider's API key "
                                   "(and network) for Anthropic and Gemini")
             _drop_arguments(sub, NOT_PREVIEWABLE)
 

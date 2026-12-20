@@ -17,27 +17,39 @@ tour: /Users/you/code/beads
         it holds 1,250 at 800 chars each. The model cannot pick a file it
         never saw.
 
+  NOTE: 2,039 files were dropped by the file-selection cap, but the
+        directories and extensions among the files the model may pick from
+        large enough to name also hold the dropped files, so excluding one
+        would take them out of the pool too.
+
   Model:           anthropic/claude-sonnet-5-5
-  Codebase budget: 650,000 chars
-  Input tokens:    1,483,080 to 2,357,727
-  Output tokens:   up to 425,984 (worst case: every call hits the cap)
-  Cost:            $2.9662 to $8.9753
+  Codebase budget: 1,000,000 chars
+  Input tokens:    3,226,879 to 5,237,365
+    of which:      400,105 cache write, 2,400,631 to 4,401,157 cache read
+  Output tokens:   up to 1,664,000 (worst case: every call hits the cap)
+  Cost:            $2.0926 to $29.5154
 
   Prompt                          calls     tokens each
-    select-files.md                     1       259,681
-    identify-abstractions.md            1       174,473
-    analyze-relationships.md            1       174,277
-    write-chapter.md              5 to 10       174,929
+    select-files.md                     1       415,490
+    identify-abstractions.md            1       400,607
+    analyze-relationships.md            1       400,296
+    write-chapter.md              5 to 10       402,097
 
-  NOTE: the codebase bundle is built from files the model picks; this sizes
-        it from every readable file up to the budget, which overstates it
-        (coderay-3le)
+  NOTE: the codebase figure models the files a run sends rather than the
+        whole repository, but which files the model picks is not knowable in
+        advance. Against five recorded runs it landed between 0.7x and 2.3x
+        the real bundle. The input-ceiling check below uses the most a run
+        could send instead, since a guard that predicts a refusal must not
+        read low
 
   NOTE: one call per chapter; identify-abstractions.md asks for 5 to 10
         abstractions
 
-  This estimate does not account for prompt caching: a run reuses the same
-  text across calls, so the real cost is often under the low end.
+  The low end prices the repository text this analysis repeats across calls
+  as one cache write and cache reads after it, which needs each call to
+  start within five minutes of the one before. The high end prices every
+  call as a fresh cache write, since a call that runs to the output cap can
+  outlast the cache.
 ```
 
 The low end of the cost range assumes zero output tokens; the high end assumes every call hits the configured max-output limit. Treat the high end as a worst case rather than a typical cost. If the selected model has no pricing entry, the cost line reads `unknown` instead of a number. With no API key set at all, the command still answers, against an assumed model it names on the `Model` line.
@@ -46,7 +58,9 @@ A count the model decides prints as a range. The chapter count, the era count in
 
 The tour's codebase figure is modeled rather than measured. A run bundles the files the model picks, and which those are is not knowable without asking it, so the mean previewed file stands in for one. Against five recorded runs the corrected figure landed between 0.7x and 2.3x the real bundle (coderay-3le). The input-ceiling check uses the most a run could send instead, since a guard that predicts a refusal must not read low.
 
-The estimate cannot account for prompt caching, since it never makes a real LLM call. A real run sends the same bundle to every call an analysis makes over it, first in the prompt so the provider can cache it (tour's Analyze, Relate and WriteChapters calls; every call over the bundle in backend, architecture, interfaces, schema and product-intent), so part of what the estimate treats as full-price input ends up billed as cheaper cache reads. On a repo where caching kicks in heavily, the cost reported after a real run can come in below this estimate's low end.
+A real run sends the same bundle to every call an analysis makes over it, first in the prompt so the provider can cache it (tour's Analyze, Relate and WriteChapters calls; every call over the bundle in backend, architecture, interfaces, schema and product-intent). On Anthropic the low end prices that bundle as one cache write and cache reads after it, and the `of which` line under the input figure says how many tokens each is. That needs each call to start within five minutes of the one before, which is the cache's lifetime. The high end prices every call as a fresh cache write instead, since a call that runs to the output cap can outlast the cache. A bundle under 1,024 tokens is priced at full input on every call, because Anthropic caches nothing that short. On OpenAI and Gemini the bundle is priced at full input, since crawl places a cache breakpoint for Anthropic alone, so the real cost there can come in below the low end.
+
+Without `--count-tokens`, tokens are sized at a fixed chars-per-token ratio for the provider: 2.5 for Anthropic and 4 for OpenAI and Gemini. Those come from measuring the bundles of six repositories in Python, Go, TypeScript and prose with each provider's own tokenizer: Claude read 2.0 to 2.9 characters per token, OpenAI 2.9 to 4.7. Gemini was not measured. Architecture's bundle, mostly config files and import lines, runs denser than that on both (1.4 to 1.9 on Claude), so its figure reads low; `--count-tokens` measures the real ratio.
 
 A real run prints a `Session` summary at the end with the actual token counts and cost, based on the usage each LLM call reported. Every analysis prints one. Under the totals it lists one line per kind of call (a tour's are `select-files`, `identify-abstractions`, `analyze-relationships` and `write-chapter`) with that kind's share of the cost, so a run that came in over this estimate says which call spent the money. The names are the ones `prompt_log.jsonl` uses.
 
@@ -75,10 +89,10 @@ How each provider counts:
 Three things behave differently from the default:
 
 - **No assumed model.** With no key set, the default estimate prices against an assumed model. A count has to ask a real provider, so `--count-tokens` exits with an error unless a key is set or `LLM_PROVIDER` names the provider. OpenAI counts locally and needs no key once it is named. Anthropic and Gemini exit naming the key to set.
-- **A failed count stops the command.** A missing SDK, a missing key, a network error, or a provider rejection exits with a message. It never prints a chars/4 figure that looks measured.
-- **Two analyses are not measured.** `tour` builds its bundle from files the model picks, and `git-history` reads commits rather than files, so neither has repository text to sample before a run. They print their usual chars/4 figures and a note saying so. They still need the key, because the command has to know which provider you run against, and without one they exit with the same error.
+- **A failed count stops the command.** A missing SDK, a missing key, a network error, or a provider rejection exits with a message. It never prints a default-ratio figure that looks measured.
+- **Two analyses are not measured.** `tour` builds its bundle from files the model picks, and `git-history` reads commits rather than files, so neither has repository text to sample before a run. They print their usual default-ratio figures and a note saying so. They still need the key, because the command has to know which provider you run against, and without one they exit with the same error.
 
-The templates around the repository text and the prompts that carry none, such as the overview, are priced at the measured ratio without being counted. It is a closer figure than chars/4 and still an estimate. Whether a run would be refused before its first call stays the pre-flight guard's own verdict, at its conservative 2.5 chars per token. When the measured ratio is denser than that and puts the largest prompt over the model's input ceiling, the report says the provider may reject it, because the guard itself would let the run start.
+The templates around the repository text and the prompts that carry none, such as the overview, are priced at the measured ratio without being counted. It is a closer figure than the default ratio and still an estimate. Whether a run would be refused before its first call stays the pre-flight guard's own verdict, at its conservative 2.5 chars per token. When the measured ratio is denser than that and puts the largest prompt over the model's input ceiling, the report says the provider may reject it, because the guard itself would let the run start.
 
 ## What the crawl reads, in three steps
 
@@ -146,9 +160,10 @@ interfaces: /Users/you/code/beads
 
   Model:           anthropic/claude-sonnet-5-5 (assumed: no LLM key is set)
   Codebase budget: 900,000 chars
-  Input tokens:    86,715
-  Output tokens:   up to 640,000 (worst case: every call hits the cap)
-  Cost:            $0.1734 to $6.5734
+  Input tokens:    139,214
+    of which:      59,674 cache write, 71,138 cache read
+  Output tokens:   up to 163,840 (worst case: every call hits the cap)
+  Cost:            $0.1731 to $1.9822
 ```
 
 Each group carries the same label the crawler gave it, and the lists sit between the counts they expand and the `NOTE:` lines, so a note stays next to the token figures printed under it rather than several hundred paths above them. A group with nothing in it prints `(none)` rather than disappearing, because an empty dropped list is an answer and a missing heading reads as a missing section.

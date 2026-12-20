@@ -11,7 +11,7 @@ from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, unmatched_notes)
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
-from crawl.core.estimate import Prompt, overview_prompt, shell_chars
+from crawl.core.estimate import Prompt, cached_prefix_chars, overview_prompt, shell_chars
 from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, PER_LAYER_SAMPLE, build_bundle
 from .nodes import BuildBundle, Pipeline, LayerCode, Trace, empty_bundle_reason
 
@@ -208,7 +208,8 @@ def prompt_plan(args, crawled):
     from .nodes import PROMPTS_DIR
     bundle, _stats = crawled
     body = len(bundle)
-    return [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1))
+    return [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1),
+                   cached_chars=cached_prefix_chars(body))
             for t in ("pipeline.md", "layer-code.md", "trace.md")] + [overview_prompt()]
 
 
