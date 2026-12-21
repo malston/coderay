@@ -94,10 +94,10 @@ def test_codebase_budget_rejects_a_bad_env_value_at_parse_time(monkeypatch, caps
 def test_find_schema_prep_reads_the_budget_from_shared():
     from crawl.analyses.schema.nodes import FindSchema
     node = FindSchema()
-    repo, override, budget, redactions = node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242})
-    assert (repo, override, budget) == ("/tmp/x", None, 4242)
+    repo, override, budget, redactions, propose, _listed = node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242})
+    assert (repo, override, budget, propose) == ("/tmp/x", None, 4242, False)
     assert not redactions
-    repo, override, budget, redactions = node.prep({"repo_path": "/tmp/x"})
+    repo, override, budget, redactions, propose, _listed = node.prep({"repo_path": "/tmp/x"})
     assert (repo, override, budget) == ("/tmp/x", None, schema.SCHEMA_BUDGET)
     assert not redactions
 
@@ -115,7 +115,7 @@ def test_find_schema_exec_hands_the_budget_to_find_schema(monkeypatch):
     monkeypatch.setattr(schema_nodes.sf, "find_schema", fake_find_schema)
     monkeypatch.setattr(schema_nodes.sf, "find_migrations", lambda repo: (None, [], []))
     redactions = Counts()
-    FindSchema().exec(("/tmp/x", None, 4242, redactions))
+    FindSchema().exec(("/tmp/x", None, 4242, redactions, False, []))
     assert (seen["repo"], seen["override"], seen["budget"]) == ("/tmp/x", None, 4242)
     assert seen["tally"] is redactions
 
@@ -224,3 +224,56 @@ def test_the_migrations_group_lists_repo_relative_paths(tmp_path):
     assert result["counts"]["migrations found"] == len(migrations)
     for rel in migrations:
         assert (tmp_path / rel).exists()
+
+
+# ---- coderay-ful.6: --propose-patterns in the preview and the estimate
+
+_MISSED = {"storage/defs/accounts.sql": "CREATE TABLE accounts (id int);\n",
+           "app/main.py": "print('hi')\n"}
+
+
+def _missed_repo(tmp_path):
+    for rel, text in _MISSED.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_the_preview_says_a_run_would_ask_for_patterns_instead_of_stopping(tmp_path):
+    args = argparse.Namespace(**vars(_args(_missed_repo(tmp_path))), propose_patterns=True)
+    notes = " ".join(ANALYSES["schema"].preview(args)["notes"])
+    assert "--propose-patterns" in notes and "file patterns" in notes
+    assert "stops" not in notes.lower()
+
+
+def test_without_the_flag_the_preview_abort_names_it(tmp_path):
+    notes = " ".join(ANALYSES["schema"].preview(_args(_missed_repo(tmp_path)))["notes"])
+    assert "--propose-patterns" in notes
+
+
+def test_the_estimate_prices_the_pattern_call_and_the_rest_at_the_budget(tmp_path):
+    from crawl.core import patterns
+    analysis = ANALYSES["schema"]
+    args = argparse.Namespace(**vars(_args(_missed_repo(tmp_path))), propose_patterns=True)
+    plan = analysis.prompt_plan(args, analysis.crawl(args))
+    assert plan[0].template == patterns.TEMPLATE and plan[0].calls == (1, 1)
+    assert plan[0].body_chars >= len("storage/defs/accounts.sql\napp/main.py")
+    tour = next(p for p in plan if p.template == "schema-tour.md")
+    assert tour.body_chars == args.codebase_budget
+    assert patterns.CEILING_NOTE in tour.note
+
+
+def test_without_the_flag_the_estimate_has_no_pattern_call(tmp_path):
+    from crawl.core import patterns
+    analysis = ANALYSES["schema"]
+    args = _args(_missed_repo(tmp_path))
+    plan = analysis.prompt_plan(args, analysis.crawl(args))
+    assert all(p.template != patterns.TEMPLATE for p in plan)
+
+
+def test_the_flag_parses(tmp_path):
+    import argparse as ap
+    parser = ap.ArgumentParser()
+    ANALYSES["schema"].add_arguments(parser)
+    assert parser.parse_args(["--propose-patterns"]).propose_patterns is True
+    assert parser.parse_args([]).propose_patterns is False

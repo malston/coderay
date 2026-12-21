@@ -267,6 +267,6 @@ def test_routes_past_the_cap_give_the_diagram_prompt_a_prefix_of_its_own():
     from crawl.core.estimate import cached_prefix_chars
     routes = "r" * (ROUTES_CAP + 1000)
     plan = {p.template: p.cached_chars
-            for p in ANALYSES["interfaces"].prompt_plan(None, (routes, [], [], []))}
+            for p in ANALYSES["interfaces"].prompt_plan(None, (routes, [], [], [], None))}
     assert plan["endpoint-sequence.md"] == cached_prefix_chars(ROUTES_CAP)
     assert plan["api-menu.md"] == cached_prefix_chars(len(routes))

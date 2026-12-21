@@ -248,3 +248,18 @@ def test_openai_counts_with_no_key_once_the_provider_is_named(tmp_path, monkeypa
 @pytest.mark.parametrize("name", UNSAMPLED)
 def test_an_analysis_with_no_body_text_does_not_pretend_to_have_some(name):
     assert not hasattr(ANALYSES[name], "sample_text")
+
+
+@pytest.mark.parametrize("name", ["backend", "interfaces", "schema"])
+def test_a_pending_pattern_proposal_keeps_the_default_ratio_and_says_so(
+        name, tmp_path, monkeypatch, capsys):
+    """With --propose-patterns on a repo the conventions miss there is no source
+    to sample until the model answers; the estimate must still print rather
+    than exit on an empty sample (coderay-ful.6, PR review)."""
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc/odd_name.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    _fake_tiktoken(monkeypatch, tokens_per_char=0.5)
+    out = _run(monkeypatch, capsys, name, str(tmp_path), "--propose-patterns", "--count-tokens").out
+    assert "Input tokens" in out
+    assert cli.UNMEASURED_NOTE.split(":")[0] in " ".join(out.split())

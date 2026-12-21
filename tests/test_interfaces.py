@@ -64,13 +64,13 @@ def test_interfaces_raises_more_output_tokens():
     assert interfaces.ENV_DEFAULTS == {"LLM_MAX_OUTPUT_TOKENS": "32768"}
 
 
-def test_add_arguments_adds_only_codebase_budget():
+def test_add_arguments_adds_the_budget_and_the_pattern_flag():
     parser = argparse.ArgumentParser()
     parser.add_argument("repo_path")
     parser.add_argument("--out", default=None)
     before = {a.dest for a in parser._actions}
     interfaces.add_arguments(parser)
-    assert {a.dest for a in parser._actions} - before == {"codebase_budget"}
+    assert {a.dest for a in parser._actions} - before == {"codebase_budget", "propose_patterns"}
 
 
 def test_init_shared_carries_the_repo_path_and_budget():
@@ -108,10 +108,10 @@ def test_find_routes_prep_reads_the_budget_from_shared():
     from crawl.analyses.interfaces.nodes import FindRoutes
     from crawl.core import Counts
     node = FindRoutes()
-    repo, budget, tally = node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242})
-    assert (repo, budget) == ("/tmp/x", 4242)
+    repo, budget, tally, propose, _listed = node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242})
+    assert (repo, budget, propose) == ("/tmp/x", 4242, False)
     assert isinstance(tally, Counts)
-    repo, budget, tally = node.prep({"repo_path": "/tmp/x"})
+    repo, budget, tally, _propose, _listed = node.prep({"repo_path": "/tmp/x"})
     assert (repo, budget) == ("/tmp/x", DEFAULT_MAX_CHARS)
 
 
@@ -127,7 +127,7 @@ def test_find_routes_exec_hands_the_budget_to_crawl_routes(monkeypatch):
 
     monkeypatch.setattr(interfaces_nodes.rf, "crawl_routes", fake_crawl_routes)
     tally = Counts()
-    FindRoutes().exec(("/tmp/x", 4242, tally))
+    FindRoutes().exec(("/tmp/x", 4242, tally, False, []))
     assert (seen["repo"], seen["max_chars"], seen["tally"]) == ("/tmp/x", 4242, tally)
 
 
@@ -416,3 +416,196 @@ def test_the_source_note_survives_a_diagram_only_reply():
               "sequence_fallback": "app/urls.py", "sequence_dropped": ["gone.py"]}
     html = interfaces._sequence_cards(shared, "```mermaid\nsequenceDiagram\n  a->>b: x\n```")
     assert "Drawn from" in html
+
+
+# ---- coderay-ful.6: --propose-patterns when the conventions find nothing
+
+def _model(monkeypatch, yaml_body=None):
+    import crawl.core.llm as llm
+    calls = []
+
+    def fake(prompt):
+        calls.append(prompt)
+        if yaml_body is None:
+            raise AssertionError("the model was called")
+        return f"```yaml\n{yaml_body}\n```"
+    monkeypatch.setattr(llm, "call_llm", fake)
+    return calls
+
+
+def _missed(tmp_path):
+    for rel, text in {"server/endpoints/users.py": "def get_user(req): ...\n",
+                      "server/endpoints/orders.py": "def list_orders(req): ...\n",
+                      "lib/util.py": "X = 1\n"}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_proposed_patterns_find_routes_the_conventions_missed(tmp_path, monkeypatch):
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    repo = _missed(tmp_path)
+    calls = _model(monkeypatch, 'patterns:\n  - "server/endpoints/*.py"')
+    shared = {"repo_path": repo, "propose_patterns": True}
+    FindRoutes().run(shared)
+    assert len(calls) == 1
+    assert "def get_user" in shared["routes"] and "def list_orders" in shared["routes"]
+    assert "File: server/endpoints/users.py" in shared["routes"]
+    assert shared["route_files_read"] == ["server/endpoints/orders.py", "server/endpoints/users.py"]
+    assert "`server/endpoints/*.py`" in shared["proposed_patterns"]
+    assert "model-proposed patterns" in interfaces.THEME.footer(shared)
+    assert "model-proposed patterns" in interfaces.THEME.md_preamble(shared)
+    assert interfaces.sent(shared)["paths_listed"] == shared["pattern_paths_sent"]
+
+
+def test_without_the_flag_no_surface_stops_free_and_names_it(tmp_path, monkeypatch):
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    _model(monkeypatch)
+    with pytest.raises(SystemExit, match="--propose-patterns"):
+        FindRoutes().run({"repo_path": _missed(tmp_path)})
+
+
+def test_the_flag_asks_nothing_when_the_conventions_found_routes(tmp_path, monkeypatch):
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/routes.rb").write_text("get '/users', to: 'users#index'\n", encoding="utf-8")
+    _model(monkeypatch)
+    shared = {"repo_path": str(tmp_path), "propose_patterns": True}
+    FindRoutes().run(shared)
+    assert "proposed_patterns" not in shared
+
+
+def test_patterns_that_find_nothing_stop_the_run_and_are_named(tmp_path, monkeypatch):
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    _model(monkeypatch, 'patterns:\n  - "api/**"')
+    with pytest.raises(SystemExit) as stop:
+        FindRoutes().run({"repo_path": _missed(tmp_path), "propose_patterns": True})
+    assert "`api/**`" in str(stop.value)
+
+
+def test_the_preview_and_the_estimate_account_for_the_pattern_call(tmp_path):
+    from crawl.core import patterns
+    args = argparse.Namespace(repo_path=_missed(tmp_path), out=None, codebase_budget=900_000,
+                              propose_patterns=True)
+    crawled = interfaces.crawl(args)
+    notes = " ".join(interfaces.preview(args, crawled)["notes"])
+    assert "--propose-patterns" in notes and "file patterns" in notes
+    plan = interfaces.prompt_plan(args, crawled)
+    assert plan[0].template == patterns.TEMPLATE
+    budget_sized = [p for p in plan if p.template not in (patterns.TEMPLATE, "(shared OverviewNode)")]
+    assert next(p for p in plan if p.template == "api-menu.md").body_chars == 900_000
+    for p in budget_sized:
+        assert patterns.CEILING_NOTE in p.note, p.template
+
+
+def test_without_the_flag_the_preview_abort_names_it_and_no_pattern_call_is_priced(tmp_path):
+    from crawl.core import patterns
+    args = argparse.Namespace(repo_path=_missed(tmp_path), out=None, codebase_budget=900_000)
+    crawled = interfaces.crawl(args)
+    assert "--propose-patterns" in " ".join(interfaces.preview(args, crawled)["notes"])
+    assert all(p.template != patterns.TEMPLATE for p in interfaces.prompt_plan(args, crawled))
+
+
+def test_test_files_stay_out_of_a_surface_built_from_proposed_patterns(tmp_path, monkeypatch):
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    repo = _missed(tmp_path)
+    (tmp_path / "server/endpoints/users_test.py").write_text("def test_get(): ...\n", encoding="utf-8")
+    _model(monkeypatch, 'patterns:\n  - "server/endpoints/*.py"')
+    shared = {"repo_path": repo, "propose_patterns": True}
+    FindRoutes().run(shared)
+    assert "users_test" not in shared["routes"]
+
+
+def test_an_empty_walk_prices_no_pattern_call(tmp_path):
+    """Nothing the walker keeps means nothing to list and no call to pay for."""
+    from crawl.core import patterns
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01")
+    args = argparse.Namespace(repo_path=str(tmp_path), out=None, codebase_budget=900_000,
+                              propose_patterns=True)
+    crawled = interfaces.crawl(args)
+    assert "stops before any paid call" in " ".join(interfaces.preview(args, crawled)["notes"])
+    assert all(p.template != patterns.TEMPLATE for p in interfaces.prompt_plan(args, crawled))
+
+
+def test_a_budget_cut_after_a_proposal_points_at_a_command_with_the_flag(tmp_path, monkeypatch, capsys):
+    """Without the flag the suggested estimate reports the no-surface abort
+    instead of the drop it was printed for (PR review)."""
+    import crawl.analyses.interfaces.nodes as interfaces_nodes
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    monkeypatch.setattr(interfaces_nodes, "significant_drop", lambda dropped, total: True)
+    repo = _missed(tmp_path)
+    _model(monkeypatch, 'patterns:\n  - "server/endpoints/*.py"')
+    FindRoutes().run({"repo_path": repo, "propose_patterns": True, "codebase_budget": 200})
+    assert "--propose-patterns" in capsys.readouterr().out
+
+
+def test_the_flag_asks_nothing_when_a_convention_file_was_found_but_empty(tmp_path, monkeypatch):
+    """Found but unreadable is not "the conventions found nothing" (PR review)."""
+    from crawl.analyses.interfaces.nodes import FindRoutes
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/routes.rb").write_text("   \n", encoding="utf-8")
+    _model(monkeypatch)
+    with pytest.raises(SystemExit):
+        FindRoutes().run({"repo_path": str(tmp_path), "propose_patterns": True})
+    args = argparse.Namespace(repo_path=str(tmp_path), out=None, codebase_budget=900_000,
+                              propose_patterns=True)
+    assert interfaces.crawl(args)[4] is None
+
+
+def test_a_broad_pattern_reads_only_what_the_budget_can_hold(tmp_path, monkeypatch):
+    """A pattern matching every file must not read every file (PR review)."""
+    import crawl.analyses.interfaces.routes_find as rf
+    for i in range(300):
+        (tmp_path / "pkg").mkdir(exist_ok=True)
+        (tmp_path / f"pkg/m{i:03d}.py").write_text("x = 1\n" * 20, encoding="utf-8")
+    reads = []
+    real = rf._read
+    monkeypatch.setattr(rf, "_read", lambda path, repo=None, tally=None: reads.append(path) or real(path, repo, tally))
+    text, files, kept, _cut = rf.from_proposal(str(tmp_path), [f"pkg/m{i:03d}.py" for i in range(300)], max_chars=2_000)
+    assert len(files) == 300 and 0 < len(kept) < 300
+    assert len(reads) <= len(kept) + 1
+
+
+def test_sample_text_is_source_only_while_a_proposal_is_pending(tmp_path):
+    """--count-tokens applies the sample's ratio to source code; a path list
+    would skew it (PR review)."""
+    args = argparse.Namespace(repo_path=_missed(tmp_path), out=None, codebase_budget=900_000,
+                              propose_patterns=True)
+    assert interfaces.sample_text(interfaces.crawl(args)) == ""
+
+
+def test_matched_files_the_bounded_read_never_reached_count_as_budget_cuts(tmp_path):
+    """Otherwise the drop note stays quiet while most matches never reached the
+    model (PR review)."""
+    import crawl.analyses.interfaces.routes_find as rf
+    (tmp_path / "pkg").mkdir()
+    rels = [f"pkg/m{i:03d}.py" for i in range(300)]
+    for rel in rels:
+        (tmp_path / rel).write_text("x = 1\n" * 20, encoding="utf-8")
+    _text, files, kept, cut = rf.from_proposal(str(tmp_path), rels, max_chars=2_000)
+    assert sorted(kept + cut) == sorted(files)
+
+
+def test_a_small_match_after_an_oversized_one_is_still_read(tmp_path):
+    """The read stopped on a total that counted a file the join then cut, so a
+    file that fit was never read and the run stopped after a paid call (PR review)."""
+    import crawl.analyses.interfaces.routes_find as rf
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api/a.py").write_text("x" * 600, encoding="utf-8")
+    (tmp_path / "api/b.py").write_text("def b(): ...\n", encoding="utf-8")
+    text, _files, kept, cut = rf.from_proposal(str(tmp_path), ["api/a.py", "api/b.py"], max_chars=400)
+    assert kept == ["api/b.py"] and cut == ["api/a.py"]
+
+
+def test_empty_matches_spend_no_budget_in_the_read(tmp_path):
+    """_join skips an empty file, so the read must not count its header
+    against the room a real file after it needs."""
+    import crawl.analyses.interfaces.routes_find as rf
+    (tmp_path / "api").mkdir()
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / "api" / name).write_text("", encoding="utf-8")
+    (tmp_path / "api/z.py").write_text("def z(): ...\n", encoding="utf-8")
+    budget = len(rf._block("api/z.py", "def z(): ...\n")) + 10
+    _text, _files, kept, _cut = rf.from_proposal(
+        str(tmp_path), ["api/a.py", "api/b.py", "api/c.py", "api/z.py"], max_chars=budget)
+    assert kept == ["api/z.py"]

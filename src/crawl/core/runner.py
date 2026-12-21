@@ -95,7 +95,7 @@ def run_state_writer(out_dir, shared, input_keys):
     callable keeping_results takes: `shared` minus the keys present before the
     flow ran and the analysis's INPUT_KEYS, which regenerate without an LLM
     call and can be most of a megabyte."""
-    for stale in ("run_state.json", "manifest.json"):
+    for stale in ("run_state.json", "manifest.json", STOPPED_MANIFEST):
         if os.path.exists(os.path.join(out_dir, stale)):
             os.remove(os.path.join(out_dir, stale))
     inputs = frozenset(shared) | input_keys
@@ -128,7 +128,13 @@ def write_report(analysis, name, shared, out_dir):
     return out_dir
 
 
-def write_manifest(analysis_name, repo_name, described, out_dir, usage):
+# A stopped run's record of what left the machine, under its own name: in a
+# reused --out a manifest.json would sit beside an earlier run's index.html
+# and read as that run's (PR review).
+STOPPED_MANIFEST = "manifest.stopped.json"
+
+
+def write_manifest(analysis_name, repo_name, described, out_dir, usage, filename="manifest.json"):
     """Write manifest.json beside the report: which repo content the prompts
     carried, as the analysis's own sent(shared) describes it (`described`:
     file paths for most, commit hashes for git-history, plus the
@@ -147,7 +153,7 @@ def write_manifest(analysis_name, repo_name, described, out_dir, usage):
         "cached_calls": sum(1 for u in usage if u["cached"]),
         **described,
     }
-    return _write_json(os.path.join(out_dir, "manifest.json"), manifest)
+    return _write_json(os.path.join(out_dir, filename), manifest)
 
 
 def open_run_log(out_dir, header):
@@ -271,6 +277,23 @@ def report_redactions(shared):
           "before sending to the LLM.")
 
 
+def _record_a_paid_stop(analysis, name, shared, out_dir, usage, wall_start):
+    """For a run that stopped after it made model calls: write manifest.json
+    (marked stopped_early) and print the Session summary, which the success
+    path alone used to do. A stop before any call left the machine records
+    nothing, as before. --propose-patterns made a stop after a paid call a
+    likely path rather than a rare one (coderay-ful.6). The run's own error
+    is what propagates; a failure here is only reported."""
+    if not usage:
+        return
+    try:
+        write_manifest(analysis.NAME, name, {**analysis.sent(shared), "stopped_early": True},
+                       out_dir, usage, filename=STOPPED_MANIFEST)
+    except Exception as e:
+        print(f"manifest.json could not be written for the stopped run: {e}", file=sys.stderr)
+    print(format_session_summary(usage, time.perf_counter() - wall_start), flush=True)
+
+
 def run_analysis(analysis, args):
     """Run one analysis, write its index.md, index.html and manifest.json, and
     print the Session summary of the calls it made. Returns out_dir.
@@ -299,7 +322,11 @@ def run_analysis(analysis, args):
         write_report(analysis, name, shared, out_dir)
         write_manifest(analysis.NAME, name, analysis.sent(shared), out_dir, get_usage()[first_call:])
 
-    keeping_results(run_and_report, shared, out_dir, dump)
+    try:
+        keeping_results(run_and_report, shared, out_dir, dump)
+    except (Exception, SystemExit, KeyboardInterrupt):
+        _record_a_paid_stop(analysis, name, shared, out_dir, get_usage()[first_call:], wall_start)
+        raise
 
     report_redactions(shared)
     print(f"\nWrote {analysis.NAME} to {out_dir}/")

@@ -16,6 +16,7 @@ from pocketflow import Node
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
 from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, extract_mermaid
+from crawl.core import patterns
 from . import backend_crawl as bc
 
 PROMPTS_DIR = resources.files("crawl.analyses.backend") / "prompts"
@@ -40,27 +41,44 @@ def empty_bundle_reason(counts, include=None, exclude=None):
               "expects a server-side backend (Django, Express, Rails, FastAPI, Go net/http, …).")
     if include or exclude:
         reason += f" The crawl ran with {describe_patterns(include, exclude)}."
-    return reason
+    return reason + " Pass --propose-patterns to have the model suggest where to look."
+
+
+NO_BACKEND_PROPOSED = ("No backend text to send: no file matched a layer by name, and what "
+                        "model-proposed patterns matched was empty or unreadable. {}")
 
 
 class BuildBundle(Node):
     """The crawl step, and the only node here that reads the repository. Walks
     the repo, classifies files into the six layers by name, and samples an equal
-    share of the budget per layer into one bundle (backend_crawl). Stops the run
-    before any paid call when nothing matched. Writes `codebase`, `layer_counts`
-    and `bundle_files`."""
+    share of the budget per layer into one bundle (backend_crawl). When no file
+    matched a layer and the run passed --propose-patterns, asks the model once
+    for patterns per layer and sorts the files by those instead
+    (crawl.core.patterns, coderay-ful.6). Otherwise stops the run before any
+    paid call when nothing matched. Writes `codebase`, `layer_counts` and
+    `bundle_files`."""
     def prep(self, shared):
         return (shared["repo_path"], shared.get("codebase_budget", bc.DEFAULT_MAX_CHARS),
-                shared.get("include"), shared.get("exclude"))
+                shared.get("include"), shared.get("exclude"), shared.get("propose_patterns", False),
+                shared.setdefault("pattern_paths_sent", []))
 
     def exec(self, ctx):
-        repo, budget, include, exclude = ctx
-        return bc.build_bundle(repo, max_chars=budget, include=include, exclude=exclude)
+        repo, budget, include, exclude, propose, listed = ctx
+        bundle, stats = bc.build_bundle(repo, max_chars=budget, include=include, exclude=exclude)
+        if stats["counts"] or not propose:
+            return bundle, stats, None
+        proposal = patterns.propose(repo, bc.PROPOSE_WHAT, groups=bc.LAYERS, keep_ext=bc.SRC_EXT,
+                                    skip_dirs=bc.SKIP_DIRS, keep_names=frozenset(),
+                                    include=include, exclude=exclude, listed_out=listed)
+        return (*bc.build_bundle(repo, max_chars=budget, include=include, exclude=exclude,
+                                 layers=proposal.files), proposal)
 
     def post(self, shared, prep_res, exec_res):
-        bundle, stats = exec_res
+        bundle, stats, proposal = exec_res
         c = stats["counts"]
-        repo, budget, include, exclude = prep_res
+        repo, budget, include, exclude, _propose, _listed = prep_res
+        if proposal is not None:
+            patterns.record(shared, proposal)
         # Before the refusal below, not after: a pattern that matched nothing is
         # the likeliest reason no layer did (coderay-46b.5).
         for line in unmatched_notes(stats["unmatched_patterns"]):
@@ -69,7 +87,8 @@ class BuildBundle(Node):
             # log after the refusal it explains (PR #138 review).
             print(f"  {line}", flush=True)
         if not bundle.strip():
-            why = empty_bundle_reason(c, include, exclude)
+            why = (NO_BACKEND_PROPOSED.format(shared["proposed_patterns"]) if proposal is not None
+                   else empty_bundle_reason(c, include, exclude))
             # SystemExit, not assert: python -O strips asserts, and three paid
             # passes would run over nothing (coderay-q2r.50).
             raise SystemExit(why)
@@ -85,7 +104,8 @@ class BuildBundle(Node):
             # never reaches this node: the pointer has to live here or a real
             # run says nothing (coderay-0u7.3).
             print(f"  Dropped {len(cut)} files over the codebase budget. "
-                  + drop_pointer("backend", repo, budget, include, exclude))
+                  + drop_pointer("backend", repo, budget, include, exclude,
+                                 propose=proposal is not None))
 
 
 class Pipeline(Node):

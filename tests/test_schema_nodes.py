@@ -360,6 +360,197 @@ def test_a_run_with_a_schema_override_points_at_a_command_carrying_it(monkeypatc
     shared = {"repo_path": "/r"}
     schema = {"kind": "sql", "path": "db/x.sql", "files": ["db/x.sql"], "dropped": [],
               "budget_cut": ["db/y.sql"], "text": "CREATE TABLE t (id int);"}
-    n.FindSchema().post(shared, ("/r", "db/x.sql", 100, None), (schema, None, []))
+    n.FindSchema().post(shared, ("/r", "db/x.sql", 100, None, False, []), (schema, None, [], None))
     assert "--schema db/x.sql" in capsys.readouterr().out
     assert shared["schema_budget_cut"] == ["db/y.sql"]  # what the footer reads (coderay-2o3.3)
+
+
+# ---- coderay-ful.6: --propose-patterns when the conventions find nothing
+
+def _model(monkeypatch, yaml_body=None):
+    """Fake the model at call_llm. With no reply given, any call fails the test."""
+    import crawl.core.llm as llm
+    calls = []
+
+    def fake(prompt):
+        calls.append(prompt)
+        if yaml_body is None:
+            raise AssertionError("the model was called")
+        return f"```yaml\n{yaml_body}\n```"
+    monkeypatch.setattr(llm, "call_llm", fake)
+    return calls
+
+
+MISSED = {"storage/defs/accounts.sql": "CREATE TABLE accounts (id int);\n",
+          "storage/defs/orders.sql": "CREATE TABLE orders (id int);\n",
+          "app/main.py": "print('hi')\n"}
+
+
+def test_proposed_patterns_find_a_schema_the_conventions_missed(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, MISSED)
+    calls = _model(monkeypatch, 'patterns:\n  - "storage/defs/*.sql"')
+    shared = {"repo_path": repo, "propose_patterns": True}
+    n.FindSchema().run(shared)
+    assert len(calls) == 1
+    assert "CREATE TABLE accounts" in shared["schema"] and "CREATE TABLE orders" in shared["schema"]
+    assert shared["schema_kind"] == "proposed"
+    assert shared["schema_files"] == ["storage/defs/accounts.sql", "storage/defs/orders.sql"]
+    assert "`storage/defs/*.sql`" in shared["proposed_patterns"]
+    assert "app/main.py" in shared["pattern_paths_sent"]
+
+
+def test_without_the_flag_an_empty_crawl_stops_free_and_names_it(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, MISSED)
+    _model(monkeypatch)
+    with pytest.raises(SystemExit, match="--propose-patterns"):
+        n.FindSchema().run({"repo_path": repo})
+
+
+def test_the_flag_asks_nothing_when_the_conventions_found_a_schema(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"db/schema.rb": "create_table :users\n"})
+    _model(monkeypatch)
+    shared = {"repo_path": repo, "propose_patterns": True}
+    n.FindSchema().run(shared)
+    assert shared["schema_kind"] == "rails" and "proposed_patterns" not in shared
+
+
+def test_the_flag_asks_nothing_when_schema_names_the_file(tmp_path, monkeypatch):
+    """--schema is the user's own answer; a missing file there is theirs to fix."""
+    repo = _repo(tmp_path, MISSED)
+    _model(monkeypatch)
+    with pytest.raises(SystemExit):
+        n.FindSchema().run({"repo_path": repo, "propose_patterns": True,
+                            "schema_override": "nope.sql"})
+
+
+def test_patterns_that_find_nothing_stop_the_run_and_are_named(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, MISSED)
+    _model(monkeypatch, 'patterns:\n  - "db/**/*.sql"\n  - "../schema.sql"')
+    with pytest.raises(SystemExit) as stop:
+        n.FindSchema().run({"repo_path": repo, "propose_patterns": True})
+    assert "`db/**/*.sql`" in str(stop.value) and "`../schema.sql`" in str(stop.value)
+
+
+def test_the_report_says_the_schema_came_from_model_proposed_patterns(tmp_path, monkeypatch):
+    from crawl.analyses import schema
+    repo = _repo(tmp_path, MISSED)
+    _model(monkeypatch, 'patterns:\n  - "storage/defs/*.sql"')
+    shared = {"repo_path": repo, "propose_patterns": True}
+    n.FindSchema().run(shared)
+    assert "model-proposed patterns" in schema.THEME.footer(shared)
+    assert "model-proposed patterns" in schema.THEME.md_preamble(shared)
+    assert shared["pattern_paths_sent"] == schema.sent(shared)["paths_listed"]
+
+
+SQLALCHEMY = ("class User(Base):\n    __tablename__ = 'users'\n\n"
+              "class Order(Base):\n    __tablename__ = 'orders'\n")
+
+
+def test_a_proposed_schema_in_an_orm_the_recognizer_misses_keeps_its_tables(monkeypatch):
+    """The fallback exists for ORMs the declaration patterns do not know, and
+    there `known` came back empty and dropped every table (PR review). A name
+    the schema text contains is still grounded; an invented one is not."""
+    erd = "```mermaid\nerDiagram\n  User ||--o{ Order : places\n  Order ||--o{ Ghost : haunts\n```"
+    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    shared = {"schema": SQLALCHEMY, "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
+    n.SchemaTour().run(shared)
+    assert shared["table_list"] == ["User", "Order"]
+
+
+def test_a_proposed_schema_does_not_take_column_names_or_types_for_tables(monkeypatch):
+    """The fallback grounds names in declarations, not in every word: a header
+    that backticks a column and a type must not make them tables (PR review)."""
+    md = "### Step 1 (`User`, `id`, `Integer`)\nbody\n"
+    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + md)
+    shared = {"schema": SQLALCHEMY + "    id = Column(Integer, primary_key=True)\n",
+              "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
+    n.SchemaTour().run(shared)
+    assert shared["table_list"] == ["User"]
+
+
+@pytest.mark.parametrize("schema,table", [
+    ("type Account struct {\n  ID int\n}\n", "Account"),                     # GORM
+    ("export const invoices = pgTable('invoices', {})\n", "invoices"),        # Drizzle
+    ("const Cart = mongoose.model('Cart', schema)\n", "Cart"),                # Mongoose
+    ("@Entity()\nexport class Ticket {}\n", "Ticket"),                       # TypeORM
+])
+def test_a_proposed_schema_recognizes_common_orm_declarations(monkeypatch, schema, table):
+    erd = f"```mermaid\nerDiagram\n  {table} ||--o{{ Other : has\n```"
+    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    shared = {"schema": schema, "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
+    n.SchemaTour().run(shared)
+    assert shared["table_list"] == [table]
+
+
+def test_a_convention_schema_keeps_the_strict_declaration_filter(monkeypatch):
+    """Outside the fallback, a name must be a declared table, as before."""
+    erd = "```mermaid\nerDiagram\n  User ||--o{ Order : places\n```"
+    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    shared = {"schema": SQLALCHEMY, "schema_kind": "models", "repo_path": "/tmp/toy_repo"}
+    n.SchemaTour().run(shared)
+    assert shared["table_list"] == []
+
+
+def test_a_stray_recognizer_hit_does_not_shut_out_the_orm_names(monkeypatch):
+    """`model for` in a comment gave the strict recognizer one name, and the
+    fallback ran only when it found none (PR review)."""
+    erd = "```mermaid\nerDiagram\n  Order ||--o{ Item : holds\n```"
+    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    schema = "# Shared model for audit columns\nclass Order(Base):\n    pass\nclass Item(Base):\n    pass\n"
+    shared = {"schema": schema, "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
+    n.SchemaTour().run(shared)
+    assert shared["table_list"] == ["Order", "Item"]
+
+
+def test_test_files_stay_out_of_a_proposed_schema(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {**MISSED, "storage/defs/orders_test.sql": "CREATE TABLE fixture_rows (id int);\n"})
+    _model(monkeypatch, 'patterns:\n  - "storage/defs/*.sql"')
+    shared = {"repo_path": repo, "propose_patterns": True}
+    n.FindSchema().run(shared)
+    assert "fixture_rows" not in shared["schema"]
+
+
+def test_the_flag_asks_nothing_when_a_convention_schema_was_found_but_empty(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"db/schema.sql": "\n"})
+    _model(monkeypatch)
+    shared = {"repo_path": repo, "propose_patterns": True}
+    n.FindSchema().run(shared)
+    assert shared["schema_kind"] == "sql" and "proposed_patterns" not in shared
+
+
+def test_a_broad_schema_pattern_reads_only_what_it_can_keep(tmp_path, monkeypatch):
+    from crawl.analyses.schema import schema_find as sf
+    rels = [f"defs/t{i:03d}.sql" for i in range(200)]
+    repo = _repo(tmp_path, {rel: "CREATE TABLE t (id int);\n" * 10 for rel in rels})
+    reads = []
+    real = sf._read
+    monkeypatch.setattr(sf, "_read", lambda *a, **k: reads.append(a[0]) or real(*a, **k))
+    got = sf.from_proposal(repo, rels, budget=1_000)
+    assert 0 < len(got["files"]) < 200
+    assert len(reads) <= min(len(got["files"]) + 1, sf.MAX_SCHEMA_FILES)
+
+
+def test_a_broad_schema_pattern_counts_what_it_did_not_read_as_cut(tmp_path):
+    from crawl.analyses.schema import schema_find as sf
+    rels = [f"defs/t{i:03d}.sql" for i in range(30)]
+    repo = _repo(tmp_path, {rel: "CREATE TABLE t (id int);\n" * 10 for rel in rels})
+    got = sf.from_proposal(repo, rels, budget=1_000)
+    assert sorted(got["files"] + got["budget_cut"]) == sorted(rels)
+
+
+def test_the_flag_asks_nothing_when_the_convention_schema_reads_empty(tmp_path, monkeypatch):
+    """Found but refused (a symlink to a credential-named file) is still found."""
+    repo = _repo(tmp_path, {".env": "SECRET=x\n", "app/main.py": "x = 1\n"})
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db/schema.sql").symlink_to(tmp_path / ".env")
+    _model(monkeypatch)
+    with pytest.raises(SystemExit):
+        n.FindSchema().run({"repo_path": repo, "propose_patterns": True})
+
+
+def test_matches_past_the_file_cap_are_not_counted_as_budget_cuts(tmp_path):
+    from crawl.analyses.schema import schema_find as sf
+    rels = [f"defs/t{i:03d}.sql" for i in range(sf.MAX_SCHEMA_FILES + 20)]
+    repo = _repo(tmp_path, {rel: "CREATE TABLE t (id int);\n" for rel in rels})
+    got = sf.from_proposal(repo, rels, budget=10_000_000)
+    assert got["budget_cut"] == [] and len(got["files"]) == sf.MAX_SCHEMA_FILES

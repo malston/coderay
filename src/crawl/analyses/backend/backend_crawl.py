@@ -106,8 +106,20 @@ DEFAULT_MAX_CHARS = 650_000
 # and the rest of the budget is better spent on the layers it has not seen.
 PER_LAYER_SAMPLE = 18
 
+# What --propose-patterns asks the model for, one list of patterns per layer,
+# when no file name matched a layer rule (coderay-ful.6).
+PROPOSE_WHAT = ("the server-side source files of a backend, sorted by the layer each belongs "
+                "to: route (route or URL tables), middleware, handler (controllers, views, "
+                "endpoints), service (business logic), database (models, queries, "
+                "repositories) and response (serializers, response shaping)")
+
+
 def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_SAMPLE,
-                 include=None, exclude=None):
+                 include=None, exclude=None, layers=None):
+    """`layers`, when given, maps each layer to the repo-relative files
+    model-proposed patterns placed there, and replaces classify(); the walk,
+    the patterns flags, the sampling and the budget all apply as before."""
+    assigned = {rel: layer for layer, rels in (layers or {}).items() for rel in rels}
     files_by_layer = {k: [] for k in LAYERS}
     counts = Counter()
     unmatched = []
@@ -120,7 +132,11 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
                            include=include, exclude=exclude,
                            unmatched=unmatched):
         rel = os.path.relpath(path, repo)
-        layer = classify(rel)
+        if layers is None:
+            layer = classify(rel)
+        else:
+            # classify() is what keeps tests out, and the proposal replaces it.
+            layer = None if is_test_file(os.path.basename(rel)) else assigned.get(rel.replace(os.sep, "/"))
         if layer:
             counts[layer] += 1
             files_by_layer[layer].append(rel)
@@ -142,6 +158,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS, per_layer_sample=PER_LAYER_S
     # header is the model's only source for that (coderay-2o3.6).
     scope = ("files the run's --include/--exclude patterns kept" if include or exclude
              else "whole repo")
+    if layers is not None:
+        scope = f"layers assigned by model-proposed patterns, {scope}"
     header = f"===== LAYER FILE COUNTS ({scope}) =====\n" + "\n".join(
         f"{layer}: {counts[layer]} files" for layer in LAYERS) + "\n"
 

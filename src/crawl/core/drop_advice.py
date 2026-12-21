@@ -279,7 +279,7 @@ def drop_note(dropped, weights, unit="of what is in the bundle", scope="in the b
 
 
 def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude=None,
-                     schema=None):
+                     schema=None, propose=False):
     """The pre-flight command for THIS run, flags and all.
 
     Bare defaults would describe a different bundle than the one that just
@@ -303,10 +303,14 @@ def estimate_command(analysis, repo_path, codebase_budget, include=None, exclude
     for flag, patterns in (("--include", include), ("--exclude", exclude)):
         for pattern in patterns or ():
             argv += [flag, pattern]
+    # A run whose files came from model-proposed patterns: without the flag the
+    # command reports the empty-crawl stop, not the drop (coderay-ful.6).
+    if propose:
+        argv.append("--propose-patterns")
     return " ".join(shlex.quote(arg) for arg in argv) + " --verbose"
 
 
-def convention_pointer(analysis, repo_path, codebase_budget, schema=None):
+def convention_pointer(analysis, repo_path, codebase_budget, schema=None, propose=False):
     """The same job as drop_pointer, for the analyses that find their files by
     convention (architecture, interfaces, schema).
 
@@ -316,15 +320,16 @@ def convention_pointer(analysis, repo_path, codebase_budget, schema=None):
     run say the same thing about a run that left files out (coderay-46b.18).
     """
     return (f"{CONVENTION_NOTE} Run "
-            f"'{estimate_command(analysis, repo_path, codebase_budget, schema=schema)}' "
+            f"'{estimate_command(analysis, repo_path, codebase_budget, schema=schema, propose=propose)}' "
             "before a real run to see which files go in.")
 
 
-def drop_pointer(analysis, repo_path, codebase_budget, include=None, exclude=None):
+def drop_pointer(analysis, repo_path, codebase_budget, include=None, exclude=None,
+                 propose=False):
     """What a run whose money is already spent can usefully say about the next
     one. Repeating the pattern search here would arrive too late to act on
     (coderay-9d0.3), so the run points at the pre-flight command instead, built
     from its own budget and filters.
     """
-    return (f"Run '{estimate_command(analysis, repo_path, codebase_budget, include, exclude)}' "
+    return (f"Run '{estimate_command(analysis, repo_path, codebase_budget, include, exclude, propose=propose)}' "
             "before a real run to see which files and get --exclude suggestions.")

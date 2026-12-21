@@ -203,7 +203,7 @@ def crawled_chars(analysis, name, slots, preview, crawled, repo_path):
     if analysis == "schema" and name == "migration-acts.md":
         # The names the prompt carries, from the crawl; the preview's group
         # holds the file behind each, for a reader (coderay-878.6).
-        _schema, names, _paths = crawled
+        _schema, names, *_rest = crawled
         return sum(len(x) + 1 for x in names), None
     if analysis == "tour":
         return assembled_chars(analysis, crawled), "manifest, not the bundle"

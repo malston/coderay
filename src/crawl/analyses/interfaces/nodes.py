@@ -19,6 +19,7 @@ from pocketflow import Node
 from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import (DETERMINISTIC_FAILURES, Counts, bundle_first, call_llm,
                         prompt_label, read_prompt, fill, untrusted, yaml_call)
+from crawl.core import patterns
 from crawl.core.text import printable
 from . import routes_find as rf
 
@@ -59,7 +60,10 @@ def first_card(md):
 
 
 NO_SURFACE = ("No route/surface files found. This analysis expects a web API "
-              "(Rails routes, Django urls, Next.js pages/api, tRPC, GraphQL, gRPC, Go net/http).")
+              "(Rails routes, Django urls, Next.js pages/api, tRPC, GraphQL, gRPC, Go net/http). "
+              "Pass --propose-patterns to have the model suggest where to look.")
+NO_SURFACE_PROPOSED = ("No route/surface text to send: the conventions found nothing, and what "
+                       "model-proposed patterns matched was empty or past the budget. {}")
 
 
 class FindRoutes(Node):
@@ -67,21 +71,33 @@ class FindRoutes(Node):
     entry-point files by framework convention, plus any Go file whose text
     registers handlers, and concatenates them aggregators first so a budget
     trims single handlers rather than the map (routes_find). Stops the run
-    before any paid call when nothing was found. Writes `routes`,
+    before any paid call when nothing was found, unless the run passed
+    --propose-patterns: then it asks the model once for patterns and reads what
+    they match (crawl.core.patterns, coderay-ful.6). Writes `routes`,
     `route_files` and the subset that fit as `route_files_read`."""
     def prep(self, shared):
         return (shared["repo_path"], shared.get("codebase_budget", rf.DEFAULT_MAX_CHARS),
-                shared.setdefault("redactions", Counts()))
+                shared.setdefault("redactions", Counts()), shared.get("propose_patterns", False),
+                shared.setdefault("pattern_paths_sent", []))
 
     def exec(self, ctx):
-        repo, budget, tally = ctx
-        return rf.crawl_routes(repo, max_chars=budget, tally=tally)
+        repo, budget, tally, propose, listed = ctx
+        found = rf.crawl_routes(repo, max_chars=budget, tally=tally)
+        # Only when the conventions matched no file: one found but empty or
+        # over the budget is not "found nothing" (PR review).
+        if found[1] or not propose:
+            return (*found, None)
+        proposal = patterns.propose(repo, rf.PROPOSE_WHAT, skip_dirs=rf.SKIP_DIRS, listed_out=listed)
+        return (*rf.from_proposal(repo, proposal.found(), budget, tally), proposal)
 
     def post(self, shared, prep_res, exec_res):
-        routes, files, kept, budget_cut = exec_res
+        routes, files, kept, budget_cut, proposal = exec_res
+        if proposal is not None:
+            patterns.record(shared, proposal)
         if not routes.strip():
             # SystemExit, not assert: python -O strips asserts (coderay-q2r.50).
-            raise SystemExit(NO_SURFACE)
+            raise SystemExit(NO_SURFACE_PROPOSED.format(shared["proposed_patterns"])
+                             if proposal is not None else NO_SURFACE)
         shared["routes"] = routes
         shared["route_files"] = files
         shared["route_files_read"] = kept
@@ -91,9 +107,10 @@ class FindRoutes(Node):
         # rather than computed again: budget_cut is smaller than found-minus-
         # kept, since an empty surface file stays out at any budget.
         if significant_drop(len(budget_cut), len(kept)):
-            repo, budget, _tally = prep_res
+            repo, budget, _tally, _propose, _listed = prep_res
             print(f"  {len(budget_cut)} surface files were cut by the codebase budget. "
-                  + convention_pointer("interfaces", repo, budget), flush=True)
+                  + convention_pointer("interfaces", repo, budget, propose=proposal is not None),
+                  flush=True)
 
 
 class ApiMenu(Node):

@@ -17,6 +17,7 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import Counts, bundle_first, call_llm, untrusted, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import patterns
 from crawl.core.runner import repo_name_of
 from . import schema_find as sf
 
@@ -60,6 +61,23 @@ def schema_table_names(schema_text):
     return names
 
 
+# Declarations in the ORMs a --propose-patterns schema tends to be written in
+# (coderay-ful.6): a class (SQLAlchemy, TypeORM), a Go struct (GORM), a table
+# name given as a string (SQLAlchemy __tablename__ and Table(), Drizzle's
+# pgTable/mysqlTable/sqliteTable) and a Mongoose model.
+_ORM_DECLARATIONS = (r'\bclass\s+(\w+)',
+                     r'\btype\s+(\w+)\s+struct\b',
+                     r'__tablename__\s*=\s*["\'](\w+)',
+                     r'\b(?:pg|mysql|sqlite)?[Tt]able\(\s*["\'](\w+)',
+                     r'\bmodel\(\s*["\'](\w+)')
+
+
+def proposed_table_names(schema_text):
+    """Names declared in a schema found by model-proposed patterns, lowercased."""
+    return {m.group(1).lower() for pat in _ORM_DECLARATIONS
+            for m in re.finditer(pat, schema_text)}
+
+
 def tables_from_erd(erd, known):
     """Ordered, de-duplicated entity names appearing in an erDiagram's
     relationship lines, kept only if they match a real table in the schema."""
@@ -96,32 +114,50 @@ def tables_from_headers(md, known=None):
 
 
 NO_SCHEMA = ("No schema file found. Point --schema at it "
-             "(e.g. packages/prisma/schema.prisma).")
+             "(e.g. packages/prisma/schema.prisma), or pass --propose-patterns to have "
+             "the model suggest where to look.")
+NO_SCHEMA_PROPOSED = ("No schema text to send: the conventions found nothing, and what "
+                      "model-proposed patterns matched was empty or unreadable. {}")
 
 
 class FindSchema(Node):
     """The crawl step, and the only node here that reads the repository. Locates
     the schema by convention or by --schema, reads it within the budget, and
     finds the migration directory with the most timestamped entries
-    (schema_find). Stops the run before any paid call when no schema text was
-    read. Writes `schema`, `schema_kind`, `schema_path`, `schema_files`,
-    `migration_dir` and `migration_names`."""
+    (schema_find). When the conventions found nothing and the run passed
+    --propose-patterns, asks the model once for patterns and reads what they
+    match (crawl.core.patterns, coderay-ful.6). Otherwise stops the run before
+    any paid call when no schema text was read. Writes `schema`, `schema_kind`,
+    `schema_path`, `schema_files`, `migration_dir` and `migration_names`, and
+    `proposed_patterns` and `pattern_paths_sent` after a pattern call."""
     def prep(self, shared):
         return (shared["repo_path"], shared.get("schema_override"),
                 shared.get("codebase_budget", sf.SCHEMA_BUDGET),
-                shared.setdefault("redactions", Counts()))
+                shared.setdefault("redactions", Counts()),
+                shared.get("propose_patterns", False),
+                shared.setdefault("pattern_paths_sent", []))
 
     def exec(self, inputs):
-        repo, override, budget, redactions = inputs
+        repo, override, budget, redactions, propose, listed = inputs
         schema = sf.find_schema(repo, override, budget, tally=redactions)
+        proposal = None
+        # Only when the conventions matched no file: a schema found but empty
+        # or unreadable is not "found nothing" (PR review).
+        if propose and not override and not schema["files"]:
+            proposal = patterns.propose(repo, sf.PROPOSE_WHAT, keep_ext=sf.PROPOSE_EXT,
+                                        skip_dirs=sf.SKIP_DIRS, listed_out=listed)
+            schema = sf.from_proposal(repo, proposal.found(), budget, redactions)
         mig_dir, mig_names, _mig_paths = sf.find_migrations(repo)
-        return schema, mig_dir, mig_names
+        return schema, mig_dir, mig_names, proposal
 
     def post(self, shared, prep_res, exec_res):
-        schema, mig_dir, mig_names = exec_res
+        schema, mig_dir, mig_names, proposal = exec_res
+        if proposal is not None:
+            patterns.record(shared, proposal)
         if not schema["text"]:
             # SystemExit, not assert: python -O strips asserts (coderay-q2r.50).
-            raise SystemExit(NO_SCHEMA)
+            raise SystemExit(NO_SCHEMA_PROPOSED.format(shared["proposed_patterns"])
+                             if proposal is not None else NO_SCHEMA)
         shared["schema"] = schema["text"]
         shared["schema_kind"] = schema["kind"]
         shared["schema_path"] = schema["path"]
@@ -135,7 +171,7 @@ class FindSchema(Node):
             # preview()'s other half of the same fact: a single-file schema is
             # truncated rather than dropped, so budget_cut below never fires for
             # it and the run would otherwise read as complete (coderay-2o3.2).
-            _repo, _override, budget, _tally = prep_res
+            _repo, _override, budget, _tally, _propose, _listed = prep_res
             print(f"  The schema was truncated at the {budget:,}-char budget; "
                   "the model reads less than the whole file.", flush=True)
         # The same two counts preview() gates on. It reads them as
@@ -143,9 +179,10 @@ class FindSchema(Node):
         # already raised above, so the files list alone is that same number.
         cut = schema["budget_cut"]
         if significant_drop(len(cut), len(schema["files"])):
-            _repo, override, budget, _tally = prep_res
+            _repo, override, budget, _tally, _propose, _listed = prep_res
             print(f"  {len(cut)} schema files were cut by the codebase budget. "
-                  + convention_pointer("schema", shared["repo_path"], budget, schema=override),
+                  + convention_pointer("schema", shared["repo_path"], budget, schema=override,
+                                       propose=proposal is not None),
                   flush=True)
 
 
@@ -173,6 +210,13 @@ class SchemaTour(Node):
         one = re.search(r"\*\*Schema one-?liner:\*\*\s*(.+)", md, re.IGNORECASE)
         erd = extract_mermaid(md, "erDiagram")
         known = schema_table_names(shared["schema"])
+        if shared.get("schema_kind") == "proposed":
+            # Model-proposed patterns reach ORMs the declaration patterns above
+            # do not know, and a stray match there (`model for` in a comment)
+            # must not shut those names out, so the two are combined. Still
+            # declarations, not every word: a column or a type is not a table
+            # (PR review).
+            known |= proposed_table_names(shared["schema"])
         tables = tables_from_erd(erd, known) or tables_from_headers(md, known)
 
         # repo_name_of, not os.path.basename: the latter yields "." for a

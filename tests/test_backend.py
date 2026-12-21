@@ -32,7 +32,8 @@ def test_add_arguments_adds_the_budget_and_the_pattern_flags():
     parser.add_argument("--out", default=None)
     before = {a.dest for a in parser._actions}
     backend.add_arguments(parser)
-    assert {a.dest for a in parser._actions} - before == {"codebase_budget", "include", "exclude"}
+    assert {a.dest for a in parser._actions} - before == {"codebase_budget", "include", "exclude",
+                                                            "propose_patterns"}
 
 def test_init_shared_carries_the_repo_path_budget_and_patterns():
     args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000,
@@ -40,7 +41,8 @@ def test_init_shared_carries_the_repo_path_budget_and_patterns():
     shared = backend.init_shared(args)
     redactions = shared.pop("redactions")
     assert shared == {"repo_path": "/tmp/toy_repo", "codebase_budget": 650_000,
-                      "include": ["app/**"], "exclude": ["app/legacy/**"]}
+                      "include": ["app/**"], "exclude": ["app/legacy/**"],
+                      "propose_patterns": False}
     assert redactions.total() == 0
     # A Namespace built without the pattern flags still gets empty lists.
     bare = argparse.Namespace(repo_path="/tmp/toy_repo", out=None, codebase_budget=650_000)
@@ -74,14 +76,14 @@ def test_build_bundle_prep_reads_the_budget_from_shared():
     from crawl.analyses.backend.nodes import BuildBundle
     node = BuildBundle()
     assert node.prep({"repo_path": "/tmp/x", "codebase_budget": 4242,
-                      "include": ["a/**"], "exclude": ["b/**"]}) == ("/tmp/x", 4242, ["a/**"], ["b/**"])
+                      "include": ["a/**"], "exclude": ["b/**"]}) == ("/tmp/x", 4242, ["a/**"], ["b/**"], False, [])
     # A shared dict built without going through init_shared (as unit tests do)
     # still gets the crawl module's own default, and no patterns.
-    assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", DEFAULT_MAX_CHARS, None, None)
+    assert node.prep({"repo_path": "/tmp/x"}) == ("/tmp/x", DEFAULT_MAX_CHARS, None, None, False, [])
     # The empty lists init_shared writes pass straight through: list_files
     # treats [] as no filter, so no caller converts them (coderay-46b.1).
     assert node.prep({"repo_path": "/tmp/x", "include": [], "exclude": []}) == (
-        "/tmp/x", DEFAULT_MAX_CHARS, [], [])
+        "/tmp/x", DEFAULT_MAX_CHARS, [], [], False, [])
 
 
 def test_build_bundle_exec_hands_the_budget_to_build_bundle(monkeypatch):
@@ -94,7 +96,7 @@ def test_build_bundle_exec_hands_the_budget_to_build_bundle(monkeypatch):
         return "bundle", {"counts": {}}
 
     monkeypatch.setattr(backend_nodes.bc, "build_bundle", fake_build_bundle)
-    BuildBundle().exec(("/tmp/x", 4242, ["a/**"], None))
+    BuildBundle().exec(("/tmp/x", 4242, ["a/**"], None, False, []))
     assert seen == {"repo": "/tmp/x", "max_chars": 4242, "include": ["a/**"], "exclude": None}
 
 def test_build_flow_starts_at_build_bundle():
@@ -356,3 +358,139 @@ def test_preview_names_a_pattern_that_matched_nothing(tmp_path):
     notes = backend.preview(_args(str(tmp_path), 650_000,
                                   include=["app/**", "pkg/**"]))["notes"]
     assert any("--include 'pkg/**' matched no file" in n for n in notes)
+
+
+# ---- coderay-ful.6: --propose-patterns when no file matches a layer
+
+def _model(monkeypatch, yaml_body=None):
+    import crawl.core.llm as llm
+    calls = []
+
+    def fake(prompt):
+        calls.append(prompt)
+        if yaml_body is None:
+            raise AssertionError("the model was called")
+        return f"```yaml\n{yaml_body}\n```"
+    monkeypatch.setattr(llm, "call_llm", fake)
+    return calls
+
+
+def _unconventional(tmp_path):
+    """A backend whose file names no layer rule recognizes."""
+    for rel, text in {"svc/entry/http_table.py": "ROUTES = [('/pay', pay)]\n",
+                      "svc/entry/users_ep.py": "def pay(req): ...\n",
+                      "svc/logic/billing_rules.py": "def charge(): ...\n",
+                      "svc/persist/ledger_sql.py": "INSERT = 'insert into ledger'\n",
+                      "svc/util/strings.py": "def slug(s): ...\n"}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return str(tmp_path)
+
+
+LAYERED = ('patterns:\n  route: ["svc/entry/http_table.py"]\n  handler: ["svc/entry/*.py"]\n'
+           '  service: ["svc/logic/*.py"]\n  database: ["svc/persist/*.py"]')
+
+
+def test_proposed_patterns_sort_an_unconventional_backend_into_layers(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    calls = _model(monkeypatch, LAYERED)
+    shared = {"repo_path": _unconventional(tmp_path), "propose_patterns": True}
+    BuildBundle().run(shared)
+    assert len(calls) == 1 and "route" in calls[0] and "database" in calls[0]
+    assert shared["layer_counts"] == {"route": 1, "handler": 1, "service": 1, "database": 1}
+    assert "===== LAYER ROUTE: svc/entry/http_table.py" in shared["codebase"]
+    assert "svc/util/strings.py" not in shared["codebase"]
+    assert "model-proposed patterns" in shared["codebase"].split("\n", 1)[0]
+    assert "`svc/logic/*.py`" in shared["proposed_patterns"]
+    assert "model-proposed patterns" in backend.THEME.footer(shared)
+    assert "model-proposed patterns" in backend.THEME.md_preamble(shared)
+    assert backend.sent(shared)["paths_listed"] == shared["pattern_paths_sent"]
+
+
+def test_include_and_exclude_still_narrow_the_proposed_files(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    _model(monkeypatch, LAYERED)
+    shared = {"repo_path": _unconventional(tmp_path), "propose_patterns": True,
+              "include": [], "exclude": ["svc/persist/**"]}
+    BuildBundle().run(shared)
+    assert "database" not in shared["layer_counts"]
+    assert "ledger_sql" not in shared["codebase"]
+
+
+def test_without_the_flag_an_unconventional_backend_stops_free_and_names_it(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    _model(monkeypatch)
+    with pytest.raises(SystemExit, match="--propose-patterns"):
+        BuildBundle().run({"repo_path": _unconventional(tmp_path)})
+
+
+def test_the_flag_asks_nothing_when_a_layer_matched(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/urls.py").write_text("urlpatterns = []\n", encoding="utf-8")
+    _model(monkeypatch)
+    shared = {"repo_path": str(tmp_path), "propose_patterns": True}
+    BuildBundle().run(shared)
+    assert "proposed_patterns" not in shared
+
+
+def test_layer_patterns_that_find_nothing_stop_the_run_and_are_named(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    _model(monkeypatch, 'patterns:\n  route: ["api/**"]')
+    with pytest.raises(SystemExit) as stop:
+        BuildBundle().run({"repo_path": _unconventional(tmp_path), "propose_patterns": True})
+    assert "`api/**`" in str(stop.value)
+
+
+def test_the_preview_and_the_estimate_account_for_the_pattern_call(tmp_path):
+    from crawl.core import patterns
+    args = argparse.Namespace(**vars(_args(_unconventional(tmp_path), 650_000)), propose_patterns=True)
+    crawled = backend.crawl(args)
+    notes = " ".join(backend.preview(args, crawled)["notes"])
+    assert "--propose-patterns" in notes and "file patterns" in notes
+    plan = backend.prompt_plan(args, crawled)
+    assert plan[0].template == patterns.TEMPLATE
+    pipeline = next(p for p in plan if p.template == "pipeline.md")
+    assert pipeline.body_chars == 650_000 and patterns.CEILING_NOTE in pipeline.note
+
+
+def test_without_the_flag_the_preview_abort_names_it_and_no_pattern_call_is_priced(tmp_path):
+    from crawl.core import patterns
+    args = _args(_unconventional(tmp_path), 650_000)
+    crawled = backend.crawl(args)
+    assert "--propose-patterns" in " ".join(backend.preview(args, crawled)["notes"])
+    assert all(p.template != patterns.TEMPLATE for p in backend.prompt_plan(args, crawled))
+
+
+def test_test_files_stay_out_of_a_bundle_built_from_proposed_patterns(tmp_path, monkeypatch):
+    """classify() was the only thing keeping tests out, and the proposal
+    replaces it (PR review)."""
+    from crawl.analyses.backend.nodes import BuildBundle
+    repo = _unconventional(tmp_path)
+    (tmp_path / "svc/entry/users_ep_test.py").write_text("def test_pay(): ...\n", encoding="utf-8")
+    _model(monkeypatch, 'patterns:\n  handler: ["svc/entry/*.py"]')
+    shared = {"repo_path": repo, "propose_patterns": True}
+    BuildBundle().run(shared)
+    assert "users_ep_test" not in shared["codebase"]
+
+
+def test_the_pattern_prompt_leaves_out_what_exclude_left_out(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    repo = _unconventional(tmp_path)
+    calls = _model(monkeypatch, LAYERED)
+    BuildBundle().run({"repo_path": repo, "propose_patterns": True, "exclude": ["svc/persist/**"]})
+    assert "ledger_sql" not in calls[0]
+    args = argparse.Namespace(**vars(_args(repo, 650_000, exclude=["svc/persist/**"])),
+                              propose_patterns=True)
+    _bundle, stats = backend.crawl(args)
+    assert "svc/persist/ledger_sql.py" not in stats["pattern_paths"]
+
+
+def test_a_failed_pattern_call_still_records_the_paths_it_sent(tmp_path, monkeypatch):
+    from crawl.analyses.backend.nodes import BuildBundle
+    import crawl.core.llm as llm
+    monkeypatch.setattr(llm, "call_llm", lambda p: "not yaml at all")
+    shared = {"repo_path": _unconventional(tmp_path), "propose_patterns": True}
+    with pytest.raises(AssertionError):
+        BuildBundle().run(shared)
+    assert "svc/entry/http_table.py" in backend.sent(shared)["paths_listed"]

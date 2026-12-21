@@ -179,12 +179,65 @@ def crawl_routes(repo, max_chars=DEFAULT_MAX_CHARS, tally=None):
         return (2, 0, rel)             # single handlers, name order, any language
 
     surface.sort(key=order)
+    return _join(surface, max_chars)
+
+
+# What --propose-patterns asks the model for when no convention matched
+# (coderay-ful.6).
+PROPOSE_WHAT = ("the files that declare the service's entry points: HTTP route tables, URL "
+                "maps, controllers or request handlers, RPC service definitions, or a GraphQL schema")
+
+
+def from_proposal(repo, rels, max_chars=DEFAULT_MAX_CHARS, tally=None):
+    """The surface for files model-proposed patterns matched, joined like the
+    conventions' surface, in path order. A broad pattern can match thousands
+    of files, so reading stops once what was read already fills the budget;
+    the rest are reported as found and not read (PR review)."""
+    rels = [rel for rel in rels if not is_test_file(os.path.basename(rel))]
+    # Counted as _join will count it: a file too big for what is left is cut
+    # and the read goes on, so a smaller one after it is still reached. It
+    # stops when not even an empty file's block would fit (PR review).
+    # A match whose size on disk already exceeds the room left is cut unread:
+    # its byte count bounds its characters, so reading it could not change the
+    # answer, and a broad pattern stays cheap (PR review).
+    entries, total, unread, reached = [], 0, [], 0
+    for rel in rels:
+        room = max_chars - total
+        if room < len(_block(rel, "")):
+            break
+        reached += 1
+        full = os.path.join(repo, rel)
+        try:
+            size = os.path.getsize(full)
+        except OSError:
+            size = 0
+        if len(_block(rel, "")) + size > room:
+            unread.append(rel)
+            continue
+        text = _read(full, repo, tally=tally)
+        entries.append((rel, text, None))
+        block = len(_block(rel, text))
+        if text.strip() and total + block <= max_chars:
+            total += block
+    text, _read_rels, kept, budget_cut = _join(entries, max_chars)
+    # A match the read never reached is out for the budget's sake too, and
+    # the drop note is sized from this list (PR review).
+    return text, rels, kept, budget_cut + unread + rels[reached:]
+
+
+def _block(rel, text):
+    return f"{'=' * 60}\nFile: {rel}\n{'=' * 60}\n{text}\n"
+
+
+def _join(surface, max_chars):
+    """Concatenate (rel, text, manifest) entries with path headers under
+    max_chars: (text, files, kept, budget_cut)."""
     files = [rel for rel, _text, _manifest in surface]
     parts, total, kept, budget_cut = [], 0, [], []
     for rel, text, _manifest in surface:
         if not text.strip():
             continue
-        block = f"{'=' * 60}\nFile: {rel}\n{'=' * 60}\n{text}\n"
+        block = _block(rel, text)
         if total + len(block) > max_chars:
             budget_cut.append(rel)
             continue
