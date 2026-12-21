@@ -19,11 +19,6 @@ from crawl.analyses.tour import render as tour_render
 from crawl.core import render, theme
 
 
-def _tags(html):
-    """Tags from the CDN whose builds are pinned and hash-checked."""
-    return re.findall(r'<(?:script|link)\b[^>]*cdn\.jsdelivr\.net[^>]*>', html, re.S)
-
-
 #: A host, with or without a scheme. `//host/x.js` fetches exactly as
 #: `https://host/x.js` does, so both count.
 _OFF_PAGE = r"(?:https?:)?//"
@@ -136,7 +131,7 @@ def test_every_head_asset_is_pinned_and_hash_checked():
         assert re.search(r'integrity="sha(?:384|512)-', tag), (
             f"weaker than sha384: {tag[:120]}")
         assert 'crossorigin="anonymous"' in tag, f"integrity without crossorigin: {tag[:120]}"
-        assert re.search(r'@\d+\.\d+\.\d+/', tag), f"floating version: {tag[:120]}"
+        assert re.search(r'[@/]\d+\.\d+\.\d+/', tag), f"floating version: {tag[:120]}"
     assert checked, "every head asset was exempted; the allowlist has swallowed the check"
 
 
@@ -564,13 +559,26 @@ def test_a_diagram_block_does_not_inherit_the_code_block_ink():
                 "would inherit white")
 
 
+#: Where a head asset may come from: the hosts we chose, narrowed to the paths
+#: the claude.ai artifact viewer's content security policy lets a page load.
+#: It allows jsDelivr's /npm/ path but not its /gh/ one, so a report viewed
+#: there lost its syntax highlighting (agent-projects-c1f8).
+HEAD_ASSET_PREFIXES = (
+    "https://fonts.googleapis.com",
+    "https://fonts.gstatic.com",
+    "https://cdn.jsdelivr.net/npm/",
+    "https://cdnjs.cloudflare.com/ajax/libs/",
+)
+
+
 def test_every_head_asset_comes_from_a_host_we_chose():
     """A tag from anywhere else would have to be hashed, and the integrity
     check above only knows the hosts it is told about."""
-    hosts = {re.search(r"""(?:https?:)?//([^/"']+)""", tag).group(1)
-             for tag in _external_refs(theme.HEAD_ASSETS)}
-    assert hosts == {"fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net"}, (
-        f"unexpected host in the shared head: {hosts}")
+    urls = [re.search(r"""(?:https?:)?//[^"'\s>]+""", tag).group(0)
+            for tag in _external_refs(theme.HEAD_ASSETS)]
+    assert urls, "HEAD_ASSETS loads nothing; this test no longer guards it"
+    for url in urls:
+        assert url.startswith(HEAD_ASSET_PREFIXES), f"unexpected source in the shared head: {url}"
 
 
 @pytest.mark.parametrize("label", sorted(TEMPLATES))

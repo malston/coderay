@@ -21,9 +21,13 @@ from crawl.core import render, theme
 
 GOLDEN = pathlib.Path(__file__).parent / "fixtures" / "golden"
 
-# A <script src=...> or <link href=...> pointing at the CDN, attributes and all.
-_TAG_RE = re.compile(r'<(?:script|link)\b[^>]*cdn\.jsdelivr\.net[^>]*>', re.S)
-_EXACT_VERSION_RE = re.compile(r'@\d+\.\d+\.\d+/')
+# A <script src=...> or <link href=...> pointing at a CDN, attributes and all.
+_TAG_RE = re.compile(r'<(?:script|link)\b[^>]*(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)[^>]*>', re.S)
+# jsDelivr pins as name@1.2.3/, cdnjs as name/1.2.3/.
+_EXACT_VERSION_RE = re.compile(r'[@/]\d+\.\d+\.\d+/')
+# Every page loads these three, so a CDN tag pattern that missed one has
+# stopped guarding it.
+_PINNED_ASSETS = ("github-dark.min.css", "highlight.min.js", "mermaid.min.js")
 
 
 def _cdn_tags(html):
@@ -60,6 +64,8 @@ def test_every_cdn_resource_is_pinned_and_hash_checked(label):
     html = _sources()[label]
     tags = _cdn_tags(html)
     assert tags, f"{label} loads nothing from the CDN; this test is no longer guarding it"
+    for asset in _PINNED_ASSETS:
+        assert any(asset in tag for tag in tags), f"{label}: {asset} is not among the tags checked here"
     for tag in tags:
         assert "integrity=" in tag, f"{label}: no integrity hash on {tag[:120]}"
         assert 'crossorigin="anonymous"' in tag, f"{label}: integrity without crossorigin is ignored: {tag[:120]}"
