@@ -585,3 +585,23 @@ def test_list_files_says_when_a_pattern_aims_at_files_git_ignores(tmp_path):
     by_pattern = {u.pattern: u for u in unmatched}
     assert by_pattern["logs/**"].ignored is True
     assert by_pattern["nope/**"].ignored is False
+
+
+# ---- agent-projects-wo2x: pytest's own file pattern
+
+@pytest.mark.parametrize("name", ["test_users.py", "test_views.py", "TEST_Pricing.PY", "users_test.py"])
+def test_pytests_file_patterns_are_test_files(name):
+    from crawl.core.files import is_test_file
+    assert is_test_file(name)
+
+
+@pytest.mark.parametrize("name", ["testimonials.py", "latest.py", "contest.py", "testing.py", "test_data.json"])
+def test_a_python_name_that_merely_starts_with_test_is_source(name):
+    from crawl.core.files import is_test_file
+    assert not is_test_file(name)
+
+
+def test_backend_no_longer_files_a_co_located_pytest_module_as_a_handler():
+    from crawl.analyses.backend.backend_crawl import classify
+    assert classify("shop/views.py") == "handler"
+    assert classify("shop/test_views.py") is None
