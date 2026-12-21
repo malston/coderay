@@ -131,8 +131,9 @@ DEFAULT_SKIP_SUFFIXES = ('.pem', '.key', '.p12', '.pfx', '.keystore', '.jks', '.
 
 
 # Names that mark a file as test scaffolding rather than request-path code:
-# the markers every language shares, Rails specs, and Go's test-helper names
-# (a name that merely begins with "test", like testimonials.go, is source).
+# the markers every language shares, Rails specs, Go's test-helper names, and
+# pytest's own test_*.py (agent-projects-wo2x). A name that merely begins with
+# "test", like testimonials.go or testing.py, is source.
 _TEST_MARKERS = ('.test.', '.spec.', '_test.', '.stories.')
 _GO_TEST_PREFIXES = ('testhelper', 'testutil', 'testing.', 'testserver', 'testmock', 'test_')
 
@@ -141,7 +142,8 @@ def is_test_file(filename):
     """True if `filename` (a basename) is a test, spec, story or test helper."""
     base = filename.lower()
     return (any(m in base for m in _TEST_MARKERS) or base.endswith('_spec.rb')
-            or (base.endswith('.go') and base.startswith(_GO_TEST_PREFIXES)))
+            or (base.endswith('.go') and base.startswith(_GO_TEST_PREFIXES))
+            or (base.endswith('.py') and base.startswith('test_')))
 
 
 def _contained(root, target):

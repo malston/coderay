@@ -19,9 +19,10 @@ DEFAULT_MAX_CHARS = 650_000
 BIG_FILE_SHARE = 0.10
 
 
-# is_test_file misses the names below (agent-projects-wo2x); here a test's
-# asserted values would read as rules, so this crawler leaves them out too.
-_MORE_TESTS = re.compile(r"test_.*\.py|tests?\.py|conftest\.py|.*(?:Tests?|IT)\.(?:java|kt|scala|cs)")
+# Test names is_test_file leaves to each crawler: Django's tests.py, pytest's
+# conftest.py and JVM/.NET test classes. Here a test's asserted values would
+# read as rules, so this crawler leaves them out too.
+_MORE_TESTS = re.compile(r"tests?\.py|conftest\.py|.*(?:Tests?|IT)\.(?:java|kt|scala|cs)")
 
 
 def _is_test(name):
