@@ -1,5 +1,6 @@
 """Read the product roadmap already written in the git log."""
 
+import argparse
 import sys
 
 from pocketflow import Flow
@@ -22,6 +23,18 @@ INPUT_KEYS = frozenset({"commits", "commits_asc", "bulk_adds", "bulk_dels"})
 
 ENV_DEFAULTS = {}
 
+def _commit_cap(raw):
+    """--profile-max-commits: a whole number, 0 for no cap. A negative one would
+    sample every era down to no commits at all (agent-projects-4sl3)."""
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a whole number of commits (0 for no cap)")
+    return n
+
+
 def add_arguments(parser):
     # The defaults are the constants in nodes.py, so the number a run sends and
     # the number an estimate prices cannot drift apart.
@@ -30,7 +43,7 @@ def add_arguments(parser):
     parser.add_argument("--grave-min-files", type=int, default=GRAVE_MIN_FILES,
                         help="a deletion counts as a killed feature at this "
                              f"many files (default {GRAVE_MIN_FILES})")
-    parser.add_argument("--profile-max-commits", type=int, default=PROFILE_MAX_COMMITS,
+    parser.add_argument("--profile-max-commits", type=_commit_cap, default=PROFILE_MAX_COMMITS,
                         help="cap on commits sampled into one era's profile "
                              f"prompt (default {PROFILE_MAX_COMMITS})")
     parser.add_argument("--profile-diff-chars", type=int, default=PROFILE_DIFF_CHARS,
