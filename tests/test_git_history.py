@@ -159,3 +159,16 @@ def test_render_markdown_keeps_a_commit_subject_inside_its_grave_heading():
     shared["graves"][0]["commit"]["subject"] = "Remove legacy\r# fake"
     md = git_history.render_markdown("repo", shared)
     assert "\r" not in md and "Remove legacy # fake" in md
+
+
+def test_a_negative_profile_cap_is_refused_at_parse_time(capsys):
+    """sample_commits reads a negative cap as zero points and would send every
+    era with no commits at all (agent-projects-4sl3 review). 0 stays "no cap"."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    git_history.add_arguments(parser)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--profile-max-commits", "-5"])
+    assert "--profile-max-commits" in capsys.readouterr().err
+    assert parser.parse_args(["--profile-max-commits", "0"]).profile_max_commits == 0
+    assert parser.parse_args(["--profile-max-commits", "25"]).profile_max_commits == 25

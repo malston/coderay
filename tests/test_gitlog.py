@@ -299,9 +299,30 @@ def test_sample_commits_keeps_the_first_and_last(tmp_path):
     commits = [{"period": f"2020-{i:02d}", "subject": f"c{i}"} for i in range(1, 13)]
     sampled, was_sampled = gl.sample_commits(commits, 5)
     assert was_sampled is True
-    assert len(sampled) <= 6
+    assert len(sampled) == 5
     assert sampled[0]["subject"] == "c1"
     assert sampled[-1]["subject"] == "c12"
+
+
+def test_sample_commits_never_exceeds_its_cap(tmp_path):
+    """The docstring promises at most max_n; the forced last commit used to
+    land on top of max_n stride points (agent-projects-4sl3: 401 of 642 at a
+    cap of 400)."""
+    for n in (3, 7, 50, 401, 642, 1000):
+        commits = [{"subject": f"c{i}"} for i in range(n)]
+        for cap in (2, 3, 5, 99, 400):
+            if n <= cap:
+                continue
+            sampled, was_sampled = gl.sample_commits(commits, cap)
+            assert was_sampled and len(sampled) == cap, (n, cap, len(sampled))
+            assert sampled[0] is commits[0] and sampled[-1] is commits[-1]
+            positions = [commits.index(c) for c in sampled]
+            assert positions == sorted(set(positions))
+
+
+def test_a_cap_of_one_keeps_the_first_commit():
+    sampled, was_sampled = gl.sample_commits([{"subject": "a"}, {"subject": "b"}], 1)
+    assert sampled == [{"subject": "a"}] and was_sampled
 
 
 def test_sample_commits_leaves_a_short_era_whole():

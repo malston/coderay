@@ -278,12 +278,12 @@ Five nodes. This is the analysis that reads commits rather than files, and the
 one whose crawl assembles no text at all: its crawl step returns a commit
 record, and the prompt text is assembled downstream in `NameEras.prep` and
 `ProfileEras.prep`, with diffs fetched later still. Measured against
-`~/code/coderay`: 642 commits, 11 bulk additions, and 4 bulk deletions.
+`~/code/coderay`: 644 commits, 11 bulk additions, and 4 bulk deletions.
 
 | template             | shell | house      | crawled           | per call | fires                                |
 | -------------------- | ----- | ---------- | ----------------- | -------- | ------------------------------------ |
 | `name-eras.md`       | 4,041 | no         | 5,293 (summaries) | 9,334    | 1                                    |
-| `profile-era.md`     | 3,612 | no         | 52,870 at most    | 56,482   | once per era                         |
+| `profile-era.md`     | 3,612 | no         | 52,556 at most    | 56,168   | once per era                         |
 | `graveyard-entry.md` | 6,226 | yes        | 12,000            | 18,226   | once per grave, at most `max_graves` |
 | shared overview      | 3,351 | voice only | 0                 | 3,351    | 1                                    |
 
@@ -295,9 +295,8 @@ rather than rebuilding its logic.
 
 `profile-era.md` is the largest single prompt in the codebase. Each call carries
 one era's commit stream, sampled down to `PROFILE_MAX_COMMITS`, which is 400,
-plus five landmark diffs, each capped at `PROFILE_DIFF_CHARS`, which is 2,500. The 52,870 above is an upper bound: it sizes a single era
-holding the entire 642-commit history, and a real era holds a slice of it. (The
-sampler returned 401 commits there, one over its cap: agent-projects-4sl3.) The
+plus five landmark diffs, each capped at `PROFILE_DIFF_CHARS`, which is 2,500. The 52,556 above is an upper bound: it sizes a single era
+holding the entire 644-commit history, and a real era holds a slice of it. The
 number of eras is the previous node's LLM answer, so neither the era count nor
 any single era's true size can be known before the run.
 

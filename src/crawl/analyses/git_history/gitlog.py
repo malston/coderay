@@ -280,8 +280,13 @@ def sample_commits(commits, max_n):
     sampled slice keeps the same shape (who, what, when) at a size it reads well."""
     if not max_n or len(commits) <= max_n:
         return commits, False
-    step = len(commits) / max_n
-    idx = sorted({0, len(commits) - 1} | {int(i * step) for i in range(max_n)})
+    if max_n == 1:
+        return commits[:1], True
+    # max_n points spread evenly from the first index to the last, both ends
+    # included, so the count never passes max_n: forcing the last on top of
+    # max_n stride points sampled one over the cap (agent-projects-4sl3).
+    last = len(commits) - 1
+    idx = sorted({round(i * last / (max_n - 1)) for i in range(max_n)})
     return [commits[i] for i in idx], True
 
 
