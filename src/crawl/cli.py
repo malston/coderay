@@ -127,6 +127,11 @@ def main():
             outside = _outbound_note(analysis.NAME, args)
             if outside:
                 result["notes"].append(outside)
+            # The files the preview says a run would send (coderay-ful.2).
+            from crawl.core import injection
+            flagged = injection.note(injection.scan(args.repo_path, result.get("included", [])))
+            if flagged:
+                result["notes"].append(flagged)
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.
         measurement, assumed = None, False
