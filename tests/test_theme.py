@@ -8,6 +8,7 @@ head tags are defined once in crawl.core.theme and included by all of them.
 import json
 import pathlib
 import re
+import urllib.parse
 
 import pytest
 
@@ -563,12 +564,20 @@ def test_a_diagram_block_does_not_inherit_the_code_block_ink():
 #: the claude.ai artifact viewer's content security policy lets a page load.
 #: It allows jsDelivr's /npm/ path but not its /gh/ one, so a report viewed
 #: there lost its syntax highlighting (agent-projects-c1f8).
-HEAD_ASSET_PREFIXES = (
-    "https://fonts.googleapis.com",
-    "https://fonts.gstatic.com",
-    "https://cdn.jsdelivr.net/npm/",
-    "https://cdnjs.cloudflare.com/ajax/libs/",
-)
+#: Host, then path prefix. The host is compared whole, so a look-alike such
+#: as fonts.gstatic.com.evil.example is not taken for Google Fonts.
+HEAD_ASSET_PREFIXES = {
+    "fonts.googleapis.com": "",
+    "fonts.gstatic.com": "",
+    "cdn.jsdelivr.net": "/npm/",
+    "cdnjs.cloudflare.com": "/ajax/libs/",
+}
+
+
+def _allowed_source(url):
+    parts = urllib.parse.urlsplit(url)
+    prefix = HEAD_ASSET_PREFIXES.get(parts.hostname)
+    return parts.scheme == "https" and prefix is not None and parts.path.startswith(prefix)
 
 
 def test_every_head_asset_comes_from_a_host_we_chose():
@@ -578,7 +587,19 @@ def test_every_head_asset_comes_from_a_host_we_chose():
             for tag in _external_refs(theme.HEAD_ASSETS)]
     assert urls, "HEAD_ASSETS loads nothing; this test no longer guards it"
     for url in urls:
-        assert url.startswith(HEAD_ASSET_PREFIXES), f"unexpected source in the shared head: {url}"
+        assert _allowed_source(url), f"unexpected source in the shared head: {url}"
+
+
+@pytest.mark.parametrize("url", [
+    "https://fonts.gstatic.com.evil.example/h.js",
+    "https://fonts.googleapis.com.evil.example/css2",
+    "https://evil.example/fonts.gstatic.com/h.js",
+    "https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js",
+    "https://cdnjs.cloudflare.com.evil.example/ajax/libs/x.js",
+    "http://cdnjs.cloudflare.com/ajax/libs/x.js",
+])
+def test_a_source_outside_the_allowed_hosts_and_paths_is_refused(url):
+    assert not _allowed_source(url)
 
 
 @pytest.mark.parametrize("label", sorted(TEMPLATES))
