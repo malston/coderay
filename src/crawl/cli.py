@@ -70,6 +70,20 @@ def _resolve_for_count():
         sys.exit(f"crawl: --count-tokens needs a provider to ask. {err}")
 
 
+def _outbound_note(name, args):
+    """crawl.outbound's note for a target below a repository root, in both the
+    estimate and the real run (coderay-ful.3). git-history refuses a
+    subdirectory, so it never gets one."""
+    if name == "git-history":
+        return None
+    from crawl.outbound import note
+    try:
+        return note(args.repo_path, getattr(args, "include", None), getattr(args, "exclude", None))
+    except Exception as e:  # advice only: it must never stop the run (PR review)
+        print(f"crawl: could not check for imports outside the target: {e}", file=sys.stderr)
+        return None
+
+
 def _measure(provider, model, text):
     try:
         return measure(provider, model, text)
@@ -110,6 +124,9 @@ def main():
             crawled = analysis.crawl(args)
             result = analysis.preview(args, crawled)
             plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
+            outside = _outbound_note(analysis.NAME, args)
+            if outside:
+                result["notes"].append(outside)
         # A crawl that found nothing has no run to size, and a zero-dollar
         # estimate under an abort note would read as a real answer.
         measurement, assumed = None, False
@@ -136,6 +153,9 @@ def main():
                                            unmeasured),
                                   getattr(args, "codebase_budget", None)))
         return
+    outside = _outbound_note(args.analysis, args)
+    if outside:
+        print(f"  NOTE: {outside}", flush=True)
     ANALYSES[args.analysis].run(args)
 
 if __name__ == "__main__":

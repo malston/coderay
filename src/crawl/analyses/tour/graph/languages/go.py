@@ -57,6 +57,11 @@ def _candidates(import_path, importer_path, module, package_dirs):
     return package_dirs.get(rel, [])
 
 
+def specifiers(path, text):
+    """Every import path the file names, unquoted (crawl.outbound)."""
+    return [literal.strip('"`') for literal in capture_texts(_LANGUAGE, _IMPORT_QUERY_SRC, text, "path")]
+
+
 def imports(path, text, selected_files, root=None):
     module = module_path(root)
     if not module:

@@ -37,6 +37,22 @@ def _candidates(module_dotted, selected_files):
     return matches if len(matches) <= 1 else []
 
 
+# Relative imports too, for crawl.outbound: `from ..pkg import x` carries its
+# leading dots in the relative_import node (coderay-ful.3).
+_SPECIFIER_QUERY_SRC = _IMPORT_QUERY_SRC + """
+(import_from_statement
+  module_name: (relative_import) @module)
+(import_statement
+  name: (aliased_import name: (dotted_name) @module))
+"""
+
+
+def specifiers(path, text):
+    """Every module the file imports, as written: `a.b`, or `..a.b` for a
+    relative import. For crawl.outbound, which resolves them itself."""
+    return capture_texts(_LANGUAGE, _SPECIFIER_QUERY_SRC, text, "module")
+
+
 def imports(path, text, selected_files, root=None):
     # `root` is the repo root, for extractors that read a manifest; unused here.
     targets = []

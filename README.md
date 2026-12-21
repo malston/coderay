@@ -43,6 +43,8 @@ crawl product-intent path/to/repo  # the product story in the source
 crawl estimate-token-usage tour path/to/repo  # what a run would read, before paying for one
 ```
 
+You can point an analysis at a subdirectory of a larger repository. It then reads only that directory, and both the estimate and the run print a note naming the Python, JavaScript, TypeScript and Go imports there that reach sibling code it will not see. A Go import that reaches a sibling module only through a `replace` directive is not named.
+
 Every analysis takes `--out <dir>` to choose where the report goes. Without it, the report lands in `output/<repo-name>-<analysis>/` under the current directory; the tour names its directory `output/<repo-name>-<style>-tour/` so two styles of the same repo do not overwrite each other. A tour run removes the chapter files an earlier tour left in its directory; in a `--out` directory it removes only the chapters that run's `index.md` listed, so other numbered files there are left alone. The full flag list is under "Every flag" below.
 
 ### Which analysis do I want?
