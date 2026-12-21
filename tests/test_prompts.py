@@ -65,6 +65,7 @@ OWN_VOICE_PROMPTS = {
     "product_intent/prompts/competitive-positioning.md",
     "product_intent/prompts/surprises-and-absences.md",
     "product_intent/prompts/pain-scene.md", "product_intent/prompts/variant-sentence.md",
+    "rules/prompts/extract-rules.md",
 }
 
 

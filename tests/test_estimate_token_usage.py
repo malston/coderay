@@ -25,7 +25,7 @@ from crawl.core.preview import _titled
 ANALYSIS_NAMES = sorted(ANALYSES)
 
 # Analyses whose crawl step aborts a real run when it finds nothing to send.
-ABORTS_WHEN_EMPTY = ["architecture", "backend", "interfaces", "product-intent", "schema"]
+ABORTS_WHEN_EMPTY = ["architecture", "backend", "interfaces", "product-intent", "rules", "schema"]
 
 
 @pytest.fixture(autouse=True)
@@ -191,7 +191,7 @@ def test_codebase_budget_reaches_the_crawl_step(tmp_path):
 # repository through list_files (coderay-0u7.1). The other four find their
 # files by convention, walking with their own os.walk rather than list_files, so
 # no pattern flag reaches their crawl.
-TAKES_PATTERNS = ["backend", "product-intent", "tour"]
+TAKES_PATTERNS = ["backend", "product-intent", "rules", "tour"]
 
 
 @pytest.mark.parametrize("name", TAKES_PATTERNS)
@@ -1087,10 +1087,10 @@ def test_require_directory_refuses_a_directory_it_cannot_walk(tmp_path):
 
 # Crawlers that drop whole files and can name them. git-history is absent: it
 # reads commits, not files, so it carries neither.
-NAMES_ITS_DROPS = ["architecture", "backend", "interfaces", "product-intent", "schema", "tour"]
+NAMES_ITS_DROPS = ["architecture", "backend", "interfaces", "product-intent", "rules", "schema", "tour"]
 # Crawls that assemble text. git-history is absent: its crawl returns a commit
 # record and the prompt text is built downstream from it.
-ASSEMBLES_TEXT = ["architecture", "backend", "interfaces", "product-intent", "schema", "tour"]
+ASSEMBLES_TEXT = ["architecture", "backend", "interfaces", "product-intent", "rules", "schema", "tour"]
 
 
 # prompt_anatomy sizes prompts slot by slot and so already reaches into each

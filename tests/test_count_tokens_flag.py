@@ -20,7 +20,7 @@ from crawl.core.estimate import Prompt, estimate, format_estimate
 from crawl.core.pricing import input_ceiling
 from crawl.core.token_count import Measurement
 
-SAMPLED = ["architecture", "backend", "interfaces", "product-intent", "schema"]
+SAMPLED = ["architecture", "backend", "interfaces", "product-intent", "rules", "schema"]
 UNSAMPLED = ["git-history", "tour"]
 
 

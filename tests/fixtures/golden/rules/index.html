@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>toy_repo: rules</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css"
+  integrity="sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"
+  integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js"
+  integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2" crossorigin="anonymous"></script>
+<script>
+  // Disable auto-run SYNCHRONOUSLY, before DOMContentLoaded -- otherwise Mermaid
+  // renders every diagram itself, and our loop below would re-process the
+  // already-rendered SVG and wipe it.
+  // 'strict' sanitizes LLM-authored diagram labels; see coderay-q2r.11.
+  var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (window.mermaid) mermaid.initialize({
+    startOnLoad: false, theme: prefersDark ? 'dark' : 'neutral', securityLevel: 'strict' });
+</script>
+<script>
+  window.addEventListener('load', async function () {
+    // Syntax-highlight code blocks. (Mermaid pres have no <code>, so they're skipped.)
+    // The catch keeps a highlighting failure from aborting this listener, which
+    // would leave every diagram below unrendered.
+    if (window.hljs) {
+      try { hljs.highlightAll(); } catch (e) { console.warn('crawl: syntax highlighting failed', e); }
+    }
+    // Render each diagram, but validate first with parse(): a data-driven page
+    // can't guarantee valid Mermaid, and mermaid's own "Syntax error" box is
+    // not what a reader should be handed. One that fails becomes a placeholder
+    // rather than disappearing (coderay-2l9): the headings and captions around
+    // it are written by the template and stay either way, so removing the block
+    // left a caption for artwork that was not there, and left the reader unable
+    // to tell an incomplete report from a complete one.
+    function markFailed(el) {
+      // Drops the mermaid class too, so nothing tries to render the notice.
+      el.className = 'diagram-failed';
+      el.textContent = 'This diagram could not be rendered.';
+    }
+    if (!window.mermaid) return;
+    var blocks = document.querySelectorAll('pre.mermaid');
+    for (var i = 0; i < blocks.length; i++) {
+      var el = blocks[i], src = el.textContent;
+      try {
+        if ((await mermaid.parse(src, { suppressErrors: true })) === false) {
+          console.warn('crawl: diagram ' + i + ' is not valid mermaid');
+          markFailed(el);
+          continue;
+        }
+        var out = await mermaid.render('mmd' + i, src);
+        el.innerHTML = out.svg;
+      } catch (e) {
+        console.warn('crawl: diagram ' + i + ' failed to render', e);
+        markFailed(el);
+      }
+    }
+  });
+</script>
+<style>
+  :root {
+    --bg: #f7f8fa; --surface: #fff; --text: #101828; --muted: #667085;
+    --faint: #98a2b3; --rule: #e4e7ec; --line: #eef0f3;
+    --accent: #2563eb; --accent-soft: #dbeafe; --accent-ink: #1d459d;
+    --good: #16a34a; --stone: #9aa4b2;
+    --stone-bg: #f2f4f7; --shadow: 0 1px 2px rgba(16,24,40,.05); --radius: 12px;
+    --body-text: #344054; --body-soft: #475467;
+    --font: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+    --code-bg: #0f172a; --code-fg: #e2e8f0; --thumb: #cbd2dc;
+    /* The top edge of a card, tinted in light and flat in dark. */
+    --card-top: #fbfcfe;
+  }
+  * { box-sizing: border-box; }
+  code, .mono { font-family: var(--mono); }
+  pre { background: var(--code-bg); color: var(--code-fg); border-radius: 8px; overflow-x: auto; }
+  /* Until highlight.js runs, a code block carries no .hljs class and falls
+     to the `code` rule below, whose chip background lands on top of the
+     dark pre. A blocked CDN or a failed hash leaves it that way. */
+  pre code { background: transparent; color: inherit; }
+  /* let highlight.js color the tokens, but keep our own dark pre background */
+  pre code.hljs { background: transparent; padding: 0; color: var(--code-fg); }
+  code { background: var(--stone-bg); color: var(--text); border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid var(--rule); text-align: left; vertical-align: top; }
+  th { background: var(--stone-bg); color: var(--muted); }
+  /* A diagram block holds its own source until mermaid replaces it with an
+     SVG. If mermaid never loads -- a blocked CDN, a failed hash, no network --
+     it is never replaced, and the source is what the reader gets. Without this
+     the block keeps --code-fg from the `pre` rule above, which is near-white
+     and meant for the dark code background, so on a light surface the source
+     lands at 1.23:1 and the reader sees an empty box. `inherit` is not the
+     answer: a diagram inside a hero band would inherit white. The background
+     has to come off in the same rule: page ink on --code-bg is 1.01:1, the
+     same defect turned around. transparent takes whichever token surface the
+     block sits on, which is right in both schemes. */
+  pre.mermaid { background: transparent; color: var(--text); }
+  /* Stands in for a diagram the model got wrong (coderay-2l9). Quiet enough
+     not to read as an error in a report someone forwards, present enough that
+     the reader knows something is missing rather than absent. */
+  .diagram-failed { background: var(--surface); color: var(--faint);
+    border: 1px dashed var(--rule); border-radius: 8px; padding: 16px;
+    text-align: center; font-size: .8rem; font-style: italic; margin: 0; }
+
+  /* --accent is the brand hue, picked to look right as a bar, a border or a
+     fill. Reading it as small text is a different question: every analysis
+     accent lands under WCAG AA against one scheme's surfaces or the other's
+     (schema is 2.63:1 on the dark surface, architecture 3.00:1 on the light
+     one). --accent-ink carries the same hue pulled toward whichever text
+     color is in force, which clears AA in both. Use it wherever the accent
+     is the ink; the flat value above is the default accent's, and a renderer
+     that sets its own --accent sets its own flat ink beside it. */
+  @supports (color: color-mix(in srgb, red 50%, blue)) {
+    :root { --accent-ink: color-mix(in srgb, var(--accent) 60%, var(--text)); }
+  }
+
+  :root { --accent: #b45309; --accent-soft: #fff7ed; --accent-ink: #723b15;
+    --card-top: #fffaf5; }
+  body { font-family: var(--font); font-size: 13.5px; line-height: 1.5;
+    background: var(--bg); color: var(--text); margin: 0; -webkit-font-smoothing: antialiased; }
+  main { max-width: 1280px; margin: 0 auto; padding: 0 24px 56px; }
+
+  .hero { background: radial-gradient(120% 140% at 50% 0%, #431407 0%, #1c0a03 70%);
+    color: #fff; padding: 46px 20px 42px; text-align: center; }
+  .hero-inner { max-width: 1120px; margin: 0 auto; }
+  .hero-diagram { margin: 18px 0 4px; }
+  .hero-diagram-cap { font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--accent-ink); margin: 0 2px 9px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 7px; color: #fdba74;
+    font-size: .68rem; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; }
+  .eyebrow::before { content: ''; width: 16px; height: 2px; background: #fb923c; border-radius: 2px; }
+  .hero h1 { font-size: 1.9rem; font-weight: 800; letter-spacing: -.025em; margin: 12px 0 10px; }
+  .hero .sub { font-size: .94rem; color: #fde7cf; margin: 0 auto; line-height: 1.6; }
+
+  .sec-head { display: flex; align-items: baseline; gap: 10px; margin: 42px 2px 14px; }
+  .sec-n { font-family: 'JetBrains Mono', monospace; font-size: .68rem; font-weight: 700; color: var(--accent-ink); }
+  .sec-label { display: flex; align-items: center; gap: 9px; font-size: .68rem; font-weight: 700;
+    letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .sec-label::before { content: ''; width: 3px; height: 14px; background: var(--accent); border-radius: 2px; }
+  .sec-note { font-size: .8rem; color: var(--faint); }
+  .scroll-hint { margin-left: auto; font-size: .68rem; font-weight: 600; color: var(--faint); }
+
+  /* Friendly "start here" welcome + per-section intros */
+  .intro { background: var(--surface); border: 1px solid var(--rule); border-left: 4px solid var(--accent);
+    border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px 24px; margin: 30px 0 4px; }
+  .intro-label { font-size: .68rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent-ink); margin-bottom: 10px; }
+  .intro p { margin: .5em 0; font-size: .96rem; color: var(--body-text); line-height: 1.7; }
+  .intro p:first-child { margin-top: 0; }
+  .intro strong { color: var(--text); }
+  .sec-intro { font-size: .9rem; color: var(--body-soft); line-height: 1.6; margin: -4px 2px 12px; }
+  .sec-intro p { margin: 0; }
+
+  .diagram { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+  .diagram pre.mermaid { margin: 0; text-align: center; background: transparent; }
+  .diagram pre.mermaid svg { max-width: 100%; height: auto; }
+
+  .groupchart { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 16px 20px; display: flex; flex-direction: column; gap: 7px; }
+  .gc-row { display: flex; align-items: center; gap: 12px; }
+  .gc-name { flex: 0 0 220px; font-size: .82rem; font-weight: 600; color: var(--text); text-align: right;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gc-track { flex: 1; background: var(--stone-bg); border-radius: 5px; overflow: hidden; }
+  .gc-bar { height: 22px; background: linear-gradient(90deg, #2dd4bf, var(--accent)); border-radius: 5px;
+    color: #fff; font-size: .72rem; font-weight: 700; font-family: 'JetBrains Mono', monospace;
+    display: flex; align-items: center; justify-content: flex-end; padding-right: 8px; min-width: 24px; }
+  @media (max-width: 560px) { .gc-name { flex-basis: 110px; } }
+
+  .rail { display: flex; gap: 16px; align-items: stretch; overflow-x: auto;
+    scroll-snap-type: x proximity; padding: 4px 2px 18px; margin: 0; list-style: none; }
+  .rail::-webkit-scrollbar { height: 9px; }
+  .rail::-webkit-scrollbar-track { background: var(--line); border-radius: 5px; }
+  .rail::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 5px; }
+  .rail.calc .card { flex: 0 0 460px; width: 460px; }
+  .rail.valid .card { flex: 0 0 460px; width: 460px; }
+  .rail.state .card { flex: 0 0 460px; width: 460px; }
+  .rail.sme .card { flex: 0 0 420px; width: 420px; }
+
+  .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+  .scroll::-webkit-scrollbar { width: 9px; }
+  .scroll::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 5px; }
+
+  .card { scroll-snap-align: start; background: var(--surface); border: 1px solid var(--rule);
+    border-radius: var(--radius); box-shadow: var(--shadow); border-top: 3px solid var(--accent);
+    display: flex; flex-direction: column; overflow: hidden; max-height: 72vh; }
+  .card-top { flex-shrink: 0; padding: 14px 18px 12px; border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, var(--card-top), var(--surface)); font-weight: 700; font-size: .96rem; line-height: 1.35; }
+  .card-top code { font-size: .82em; }
+  .card-body { padding: 13px 18px 16px; font-size: .84rem; }
+  .card-body p { margin: .5em 0; color: var(--body-text); line-height: 1.6; }
+  .card-body p:first-child { margin-top: 0; }
+  .card-body strong { color: var(--text); }
+  .card-body em { color: var(--muted); }
+  .card-body ul, .card-body ol { margin: .5em 0; padding-left: 1.3em; }
+  .card-body li { margin: .28em 0; color: var(--body-text); line-height: 1.55; }
+
+  pre { padding: 11px 13px; margin: 10px 0; }
+  pre code { padding: 0; font-size: .74rem; line-height: 1.5; }
+  code { font-size: .84em; padding: 1px 5px; }
+
+  table { margin: 10px 0; font-size: .78rem; }
+  th, td { padding: 6px 8px; }
+  th { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; }
+  td code { font-size: .92em; }
+
+  footer { color: var(--faint); font-size: .74rem; text-align: center; margin-top: 44px;
+    padding-top: 18px; border-top: 1px solid var(--rule); }
+  @media (max-width: 560px) { .card { flex-basis: 86vw !important; width: 86vw !important; } }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f19; --surface: #141a27; --text: #e6e9ef; --muted: #98a2b3;
+      /* #6c7689 reads as 3.80:1 on --surface, under AA for the small text
+         that carries it. */
+      --faint: #7d8798; --rule: #232b3a; --line: #1b2230;
+      --stone-bg: #1b2230; --shadow: 0 1px 2px rgba(0,0,0,.4);
+      --shadow-lg: 0 8px 26px rgba(0,0,0,.55);
+      --body-text: #c3c9d5; --body-soft: #a6aebd; --thumb: #2a3346;
+      /* A step lighter than the page, so a code block still reads as raised. */
+      --code-bg: #161d2c;
+      --accent-soft: #1d2a44; --card-top: var(--surface);
+    }
+    /* Derived where the browser can, so the tint follows whichever renderer set
+       --accent. The @supports guard is what preserves the flat value above: a
+       custom property holding an unsupported color-mix is accepted at parse
+       time and only fails in the property that USES it, where MDN says "the
+       initial or inherited value of the property is used" -- the earlier flat
+       declaration does not come back. color-mix has been Baseline "widely
+       available" since May 2023. */
+    @supports (color: color-mix(in srgb, red 50%, blue)) {
+      :root { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+    }
+  }
+</style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <span class="eyebrow">Business rules</span>
+      <h1>toy_repo</h1>
+      <p class="sub">Three rules decide price, shipping and status.</p>
+    </div>
+  </header>
+  <main>
+
+    <div class="sec-head">
+      <span class="sec-n">01</span>
+      <div class="sec-label">Calculations</div>
+      <div class="sec-note">formulas, rates and thresholds, each cited to its lines</div>
+      <div class="scroll-hint">swipe &rarr;</div>
+    </div>
+    <div class="sec-intro"><p>How the price is computed.</p>
+</div>
+    <ul class="rail calc">
+      <li class="card">
+        <div class="card-top">RULE-001 · Volume discount &lt;script&gt;alert(1)&lt;/script&gt;</div>
+        <div class="scroll"><div class="card-body"><p><strong>Source:</strong> <code>billing/price.py:2-3</code> · <strong>Priority:</strong> P0 · <strong>Confidence:</strong> Medium</p>
+<p>Orders over 100 get ten percent off.</p>
+<p>Given an order<br />
+When its total is over 100<br />
+Then the price is 90 percent of the total</p>
+<p><strong>Parameters:</strong> threshold 100; discount 10 percent</p>
+<pre><code>if order.total &gt; 100:
+return order.total * 0.9
+</code></pre>
+</div></div>
+      </li>
+    </ul>
+    <div class="sec-head">
+      <span class="sec-n">02</span>
+      <div class="sec-label">Validations and eligibility</div>
+      <div class="sec-note">what is checked, and what a pass or a fail does</div>
+      <div class="scroll-hint">swipe &rarr;</div>
+    </div>
+    <ul class="rail valid">
+      <li class="card">
+        <div class="card-top">RULE-002 · Only paid orders ship</div>
+        <div class="scroll"><div class="card-body"><p><strong>Source:</strong> <code>orders/ship.py:2-3</code> · <strong>Priority:</strong> P0 · <strong>Confidence:</strong> High</p>
+<p>An unpaid order cannot ship.</p>
+<p>Given an order<br />
+When it is not paid<br />
+Then shipping is refused</p>
+<pre><code>if order.status != 'paid':
+    raise ValueError('unpaid')
+</code></pre>
+</div></div>
+      </li>
+    </ul>
+    <div class="sec-head">
+      <span class="sec-n">03</span>
+      <div class="sec-label">State and lifecycle</div>
+      <div class="sec-note">the states, the transitions and what fires on each</div>
+      <div class="scroll-hint">swipe &rarr;</div>
+    </div>
+    <ul class="rail state">
+      <li class="card">
+        <div class="card-top">RULE-003 · Shipping marks the order shipped</div>
+        <div class="scroll"><div class="card-body"><p><strong>Source:</strong> <code>orders/ship.py:4-5</code> · <strong>Priority:</strong> P1 · <strong>Confidence:</strong> Low</p>
+<p>A shipped order is marked shipped.</p>
+<p>Given a paid order<br />
+When it ships<br />
+Then its status becomes shipped</p>
+<p><strong>Suspected defect:</strong> The status is set before any carrier confirms.</p>
+<pre><code>order.status = 'shipped'
+note = f'```{order.id}'
+</code></pre>
+</div></div>
+      </li>
+    </ul>
+    <div class="sec-head">
+      <span class="sec-n">04</span>
+      <div class="sec-label">Needs a subject-matter expert</div>
+      <div class="sec-note">every rule below High confidence, with its question</div>
+      <div class="scroll-hint">swipe &rarr;</div>
+    </div>
+    <ul class="rail sme">
+      <li class="card">
+        <div class="card-top">RULE-001 · Volume discount &lt;script&gt;alert(1)&lt;/script&gt;</div>
+        <div class="scroll"><div class="card-body"><p><code>billing/price.py:2-3</code> · Medium confidence</p>
+<p>Is an order of exactly 100 meant to get the discount? &lt;img src=x onerror=alert(1)&gt;</p>
+</div></div>
+      </li>
+      <li class="card">
+        <div class="card-top">RULE-003 · Shipping marks the order shipped</div>
+        <div class="scroll"><div class="card-body"><p><code>orders/ship.py:4-5</code> · Low confidence</p>
+<p>Should the status wait for the carrier?</p>
+</div></div>
+      </li>
+    </ul>
+    <footer>3 rules from 2 source files, each cited to lines crawl found in the file itself.1 candidate rule was dropped (1 quote not found in the file).</footer>
+  </main>
+</body>
+</html>

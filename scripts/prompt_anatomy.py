@@ -29,7 +29,7 @@ from crawl.core import fill, house_style, read_prompt
 from crawl.core.call_llm import CACHE_BREAKPOINT
 
 ANALYSES = ["tour", "backend", "architecture", "interfaces", "schema",
-            "git_history", "product_intent"]
+            "git_history", "product_intent", "rules"]
 
 # slot -> where its value comes from.
 #   "crawl" : text this analysis's crawl step assembled; scales with the repo
@@ -94,6 +94,10 @@ SLOTS = {
     "competitive-positioning.md": {"codebase": "crawl"},
     "surprises-and-absences.md":  {"codebase": "crawl"},
   },
+  "rules": {
+    "extract-rules.md": {"codebase": "crawl", "lens_name": "small", "lens_brief": "small",
+                         "category": "small", "max_rules": "small"},
+  },
 }
 
 # How many times each prompt is sent in one complete run.
@@ -113,10 +117,11 @@ FIRES = {
                   "graveyard-entry.md": "once per grave, at most max_graves"},
   "product_intent": {"pain-scene.md": "1", "variant-sentence.md": "1",
                      "competitive-positioning.md": "1", "surprises-and-absences.md": "1"},
+  "rules": {"extract-rules.md": "3 (one per lens)"},
 }
 
 # Analyses ending with the shared OverviewNode (crawl/core/nodes.py).
-HAS_OVERVIEW = {"backend", "architecture", "interfaces", "schema", "git_history"}
+HAS_OVERVIEW = {"backend", "architecture", "interfaces", "schema", "git_history", "rules"}
 
 
 class CrawlArgs:

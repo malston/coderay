@@ -1,6 +1,6 @@
-# The seven analyses
+# The eight analyses
 
-Seven analyses, each implemented as a [PocketFlow](https://github.com/The-Pocket/PocketFlow) workflow:
+Eight analyses, each implemented as a [PocketFlow](https://github.com/The-Pocket/PocketFlow) workflow:
 
 ## Which analysis do I want?
 
@@ -22,8 +22,9 @@ So: to learn how a service is put together inside, run the tour with the style t
 | What the database tables say about the business, and how they got that way           | `crawl schema`                                  |
 | How the product changed over time, and which features were built and removed         | `crawl git-history`                             |
 | What problem the product solves, for whom, and against what                          | `crawl product-intent`                          |
+| Which business rules the code enforces, cited to the lines that implement them       | `crawl rules`                                   |
 
-The tour styles all read the same selected source files; they differ in who the chapters are written for. The six dedicated analyses each read a different part of the repository, and most stop before spending an LLM call when that part is not there.
+The tour styles all read the same selected source files; they differ in who the chapters are written for. The seven dedicated analyses each read a different part of the repository, and most stop before spending an LLM call when that part is not there.
 
 ## Tour
 
@@ -128,6 +129,16 @@ A five-stage pipeline ([FetchRepo](../src/crawl/analyses/product_intent/nodes.py
 - `--include` and `--exclude` take `.gitignore`-style patterns to narrow the crawl. The crawl keeps whole files until a fixed budget is spent and says how many it dropped.
 - Ships its own renderer, like git-history. Text-only: the port source's generated illustration is not included.
 - [`skill/PRODUCT-INTENT.md`](../skill/PRODUCT-INTENT.md) -- the analysis packaged as an agent skill.
+
+## Rules
+
+A five-stage pipeline ([FetchCode](../src/crawl/analyses/rules/nodes.py), three [ExtractRules](../src/crawl/analyses/rules/nodes.py) lens passes, [VerifyRules](../src/crawl/analyses/rules/nodes.py), then the shared overview) that mines the business rules out of the code into Given/When/Then cards:
+
+- Reads programming-language source only, tests left out, whole files under `--codebase-budget`. `--include` and `--exclude` aim it at the domain modules.
+- Asks three times over the same cached bundle, once per lens: calculations; validations and eligibility; state and lifecycle.
+- Every rule names its file and quotes the lines it rests on. Crawl searches the file for that quote and computes `file:line` itself, so a citation is never the model's own number. A rule whose file was not sent or whose quote is not in it is dropped, and the report counts how many and why. No extra model call verifies anything.
+- Each card carries a priority (P0 for money, regulation, data integrity or the system's central decision), a confidence, any parameters and edge cases, and a suspected defect where the code looks wrong. Every rule below High confidence is listed again with the question a subject-matter expert would need to answer.
+- Modeled on the code-modernization plugin's extract-rules workflow, which uses a referee agent per rule; crawl replaces those with the quote check.
 
 ## Interactive deep-dives
 

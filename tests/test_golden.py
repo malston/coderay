@@ -25,7 +25,7 @@ DIAGRAM_KEY = {"backend": "pipeline_diagram", "architecture": "arch_diagram",
 # than markdown blobs and carry no top-level diagram key, so they join the
 # byte-for-byte checks but not the diagram-payload ones; each has its own
 # payload guard and live escape test below.
-GOLDEN_ANALYSES = sorted(DIAGRAM_KEY) + ["git-history", "product-intent"]
+GOLDEN_ANALYSES = sorted(DIAGRAM_KEY) + ["git-history", "product-intent", "rules"]
 DIAGRAM_ANALYSES = sorted(DIAGRAM_KEY)
 
 @pytest.mark.parametrize("name", GOLDEN_ANALYSES)
@@ -249,3 +249,16 @@ def test_regen_golden_reproduces_the_committed_fixtures(name, tmp_path):
     regen.regenerate(name, tmp_path / name)
     for fixture in ("index.html", "index.md"):
         assert (tmp_path / name / fixture).read_bytes() == (GOLDEN / name / fixture).read_bytes()
+
+
+def test_the_rules_fixture_carries_model_markup_and_renders_it_inert():
+    """coderay-ful.1. Rule names, questions and quotes are model output over
+    repository text; the fixture holds a script tag, an img beacon and a quote
+    full of backticks, and none may come out live."""
+    d = GOLDEN / "rules"
+    shared = json.loads((d / "shared.json").read_text(encoding="utf-8"))
+    assert "<script>alert(1)</script>" in json.dumps(shared), "the fixture lost its payload"
+    page = render.render_html(ANALYSES["rules"], "toy_repo", shared)
+    assert "<script>alert(1)</script>" not in page and "<img src=x" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert "````" in render.render_markdown(ANALYSES["rules"], "toy_repo", shared)

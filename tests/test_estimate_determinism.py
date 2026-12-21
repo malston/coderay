@@ -91,6 +91,7 @@ MUST_HOLD_MANY = {
     "backend": ("matched as route", "matched as handler", "files in the bundle"),
     "interfaces": ("surface files read",),
     "product-intent": ("files in the bundle",),
+    "rules": ("source files in the bundle",),
     "schema": ("migrations found",),
     "tour": ("read into the selection pass",),
     "git-history": ("commits",),
