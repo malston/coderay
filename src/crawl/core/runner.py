@@ -134,6 +134,27 @@ def write_report(analysis, name, shared, out_dir):
 STOPPED_MANIFEST = "manifest.stopped.json"
 
 
+def flag_instructions(repo_path, described):
+    """`described` (an analysis's sent() record) with `instruction_shaped`
+    added when the files it lists hold lines that read like instructions
+    aimed at an AI, and the note printed; unchanged otherwise (coderay-ful.2).
+    Every path that writes a manifest goes through this."""
+    from . import injection
+    if "files" not in described:
+        return {**described, "instruction_scan": injection.NOT_SCANNED}
+    # The tour also sends the head of every file it previewed for selection.
+    rels = [*described["files"], *described.get("previewed_files", [])]
+    try:
+        hits = injection.scan(repo_path, rels)
+    except Exception as e:  # advice only: a failure must not fail a run that succeeded (PR review)
+        print(f"crawl: could not scan for instruction-shaped text: {e}", file=sys.stderr)
+        return {**described, "instruction_scan": f"failed: {printable(str(e), 200)}"}
+    if not hits:
+        return described
+    print(f"  NOTE: {injection.note(hits)}", flush=True)
+    return {**described, "instruction_shaped": injection.records(hits)}
+
+
 def write_manifest(analysis_name, repo_name, described, out_dir, usage, filename="manifest.json"):
     """Write manifest.json beside the report: which repo content the prompts
     carried, as the analysis's own sent(shared) describes it (`described`:
@@ -287,7 +308,9 @@ def _record_a_paid_stop(analysis, name, shared, out_dir, usage, wall_start):
     if not usage:
         return
     try:
-        write_manifest(analysis.NAME, name, {**analysis.sent(shared), "stopped_early": True},
+        write_manifest(analysis.NAME, name,
+                       {**flag_instructions(shared["repo_path"], analysis.sent(shared)),
+                        "stopped_early": True},
                        out_dir, usage, filename=STOPPED_MANIFEST)
     except Exception as e:
         print(f"manifest.json could not be written for the stopped run: {e}", file=sys.stderr)
@@ -320,7 +343,8 @@ def run_analysis(analysis, args):
         with env_defaults(getattr(analysis, "ENV_DEFAULTS", {})):
             analysis.build_flow().run(shared)
         write_report(analysis, name, shared, out_dir)
-        write_manifest(analysis.NAME, name, analysis.sent(shared), out_dir, get_usage()[first_call:])
+        write_manifest(analysis.NAME, name, flag_instructions(args.repo_path, analysis.sent(shared)),
+                       out_dir, get_usage()[first_call:])
 
     try:
         keeping_results(run_and_report, shared, out_dir, dump)

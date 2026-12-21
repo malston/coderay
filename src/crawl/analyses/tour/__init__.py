@@ -9,7 +9,7 @@ from crawl.core import (Counts, ensure_priced, get_usage, open_prompt_log,
 from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, printable, unmatched_notes)
-from crawl.core.runner import (append_run_log, format_session_summary,
+from crawl.core.runner import (append_run_log, flag_instructions, format_session_summary,
                                 keeping_results, open_run_log,
                                 report_redactions, require_directory, run_flow,
                                 run_state_writer, write_manifest)
@@ -255,7 +255,7 @@ def run(args) -> None:
             chapters, name, args.instructions, shared["summary"], mermaid,
             shared["selected_files"], shared["selection_reasoning"], out, generated_at,
         )
-        write_manifest(NAME, name, sent(shared), out, get_usage())
+        write_manifest(NAME, name, flag_instructions(args.repo_path, sent(shared)), out, get_usage())
 
     # shared holds every paid result by now; a failed write, or an interrupt,
     # keeps it as a failed node would.
