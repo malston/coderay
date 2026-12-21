@@ -145,7 +145,7 @@ model answered earlier.
 The numbers come from `~/code/uigen`, a small Next.js application with a Prisma
 schema, at a 650,000-character budget. `git-history` alone is measured against
 `~/code/coderay`, because uigen is not a git checkout. Measured
-2026-09-12 against commit `100de1f`. The shell figures move whenever a template
+2026-12-21 against commit `e1c4d58`. The shell figures move whenever a template
 is edited; reproduce them with the scripts named at the end.
 
 ## tour
@@ -157,9 +157,9 @@ The files the model picks become the bundle that the other three prompts carry.
 | template                   | shell | house | crawled           | per call | fires            |
 | -------------------------- | ----- | ----- | ----------------- | -------- | ---------------- |
 | `select-files.md`          | 1,738 | no    | 44,543 (manifest) | 46,281   | 1                |
-| `identify-abstractions.md` | 1,465 | no    | bundle            | see note | 1                |
-| `analyze-relationships.md` | 680   | no    | bundle            | see note | 1                |
-| `write-chapter.md`         | 3,288 | yes   | bundle            | see note | once per chapter |
+| `identify-abstractions.md` | 1,603 | no    | bundle            | see note | 1                |
+| `analyze-relationships.md` | 740   | no    | bundle            | see note | 1                |
+| `write-chapter.md`         | 3,310 | yes   | bundle            | see note | once per chapter |
 
 Note: the text tour's crawl assembles is the manifest, 44,543 characters here.
 It is not the bundle.
@@ -195,9 +195,10 @@ Every prompt an analysis sends over one bundle therefore shares one prefix, and
 the provider caches it on the first call and reads it back on the rest: in
 tour, `identify-abstractions.md`, `analyze-relationships.md` and every chapter
 read the same entry. The same holds in backend, architecture, interfaces,
-schema and product-intent. So the later calls cost less than the raw character
-count suggests (agent-projects-p24x). The shell figures in these tables
-predate that change and leave out the boundary, about 265 characters a call.
+schema, product-intent and rules. So the later calls cost less than the raw
+character count suggests (agent-projects-p24x). The shell figures in these
+tables include that boundary, 265 characters a call, for every prompt that
+carries a bundle.
 
 ## backend
 
@@ -207,9 +208,9 @@ All three prompts carry the same bundle.
 
 | template        | shell | house      | crawled | per call | fires |
 | --------------- | ----- | ---------- | ------- | -------- | ----- |
-| `pipeline.md`   | 5,501 | yes        | 5,988   | 11,489   | 1     |
-| `layer-code.md` | 4,931 | yes        | 5,988   | 10,919   | 1     |
-| `trace.md`      | 5,605 | yes        | 5,988   | 11,593   | 1     |
+| `pipeline.md`   | 5,797 | yes        | 5,988   | 11,785   | 1     |
+| `layer-code.md` | 5,227 | yes        | 5,988   | 11,215   | 1     |
+| `trace.md`      | 5,901 | yes        | 5,988   | 11,889   | 1     |
 | shared overview | 3,351 | voice only | 0       | 3,351    | 1     |
 
 ## architecture
@@ -221,9 +222,9 @@ list is reused by the two after it, so all three name the same graph.
 
 | template           | shell | house      | crawled              | per call   | fires |
 | ------------------ | ----- | ---------- | -------------------- | ---------- | ----- |
-| `inventory.md`     | 5,929 | yes        | 1,575                | 7,504      | 1     |
-| `tech-stack.md`    | 5,291 | yes        | 1,575 plus inventory | 6,866 plus | 1     |
-| `trace-request.md` | 5,177 | yes        | 1,575 plus inventory | 6,752 plus | 1     |
+| `inventory.md`     | 6,224 | yes        | 1,575                | 7,799      | 1     |
+| `tech-stack.md`    | 5,587 | yes        | 1,575 plus inventory | 7,162 plus | 1     |
+| `trace-request.md` | 5,473 | yes        | 1,575 plus inventory | 7,048 plus | 1     |
 | shared overview    | 3,351 | voice only | 0                    | 3,351      | 1     |
 
 ## interfaces
@@ -235,10 +236,10 @@ uses `_PICK_PROMPT`, a string constant in `nodes.py` rather than a file on disk.
 
 | template                | shell | house      | crawled                   | per call   | fires |
 | ----------------------- | ----- | ---------- | ------------------------- | ---------- | ----- |
-| `api-menu.md`           | 5,426 | yes        | 2,837                     | 8,263      | 1     |
-| `trace-action.md`       | 5,348 | yes        | 2,837                     | 8,185      | 1     |
-| `_PICK_PROMPT` (inline) | 602   | no         | 2,837 plus menu           | 3,439 plus | 1     |
-| `endpoint-sequence.md`  | 6,155 | yes        | 2,837 plus handler source | 8,992 plus | 1     |
+| `api-menu.md`           | 5,722 | yes        | 2,837                     | 8,559      | 1     |
+| `trace-action.md`       | 5,644 | yes        | 2,837                     | 8,481      | 1     |
+| `_PICK_PROMPT` (inline) | 887   | no         | 2,837 plus menu           | 3,724 plus | 1     |
+| `endpoint-sequence.md`  | 6,647 | yes        | 2,837 plus handler source | 9,484 plus | 1     |
 | shared overview         | 3,351 | voice only | 0                         | 3,351      | 1     |
 
 `endpoint-sequence.md` carries the route text as `{routes}`, truncated to `ROUTES_CAP`,
@@ -254,10 +255,10 @@ migration directory with the most timestamped entries.
 
 | template             | shell | house      | crawled     | per call | fires             |
 | -------------------- | ----- | ---------- | ----------- | -------- | ----------------- |
-| `schema-tour.md`     | 5,581 | yes        | 797         | 6,378    | 1                 |
-| `trace-flows.md`     | 5,098 | yes        | 797         | 5,895    | 1                 |
-| `table-deep-dive.md` | 4,629 | yes        | 797         | 5,426    | once per 4 tables |
-| `migration-acts.md`  | 5,158 | yes        | 104 (names) | 5,262    | 0 or 1            |
+| `schema-tour.md`     | 5,877 | yes        | 797         | 6,674    | 1                 |
+| `trace-flows.md`     | 5,589 | yes        | 797         | 6,386    | 1                 |
+| `table-deep-dive.md` | 5,120 | yes        | 797         | 5,917    | once per 4 tables |
+| `migration-acts.md`  | 5,353 | yes        | 104 (names) | 5,457    | 0 or 1            |
 | shared overview      | 3,351 | voice only | 0           | 3,351    | 1                 |
 
 Two things here catch out anyone estimating cost.
@@ -277,13 +278,13 @@ Five nodes. This is the analysis that reads commits rather than files, and the
 one whose crawl assembles no text at all: its crawl step returns a commit
 record, and the prompt text is assembled downstream in `NameEras.prep` and
 `ProfileEras.prep`, with diffs fetched later still. Measured against
-`~/code/coderay`: 347 commits, 9 bulk additions, and 3 bulk deletions.
+`~/code/coderay`: 642 commits, 11 bulk additions, and 4 bulk deletions.
 
 | template             | shell | house      | crawled           | per call | fires                                |
 | -------------------- | ----- | ---------- | ----------------- | -------- | ------------------------------------ |
-| `name-eras.md`       | 3,827 | no         | 4,352 (summaries) | 8,179    | 1                                    |
-| `profile-era.md`     | 3,417 | no         | 47,982 at most    | 51,399   | once per era                         |
-| `graveyard-entry.md` | 6,031 | yes        | 12,000            | 18,031   | once per grave, at most `max_graves` |
+| `name-eras.md`       | 4,041 | no         | 5,293 (summaries) | 9,334    | 1                                    |
+| `profile-era.md`     | 3,612 | no         | 52,870 at most    | 56,482   | once per era                         |
+| `graveyard-entry.md` | 6,226 | yes        | 12,000            | 18,226   | once per grave, at most `max_graves` |
 | shared overview      | 3,351 | voice only | 0                 | 3,351    | 1                                    |
 
 `name-eras.md` carries four summaries built from the whole log: a commit
@@ -294,8 +295,9 @@ rather than rebuilding its logic.
 
 `profile-era.md` is the largest single prompt in the codebase. Each call carries
 one era's commit stream, sampled down to `PROFILE_MAX_COMMITS`, which is 400,
-plus five landmark diffs, each capped at `PROFILE_DIFF_CHARS`, which is 2,500. The 47,982 above is an upper bound: it sizes a single era
-holding the entire 347-commit history, and a real era holds a slice of it. The
+plus five landmark diffs, each capped at `PROFILE_DIFF_CHARS`, which is 2,500. The 52,870 above is an upper bound: it sizes a single era
+holding the entire 642-commit history, and a real era holds a slice of it. (The
+sampler returned 401 commits there, one over its cap: agent-projects-4sl3.) The
 number of eras is the previous node's LLM answer, so neither the era count nor
 any single era's true size can be known before the run.
 
@@ -312,18 +314,18 @@ the house style block.
 
 | template                     | shell | house | crawled | per call | fires |
 | ---------------------------- | ----- | ----- | ------- | -------- | ----- |
-| `pain-scene.md`              | 1,571 | no    | 557,285 | 558,856  | 1     |
-| `variant-sentence.md`        | 1,856 | no    | 557,285 | 559,141  | 1     |
-| `competitive-positioning.md` | 4,628 | no    | 557,285 | 561,913  | 1     |
-| `surprises-and-absences.md`  | 3,246 | no    | 557,285 | 560,531  | 1     |
+| `pain-scene.md`              | 1,823 | no    | 557,285 | 559,108  | 1     |
+| `variant-sentence.md`        | 2,108 | no    | 557,285 | 559,393  | 1     |
+| `competitive-positioning.md` | 4,880 | no    | 557,285 | 562,165  | 1     |
+| `surprises-and-absences.md`  | 3,498 | no    | 557,285 | 560,783  | 1     |
 
 This analysis has no shared overview node.
 
 uigen is small enough to fit the budget whole. A larger target shows what the
-budget does: the same crawl against `~/code/coderay` keeps 133 files, drops 309,
-and assembles 649,913 characters against the 650,000 cap. This crawler is also
-the only one that counts files it could not decode, reported separately from the
-ones a budget dropped.
+budget does: the same crawl against `~/code/coderay` keeps 57 files, drops 72,
+and assembles 649,954 characters against the 650,000 cap. This crawler and
+`rules` count files they could not decode, reported separately from the ones a
+budget dropped.
 
 ## rules
 
@@ -332,9 +334,13 @@ lens (calculations; validations and eligibility; state and lifecycle), each
 after the same bundle of source files, so on Anthropic the second and third
 calls read the bundle back from the cache. The template asks for a parsed YAML
 reply, so it carries no house style block. VerifyRules makes no call, and the
-shared overview node runs last. The measured table is pending
-agent-projects-xk7k, which `scripts/prompt_anatomy.py` needs before it can
-size any bundled analysis again.
+shared overview node runs last. On uigen the crawl bundles 49 source files,
+dropping none, and assembles 140,227 characters.
+
+| template           | shell | house      | crawled | per call | fires            |
+| ------------------ | ----- | ---------- | ------- | -------- | ---------------- |
+| `extract-rules.md` | 2,907 | no         | 140,227 | 143,134  | 3 (one per lens) |
+| shared overview    | 3,351 | voice only | 0       | 3,351    | 1                |
 
 ## Five things to know before you estimate cost
 
@@ -343,12 +349,13 @@ bundle four times. Backend sends its bundle three times. Schema sends the schema
 text twice plus once per deep-dive batch. Total input for a run is the bundle
 size times the number of prompts that carry it.
 
-The house style block is not on every prompt. Nine of twenty-four templates
-are own-voice: all four of product-intent's, three of tour's, and two of
-git-history's. Adding a flat 2,755 characters per call overstates those nine.
+The house style block is not on every prompt. Ten of twenty-five templates
+are own-voice: all four of product-intent's, three of tour's, two of
+git-history's, and rules' one. Adding a flat 2,755 characters per call
+overstates those ten.
 
 On a small repository the template dominates. The schema analysis on uigen
-sends 797 characters of actual schema inside a 5,581-character prompt. The ratio
+sends 797 characters of actual schema inside a 5,877-character prompt. The ratio
 inverts completely on a large repository, which is why a per-call estimate
 has to keep the two parts separate.
 
