@@ -61,6 +61,27 @@ def _candidates(specifier, importer_path, selected_files):
     return out if len(out) <= 1 else []
 
 
+
+# For crawl.outbound, the other ways a module names another: CommonJS
+# require(), a dynamic import(), and a re-export (coderay-ful.3).
+_SPECIFIER_QUERY_SRC = _IMPORT_QUERY_SRC + """
+(call_expression
+  function: (identifier) @fn
+  arguments: (arguments (string (string_fragment) @specifier))
+  (#eq? @fn "require"))
+(call_expression
+  function: (import)
+  arguments: (arguments (string (string_fragment) @specifier)))
+(export_statement
+  source: (string (string_fragment) @specifier))
+"""
+
+
+def specifiers(path, text):
+    """Every import source the file names, as written (crawl.outbound)."""
+    return capture_texts(_language_for(path), _SPECIFIER_QUERY_SRC, text, "specifier")
+
+
 def imports(path, text, selected_files, root=None):
     # `root` is the repo root, for extractors that read a manifest; unused here.
     targets = []
