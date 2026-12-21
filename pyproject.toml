@@ -41,7 +41,7 @@ package-dir = {"" = "src"}
 packages = [
     "crawl", "crawl.core", "crawl.analyses", "crawl.analyses.architecture",
     "crawl.analyses.backend", "crawl.analyses.git_history",
-    "crawl.analyses.product_intent",
+    "crawl.analyses.product_intent", "crawl.analyses.rules",
     "crawl.analyses.interfaces", "crawl.analyses.schema",
     "crawl.analyses.tour",
     "crawl.analyses.tour.graph", "crawl.analyses.tour.graph.languages",
@@ -56,6 +56,7 @@ packages = [
 "crawl.analyses.schema" = ["prompts/*.md"]
 "crawl.analyses.git_history" = ["prompts/*.md"]
 "crawl.analyses.product_intent" = ["prompts/*.md"]
+"crawl.analyses.rules" = ["prompts/*.md"]
 
 [tool.pytest.ini_options]
 # This checkout's own source, ahead of wherever the editable install points:

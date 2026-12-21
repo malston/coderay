@@ -1,0 +1,80 @@
+{
+  "repo_path": "/tmp/toy_repo",
+  "bundle_files": [
+    "billing/price.py",
+    "orders/ship.py"
+  ],
+  "rules": [
+    {
+      "name": "Volume discount <script>alert(1)</script>",
+      "category": "calculation",
+      "priority": "P0",
+      "file": "billing/price.py",
+      "quote": "if order.total > 100:\nreturn order.total * 0.9",
+      "plain_english": "Orders over 100 get ten percent off.",
+      "given": "an order",
+      "when": "its total is over 100",
+      "then": "the price is 90 percent of the total",
+      "parameters": "threshold 100; discount 10 percent",
+      "confidence": "Medium",
+      "sme_question": "Is an order of exactly 100 meant to get the discount? <img src=x onerror=alert(1)>",
+      "lines": [
+        2,
+        3
+      ],
+      "citation": "billing/price.py:2-3",
+      "id": "RULE-001"
+    },
+    {
+      "name": "Only paid orders ship",
+      "category": "validation",
+      "priority": "P0",
+      "file": "orders/ship.py",
+      "quote": "if order.status != 'paid':\n    raise ValueError('unpaid')",
+      "plain_english": "An unpaid order cannot ship.",
+      "given": "an order",
+      "when": "it is not paid",
+      "then": "shipping is refused",
+      "confidence": "High",
+      "lines": [
+        2,
+        3
+      ],
+      "citation": "orders/ship.py:2-3",
+      "id": "RULE-002"
+    },
+    {
+      "name": "Shipping marks the order shipped",
+      "category": "lifecycle",
+      "priority": "P1",
+      "file": "orders/ship.py",
+      "quote": "order.status = 'shipped'\nnote = f'```{order.id}'",
+      "plain_english": "A shipped order is marked shipped.",
+      "given": "a paid order",
+      "when": "it ships",
+      "then": "its status becomes shipped",
+      "suspected_defect": "The status is set before any carrier confirms.",
+      "confidence": "Low",
+      "sme_question": "Should the status wait for the carrier?",
+      "lines": [
+        4,
+        5
+      ],
+      "citation": "orders/ship.py:4-5",
+      "id": "RULE-003"
+    }
+  ],
+  "rules_dropped": {
+    "quote not found in the file": 1
+  },
+  "sme_md": "### RULE-001 \u00b7 Volume discount <script>alert(1)</script>\n`billing/price.py:2-3` \u00b7 Medium confidence\n\nIs an order of exactly 100 meant to get the discount? <img src=x onerror=alert(1)>\n\n### RULE-003 \u00b7 Shipping marks the order shipped\n`orders/ship.py:4-5` \u00b7 Low confidence\n\nShould the status wait for the carrier?",
+  "overview": {
+    "welcome": "Three rules decide price, shipping and status.",
+    "intros": {
+      "Calculations": "How the price is computed."
+    }
+  },
+  "calculation_md": "### RULE-001 \u00b7 Volume discount <script>alert(1)</script>\n**Source:** `billing/price.py:2-3` \u00b7 **Priority:** P0 \u00b7 **Confidence:** Medium\n\nOrders over 100 get ten percent off.\n\nGiven an order  \nWhen its total is over 100  \nThen the price is 90 percent of the total\n\n**Parameters:** threshold 100; discount 10 percent\n\n```\nif order.total > 100:\nreturn order.total * 0.9\n```",
+  "validation_md": "### RULE-002 \u00b7 Only paid orders ship\n**Source:** `orders/ship.py:2-3` \u00b7 **Priority:** P0 \u00b7 **Confidence:** High\n\nAn unpaid order cannot ship.\n\nGiven an order  \nWhen it is not paid  \nThen shipping is refused\n\n```\nif order.status != 'paid':\n    raise ValueError('unpaid')\n```",
+  "lifecycle_md": "### RULE-003 \u00b7 Shipping marks the order shipped\n**Source:** `orders/ship.py:4-5` \u00b7 **Priority:** P1 \u00b7 **Confidence:** Low\n\nA shipped order is marked shipped.\n\nGiven a paid order  \nWhen it ships  \nThen its status becomes shipped\n\n**Suspected defect:** The status is set before any carrier confirms.\n\n````\norder.status = 'shipped'\nnote = f'```{order.id}'\n````"
+}

@@ -10,7 +10,7 @@ It assumes you have never worked on this codebase.
 ## The short version
 
 Crawl reads a target repository, builds text out of what it finds, drops that
-text into prompt templates, and sends the result to an LLM. Each of the seven
+text into prompt templates, and sends the result to an LLM. Each of the eight
 analyses does this three to five times. The templates are plain Markdown files
 on disk with `{slot}` placeholders in them.
 
@@ -21,16 +21,16 @@ slots replaced by strings.
 
 You need these ten terms to read the tables below.
 
-**Analysis.** One of the seven things crawl can produce from a repository:
-`tour`, `backend`, `architecture`, `interfaces`, `schema`, `git-history`, and
-`product-intent`. Each lives in `src/crawl/analyses/<name>/`. Each is a separate
+**Analysis.** One of the eight things crawl can produce from a repository:
+`tour`, `backend`, `architecture`, `interfaces`, `schema`, `git-history`,
+`product-intent`, and `rules`. Each lives in `src/crawl/analyses/<name>/`. Each is a separate
 pipeline with its own prompts, and they share very little.
 
 **Node.** One step in an analysis. Crawl uses PocketFlow, a small pipeline
 library, so every node has three methods that run in order: `prep(shared)` builds
 the input, `exec(prep_res)` does the work, and `post(shared, prep_res, exec_res)`
 stores the result. A node that talks to an LLM builds its prompt in `prep` and
-sends it in `exec`. Six of the seven analyses wire their nodes in a
+sends it in `exec`. Seven of the eight analyses wire their nodes in a
 `build_flow()`; tour predates that and wires its own in
 `src/crawl/analyses/tour/flow.py`.
 
@@ -85,7 +85,7 @@ both, so the repository is read once (coderay-lfd).
 nothing, it runs the crawl itself; either way there is no LLM call and no
 network. It reports counts, the file lists behind those counts, and up to two
 fixed keys: `included` and `dropped`, both repo-relative paths. A key is absent,
-never zero, where a crawler computes no such quantity. Six of the seven
+never zero, where a crawler computes no such quantity. Seven of the eight
 analyses report both; `git-history` reports neither, for the reason given in its
 section below. It describes a crawl to a human and does nothing else; the
 token estimate reads the crawl result instead. The command
@@ -325,6 +325,17 @@ and assembles 649,913 characters against the 650,000 cap. This crawler is also
 the only one that counts files it could not decode, reported separately from the
 ones a budget dropped.
 
+## rules
+
+Five nodes. One template, `extract-rules.md`, is sent three times, once per
+lens (calculations; validations and eligibility; state and lifecycle), each
+after the same bundle of source files, so on Anthropic the second and third
+calls read the bundle back from the cache. The template asks for a parsed YAML
+reply, so it carries no house style block. VerifyRules makes no call, and the
+shared overview node runs last. The measured table is pending
+agent-projects-xk7k, which `scripts/prompt_anatomy.py` needs before it can
+size any bundled analysis again.
+
 ## Five things to know before you estimate cost
 
 The crawled text is sent more than once. Product-intent sends its whole
@@ -353,7 +364,7 @@ number is unknown until the run happens.
 
 ## The shared overview node
 
-Five of the seven analyses end with `OverviewNode`, in `src/crawl/core/nodes.py`.
+Six of the eight analyses end with `OverviewNode`, in `src/crawl/core/nodes.py`.
 It writes the page's welcome text and a short introduction per section. Its
 prompt is a string constant in `src/crawl/core/overview.py`, not a file under a
 `prompts/` directory: an 1,148-character shell plus the house style block with
@@ -374,7 +385,7 @@ script does not cover them: `_PICK_PROMPT` in `interfaces/nodes.py` and the
 overview prompt in `core/overview.py`. Both are measured by hand above.
 
 ```bash
-uv run python scripts/prompt_anatomy.py <repo_path>                  # all seven
+uv run python scripts/prompt_anatomy.py <repo_path>                  # all eight
 uv run python scripts/prompt_anatomy.py <repo_path> schema backend   # named ones
 uv run python scripts/prompt_anatomy.py <repo_path> schema --dump trace-flows
 ```
@@ -405,7 +416,7 @@ uv run python -m crawl.cli estimate-token-usage <analysis> <repo_path>
 `crawl estimate-token-usage <analysis> <repo>` reports them as tokens and
 dollars. Each analysis builds its own list of prompts in a `prompt_plan(args,
 crawled)` beside its `crawl(args)` and `preview(args, crawled=None)`, and
-`crawl/core/estimate.py` does the arithmetic once for all seven.
+`crawl/core/estimate.py` does the arithmetic once for all eight.
 Every count the model decides is held as a
 constant beside its analysis, pinned by `tests/test_call_bounds.py` to the
 prompt or flag that sets it.
