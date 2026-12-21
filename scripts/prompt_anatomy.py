@@ -26,17 +26,21 @@ import sys
 from pathlib import Path
 
 from crawl.core import fill, house_style, read_prompt
-from crawl.core.call_llm import CACHE_BREAKPOINT
 
 ANALYSES = ["tour", "backend", "architecture", "interfaces", "schema",
             "git_history", "product_intent", "rules"]
 
 # slot -> where its value comes from.
 #   "crawl" : text this analysis's crawl step assembled; scales with the repo
-#   "crawl-capped-N": the same, truncated to N chars by the node that sends it
-#   "bundle": the LLM-picked codebase bundle (tour only); not knowable up front
+#   "joined": the same text, but put BEFORE the template by bundle_first, so
+#             it is not a {slot} in the file (agent-projects-p24x); the name is
+#             the shared key the node reads it from
+#   "joined-capped-N": joined, truncated to N chars by the node that sends it
+#   "bundle": the LLM-picked codebase bundle, joined the same way (tour only);
+#             not knowable up front
 #   "model" : output of an earlier LLM call in the same run
 #   "small" : a number or short label
+# {house_style} and {untrusted_note} are filled by read_prompt, not the node.
 SLOTS = {
   "tour": {
     "select-files.md":          {"manifest": "crawl", "target_count": "small",
@@ -49,33 +53,36 @@ SLOTS = {
                                  "prev_chapters": "model", "chapter_list": "model"},
   },
   "backend": {
-    "pipeline.md":   {"codebase": "crawl"},
-    "layer-code.md": {"codebase": "crawl"},
-    "trace.md":      {"codebase": "crawl"},
+    "pipeline.md":   {"codebase": "joined"},
+    "layer-code.md": {"codebase": "joined"},
+    "trace.md":      {"codebase": "joined"},
   },
   "architecture": {
-    "inventory.md":     {"codebase": "crawl"},
-    "tech-stack.md":    {"codebase": "crawl", "inventory": "model"},
-    "trace-request.md": {"codebase": "crawl", "inventory": "model"},
+    "inventory.md":     {"codebase": "joined"},
+    "tech-stack.md":    {"codebase": "joined", "inventory": "model"},
+    "trace-request.md": {"codebase": "joined", "inventory": "model"},
   },
   "interfaces": {
-    "api-menu.md":          {"routes": "crawl"},
-    "trace-action.md":      {"routes": "crawl", "groups": "model"},
+    "api-menu.md":          {"routes": "joined"},
+    "trace-action.md":      {"routes": "joined", "groups": "model"},
     # handler_source is the files the model picked, read back off disk, or a
     # fallback file; routes is truncated to 60,000 chars in this one prompt.
-    "endpoint-sequence.md": {"routes": "crawl-capped-60000",
+    "endpoint-sequence.md": {"routes": "joined-capped-60000",
                              "handler_source": "model", "flow": "model"},
   },
   "schema": {
-    "schema-tour.md":     {"schema": "crawl"},
-    "trace-flows.md":     {"schema": "crawl", "table_list": "model"},
-    "table-deep-dive.md": {"schema": "crawl", "table_list": "model",
+    "schema-tour.md":     {"schema": "joined"},
+    "trace-flows.md":     {"schema": "joined", "table_list": "model"},
+    "table-deep-dive.md": {"schema": "joined", "table_list": "model",
                            "product_name": "model", "one_liner": "model"},
     "migration-acts.md":  {"migration_names": "crawl"},
   },
   "git_history": {
     "name-eras.md":       {"heatmap_summary": "crawl", "pivots_summary": "crawl",
-                           "additions_summary": "crawl", "deletions_summary": "crawl"},
+                           "additions_summary": "crawl", "deletions_summary": "crawl",
+                           "era_count": "small", "period_unit": "small",
+                           "period_format": "small", "example_start": "small",
+                           "example_end": "small"},
     "profile-era.md":     {"commit_stream": "crawl", "prior_summaries": "model",
                            "era_index": "small", "total_eras": "small",
                            "era_name": "model", "era_start": "model",
@@ -89,13 +96,13 @@ SLOTS = {
                            "era_end": "model", "era_description": "model"},
   },
   "product_intent": {
-    "pain-scene.md":              {"codebase": "crawl"},
-    "variant-sentence.md":        {"codebase": "crawl"},
-    "competitive-positioning.md": {"codebase": "crawl"},
-    "surprises-and-absences.md":  {"codebase": "crawl"},
+    "pain-scene.md":              {"codebase": "joined"},
+    "variant-sentence.md":        {"codebase": "joined"},
+    "competitive-positioning.md": {"codebase": "joined"},
+    "surprises-and-absences.md":  {"codebase": "joined"},
   },
   "rules": {
-    "extract-rules.md": {"codebase": "crawl", "lens_name": "small", "lens_brief": "small",
+    "extract-rules.md": {"codebase": "joined", "lens_name": "small", "lens_brief": "small",
                          "category": "small", "max_rules": "small"},
   },
 }
@@ -136,6 +143,22 @@ class CrawlArgs:
         self.max_graves = 6
 
 
+def _joined(kind):
+    """Whether a slot's text is put before the template by bundle_first
+    rather than filled into it."""
+    return kind in ("joined", "bundle") or kind.startswith("joined-capped-")
+
+
+def _shell(analysis, name, slots):
+    """The template's own characters as sent: its text with read_prompt's
+    blocks filled and its slot placeholders out, plus the boundary
+    bundle_first puts around a joined bundle."""
+    from crawl.core.estimate import bundle_shell_chars
+    raw = read_prompt(prompts_dir(analysis), name)
+    shell = len(raw) - sum(len("{%s}" % s) for s, k in slots.items() if not _joined(k))
+    return shell + (bundle_shell_chars() if any(_joined(k) for k in slots.values()) else 0)
+
+
 def prompts_dir(analysis):
     root = Path(importlib.import_module("crawl").__file__).parent
     return root / "analyses" / analysis / "prompts"
@@ -149,8 +172,9 @@ def check_slots(analysis):
         if not path.exists():
             sys.exit(f"{analysis}/{name}: in SLOTS but not on disk. Update {__file__}.")
         found = set(re.findall(r"\{([a-z_]+)\}", path.read_text(encoding="utf-8")))
-        found.discard("house_style")   # filled by read_prompt, not by the node
-        missing, extra = found - set(known), set(known) - found
+        found -= {"house_style", "untrusted_note"}   # filled by read_prompt, not by the node
+        filled = {slot for slot, kind in known.items() if not _joined(kind)}
+        missing, extra = found - filled, filled - found
         if missing or extra:
             sys.exit(f"{analysis}/{name}: SLOTS is stale. "
                      f"In the template but not in SLOTS: {sorted(missing) or 'none'}. "
@@ -195,10 +219,10 @@ def assembled_chars(analysis, crawled):
 def crawled_chars(analysis, name, slots, preview, crawled, repo_path):
 
     """Characters of repository text this prompt carries, and a caveat if any."""
-    n_crawl = sum(1 for k in slots.values() if k == "crawl")
+    n_crawl = sum(1 for k in slots.values() if k in ("crawl", "joined"))
     if any(k == "bundle" for k in slots.values()):
         return None, "bundle is LLM-picked; no preview can size it"
-    caps = [int(k.rsplit("-", 1)[1]) for k in slots.values() if k.startswith("crawl-capped-")]
+    caps = [int(k.rsplit("-", 1)[1]) for k in slots.values() if k.startswith("joined-capped-")]
     if caps:
         ac = assembled_chars(analysis, crawled)
         carried = min(ac, caps[0]) + n_crawl * ac
@@ -234,7 +258,7 @@ def _git_history_chars(name, log, repo):
         # which drops pure renames before summarizing. Subtract the shell to
         # leave the crawled part.
         from crawl.analyses.git_history.nodes import NameEras
-        prompt, _listed = NameEras().prep(dict(log, repo_path=repo))
+        prompt, *_rest = NameEras().prep(dict(log, repo_path=repo))
         shell = len(read_prompt(prompts_dir("git_history"), name)) - sum(
             len("{%s}" % s) for s in SLOTS["git_history"][name])
         return len(prompt) - shell, "heatmap, pivots, and bulk-change summaries"
@@ -274,14 +298,15 @@ def report(analysis, args):
     print()
     print(f"  {'template':<30}{'shell':>9}{'house':>7}{'crawled':>11}{'per call':>11}  fires")
     for name, slots in SLOTS[analysis].items():
-        raw = read_prompt(prompts_dir(analysis), name)
         on_disk = (prompts_dir(analysis) / name).read_text(encoding="utf-8")
-        shell = len(raw) - sum(len("{%s}" % s) for s in slots)
+        shell = _shell(analysis, name, slots)
         body, caveat = crawled_chars(analysis, name, slots, preview, crawled,
                                      args.repo_path)
         has_hs = "yes" if "{house_style}" in on_disk else "no"
         per = f"{shell + body:,}" if body is not None else "see note"
-        bp = "  [cache breakpoint]" if CACHE_BREAKPOINT in raw else ""
+        # A joined bundle sits before a cache breakpoint, so the calls that
+        # share it read it back from the cache (agent-projects-p24x).
+        bp = "  [cached prefix]" if any(_joined(k) for k in slots.values()) else ""
         print(f"  {name:<30}{shell:>9,}{has_hs:>7}"
               f"{(f'{body:,}' if body is not None else '?'):>11}{per:>11}"
               f"  {FIRES[analysis][name]}{bp}")
@@ -307,20 +332,23 @@ def dump(analysis, which, args):
     for name, slots in SLOTS[analysis].items():
         if which not in name:
             continue
-        values = {}
+        values, joined = {}, None
         for slot, kind in slots.items():
-            if kind.startswith("crawl-capped-"):
-                values[slot] = f"<<{slot}: crawled text, truncated>>"
+            if _joined(kind):
+                joined = f"<<{slot}: {'the LLM-picked codebase bundle' if kind == 'bundle' else 'crawled text'}" + (
+                    ", truncated>>" if kind.startswith("joined-capped-") else ">>")
             elif kind == "model":
-                values[slot] = f"<<filled by an earlier LLM call in the run>>"
-            elif kind == "bundle":
-                values[slot] = "<<the LLM-picked codebase bundle>>"
+                values[slot] = "<<filled by an earlier LLM call in the run>>"
             elif kind == "small":
                 values[slot] = f"<<{slot}>>"
             else:
                 values[slot] = "\n".join(crawled[1]) \
                     if slot == "migration_names" else f"<<{slot}: crawled text>>"
-        print(fill(read_prompt(prompts_dir(analysis), name), **values))
+        task = fill(read_prompt(prompts_dir(analysis), name), **values)
+        if joined:
+            from crawl.core import bundle_first
+            task = bundle_first(joined, task)
+        print(task)
         return
     sys.exit(f"{analysis}: no template matching {which!r}. "
              f"Try one of: {', '.join(SLOTS[analysis])}")
