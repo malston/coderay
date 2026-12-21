@@ -545,3 +545,53 @@ def test_reset_usage_lets_an_unguarded_model_warn_again(monkeypatch):
     monkeypatch.setattr(call_llm, "_usage_log", [])
     call_llm.reset_usage()
     assert call_llm._unguarded_reported == set()
+
+
+# ---- coderay-ful.6 review: a run that stops after a paid call still says so
+
+def _paid_then_stopped(reason="No route/surface text to send."):
+    import importlib
+    llm = importlib.import_module("crawl.core.call_llm")
+
+    class Flow:
+        def run(self, shared):
+            shared["pattern_paths_sent"] = ["api/users.py"]
+            llm._record_usage("anthropic", "m", 1200, 40, 0, 0, 0.0, False)
+            raise SystemExit(reason)
+
+    analysis = _fake_analysis()
+    analysis.build_flow = staticmethod(Flow)
+    analysis.sent = staticmethod(lambda shared: {"files": [], "paths_listed": shared["pattern_paths_sent"]})
+    return analysis
+
+
+def test_a_run_that_stops_after_a_paid_call_writes_the_manifest_and_the_cost(tmp_path, capsys):
+    """The pattern fallback can stop after its call; a stop used to cost
+    nothing, and the runner wrote the manifest and the cost only on success."""
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit, match="No route/surface text"):
+        run_analysis(_paid_then_stopped(), _Args(str(tmp_path), out=str(out)))
+    # Under its own name: beside an earlier run's index.html in a reused
+    # --out, a manifest.json would read as that run's (PR review).
+    assert not (out / "manifest.json").exists()
+    manifest = json.loads((out / "manifest.stopped.json").read_text(encoding="utf-8"))
+    assert manifest["paths_listed"] == ["api/users.py"]
+    assert manifest["stopped_early"] is True
+    assert manifest["llm"] == [{"provider": "anthropic", "model": "m"}]
+    assert "Total cost:" in capsys.readouterr().out
+
+
+def test_a_run_that_stops_before_any_call_still_writes_no_manifest(tmp_path, capsys):
+    out = tmp_path / "out"
+    with pytest.raises(RuntimeError):
+        run_analysis(_failing_analysis(), _Args(str(tmp_path), out=str(out)))
+    assert not (out / "manifest.json").exists()
+    assert "Total cost:" not in capsys.readouterr().out
+
+
+def test_the_next_run_clears_a_stopped_manifest(tmp_path):
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit):
+        run_analysis(_paid_then_stopped(), _Args(str(tmp_path), out=str(out)))
+    run_analysis(_fake_analysis(), _Args(str(tmp_path), out=str(out)))
+    assert not (out / "manifest.stopped.json").exists() and (out / "manifest.json").exists()

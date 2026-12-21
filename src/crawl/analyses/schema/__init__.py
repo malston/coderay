@@ -8,8 +8,9 @@ from crawl.core import Counts, OverviewNode
 from crawl.core.render import Section, Theme, esc, md
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
-from .schema_find import (SCHEMA_BUDGET, TRUNCATION_MARKER, find_migrations,
-                          find_schema)
+from .schema_find import (PROPOSE_EXT, SCHEMA_BUDGET, SKIP_DIRS, TRUNCATION_MARKER,
+                          find_migrations, find_schema)
+from crawl.core import patterns
 from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, cached_prefix_chars, overview_prompt, shell_chars
@@ -82,11 +83,12 @@ def _footer(shared):
             + (f" {cut} schema file{'s' if cut != 1 else ''} {'were' if cut != 1 else 'was'} "
                "cut by the codebase budget." if cut else "")
             + (" The schema was truncated at the codebase budget, so the model read less "
-               "than the whole file." if TRUNCATION_MARKER in shared.get("schema", "") else ""))
+               "than the whole file." if TRUNCATION_MARKER in shared.get("schema", "") else "")
+            + patterns.footer_note(shared))
 
 def _md_preamble(shared):
     one_liner = shared.get("one_liner")
-    return f"_{one_liner}_\n" if one_liner else ""
+    return (f"_{one_liner}_\n" if one_liner else "") + patterns.md_note(shared)
 
 THEME = Theme(
     title_suffix="schema", eyebrow="Schema",
@@ -103,6 +105,7 @@ def add_arguments(parser):
                         help="path to the schema file, relative to the repo "
                              "(overrides autodetect)")
     parser.add_argument("--codebase-budget", **codebase_budget_argument(SCHEMA_BUDGET))
+    parser.add_argument(patterns.FLAG, action="store_true", **patterns.flag_help("a schema"))
 
 def crawl(args):
     """The crawl step, run once and projected two ways by preview and
@@ -111,7 +114,16 @@ def crawl(args):
     to this analysis (coderay-lfd)."""
     schema = find_schema(args.repo_path, args.schema, args.codebase_budget)
     _mig_dir, mig_names, mig_paths = find_migrations(args.repo_path)
-    return schema, mig_names, mig_paths
+    # What a pattern call would list, when a real run would make one: no
+    # model call here, only the walk it would send (coderay-ful.6).
+    pattern_paths = (patterns.walk_paths(args.repo_path, keep_ext=PROPOSE_EXT, skip_dirs=SKIP_DIRS)
+                     if _proposes(args, schema) else None)
+    return schema, mig_names, mig_paths, pattern_paths
+
+
+def _proposes(args, schema):
+    """Whether a real run would ask the model for patterns."""
+    return getattr(args, "propose_patterns", False) and not args.schema and not schema["files"]
 
 
 def preview(args, crawled=None) -> Preview:
@@ -122,7 +134,7 @@ def preview(args, crawled=None) -> Preview:
     find_schema names a file before it reads it, so a --schema path that is
     missing, unreadable or refused comes back named with empty text. Counting the
     name would report a file this command never read."""
-    schema, mig_names, mig_paths = crawl(args) if crawled is None else crawled
+    schema, mig_names, mig_paths, pattern_paths = crawl(args) if crawled is None else crawled
     read = schema["files"] if schema["text"] else []
     notes = []
     if schema["files"] and not schema["text"]:
@@ -140,6 +152,8 @@ def preview(args, crawled=None) -> Preview:
         cut = schema["budget_cut"]
         if significant_drop(len(cut), len(read)):
             notes.append(CONVENTION_NOTE)
+    elif pattern_paths is not None:
+        notes.append(patterns.preview_note(len(pattern_paths)))
     else:
         notes.append(aborts(NO_SCHEMA))
     if mig_names and len(mig_names) < MIGRATION_FLOOR:
@@ -155,13 +169,15 @@ def sent(shared):
     """What left the machine: the schema files read, and the names (not the
     bodies) of the migrations the acts prompt listed; below MIGRATION_FLOOR
     that prompt is never built and none go (coderay-3eu)."""
-    return {"files": shared.get("schema_files", []), "migration_names": shared.get("migrations_sent", [])}
+    return patterns.sent_paths(shared, {"files": shared.get("schema_files", []),
+                                        "migration_names": shared.get("migrations_sent", [])})
 
 
 def init_shared(args):
     return {"repo_path": args.repo_path,
             "schema_override": getattr(args, "schema", None),
             "codebase_budget": args.codebase_budget,
+            "propose_patterns": getattr(args, "propose_patterns", False),
             "redactions": Counts()}
 
 def build_flow():
@@ -193,7 +209,8 @@ def overview_spec(shared):
 
 def sample_text(crawled):
     """The repository text a token count samples."""
-    schema, _migrations, _paths = crawled
+    # Source only, as interfaces' (PR review).
+    schema, _migrations, _paths, _pattern_paths = crawled
     return schema["text"]
 
 
@@ -207,22 +224,29 @@ def prompt_plan(args, crawled):
     but as names, not text, and they are sized separately below."""
     from .nodes import (BATCH_ESTIMATE, MIGRATION_FLOOR, PROMPTS_DIR,
                         TABLE_ESTIMATE, TableDeepDive)
-    schema, migrations, _paths = crawled
+    schema, migrations, _paths, pattern_paths = crawled
     body = len(schema["text"])
     acts = 1 if len(migrations) >= MIGRATION_FLOOR else 0
-    return [
+    first, note = [], ""
+    if pattern_paths:
+        # The model picks the files, so the schema is sized at the most the
+        # budget lets it be: a ceiling, not an expectation (coderay-ful.6).
+        first, body, note = ([patterns.estimate_prompt(pattern_paths)], args.codebase_budget,
+                             patterns.CEILING_NOTE)
+    return first + [
         Prompt("schema-tour.md", shell_chars(PROMPTS_DIR, "schema-tour.md", (), bundled=True),
-               body, (1, 1), cached_chars=cached_prefix_chars(body)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body), note=note),
         Prompt("trace-flows.md",
                shell_chars(PROMPTS_DIR, "trace-flows.md", ("table_list",), bundled=True),
-               body, (1, 1), cached_chars=cached_prefix_chars(body)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body), note=note),
         Prompt("table-deep-dive.md",
                shell_chars(PROMPTS_DIR, "table-deep-dive.md",
                            ("table_list", "product_name", "one_liner"), bundled=True),
                body, (BATCH_ESTIMATE, BATCH_ESTIMATE),
                cached_chars=cached_prefix_chars(body),
                note=f"assumes the {TABLE_ESTIMATE} core tables schema-tour.md asks for, "
-                    f"{TableDeepDive.BATCH} per call; the real count is that pass's answer"),
+                    f"{TableDeepDive.BATCH} per call; the real count is that pass's answer"
+                    + (f"; {note}" if note else "")),
         Prompt("migration-acts.md",
                shell_chars(PROMPTS_DIR, "migration-acts.md", ("migration_names",)),
                sum(len(m) + 1 for m in migrations), (acts, acts)),

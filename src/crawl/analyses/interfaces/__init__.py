@@ -10,7 +10,8 @@ from crawl.core.render import (
     Section, Theme, card, esc, extract_mermaid, md, strip_mermaid)
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
-from .routes_find import DEFAULT_MAX_CHARS, crawl_routes
+from .routes_find import DEFAULT_MAX_CHARS, SKIP_DIRS, crawl_routes
+from crawl.core import patterns
 from crawl.core.drop_advice import CONVENTION_NOTE, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import (Prompt, bundle_shell_chars, cached_prefix_chars,
@@ -157,11 +158,12 @@ def _footer(shared):
     read = len(shared.get("route_files_read", shared.get("route_files", [])))
     of_found = "" if read == found else f" of {found} found"
     return (f"Read from {read} route files{of_found} &middot; "
-            f"{len(shared.get('group_names', []))} feature groups.")
+            f"{len(shared.get('group_names', []))} feature groups."
+            + patterns.footer_note(shared))
 
 def _md_preamble(shared):
     opener = shared.get("opener")
-    return opener.strip() + "\n" if opener else ""
+    return (opener.strip() + "\n" if opener else "") + patterns.md_note(shared)
 
 THEME = Theme(
     title_suffix="interfaces", eyebrow="Interfaces",
@@ -178,11 +180,12 @@ def sent(shared):
     the source files the sequence view read on the model's pick, each once (coderay-3eu)."""
     files = list(shared.get("route_files_read", []))
     files += [f for f in shared.get("sequence_files", []) if f not in files]
-    return {"files": files}
+    return patterns.sent_paths(shared, {"files": files})
 
 
 def init_shared(args):
     return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget,
+            "propose_patterns": getattr(args, "propose_patterns", False),
             "redactions": Counts()}
 
 def build_flow():
@@ -212,12 +215,17 @@ def overview_spec(shared):
 
 def add_arguments(parser) -> None:
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
+    parser.add_argument(patterns.FLAG, action="store_true", **patterns.flag_help("route files"))
 
 def crawl(args):
     """The crawl step, run once and projected two ways by preview and
-    prompt_plan. Returns what crawl_routes returns; the shape stays private to
-    this analysis (coderay-lfd)."""
-    return crawl_routes(args.repo_path, max_chars=args.codebase_budget)
+    prompt_plan. Returns what crawl_routes returns, and the paths a pattern call
+    would list when a real run would make one; the shape stays private to this
+    analysis (coderay-lfd)."""
+    routes, found, read, budget_cut = crawl_routes(args.repo_path, max_chars=args.codebase_budget)
+    pattern_paths = (patterns.walk_paths(args.repo_path, skip_dirs=SKIP_DIRS)
+                     if getattr(args, "propose_patterns", False) and not found else None)
+    return routes, found, read, budget_cut, pattern_paths
 
 
 def preview(args, crawled=None) -> Preview:
@@ -225,7 +233,7 @@ def preview(args, crawled=None) -> Preview:
     convention, and the ones whose text actually reached the bundle. A found file
     is left out when it is empty or would not fit the budget (coderay-q2r.24), and
     is named as well as counted (coderay-05w.4)."""
-    routes, found, read, budget_cut = crawl(args) if crawled is None else crawled
+    routes, found, read, budget_cut, pattern_paths = crawl(args) if crawled is None else crawled
     reached = set(read)
     dropped = [rel for rel in found if rel not in reached]
     notes = []
@@ -233,7 +241,8 @@ def preview(args, crawled=None) -> Preview:
         notes.append(f"{len(dropped)} of {len(found)} surface files "
                      "did not reach the bundle: empty, or past the budget.")
     if not routes.strip():
-        notes.append(aborts(NO_SURFACE))
+        notes.append(aborts(NO_SURFACE) if pattern_paths is None
+                     else patterns.preview_note(len(pattern_paths)))
     elif significant_drop(len(budget_cut), len(read)):
         # Sized from the budget's own cuts, since an empty surface file stays
         # out at any budget (PR #133 review).
@@ -246,7 +255,9 @@ def preview(args, crawled=None) -> Preview:
 
 def sample_text(crawled):
     """The repository text a token count samples."""
-    routes, _found, _read, _budget_cut = crawled
+    # Source only: --count-tokens applies this sample's ratio to source code,
+    # and a pending proposal's path list would skew it (PR review).
+    routes, _found, _read, _budget_cut, _pattern_paths = crawled
     return routes
 
 
@@ -255,26 +266,32 @@ def prompt_plan(args, crawled):
     pick, then the diagram. The diagram prompt also carries the source files the
     pick named, read back off disk, which no pre-flight step can size."""
     from .nodes import PROMPTS_DIR, ROUTES_CAP, _PICK_PROMPT
-    routes, _found, _read, _budget_cut = crawled
+    routes, _found, _read, _budget_cut, pattern_paths = crawled
     body = len(routes)
-    return [
+    first, note = [], ""
+    if pattern_paths:
+        # The model picks the files: sized at the budget, a ceiling (coderay-ful.6).
+        first, body, note = ([patterns.estimate_prompt(pattern_paths)], args.codebase_budget,
+                             patterns.CEILING_NOTE)
+    return first + [
         Prompt("api-menu.md", shell_chars(PROMPTS_DIR, "api-menu.md", (), bundled=True),
-               body, (1, 1), cached_chars=cached_prefix_chars(body)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body), note=note),
         Prompt("trace-action.md",
                shell_chars(PROMPTS_DIR, "trace-action.md", ("groups",), bundled=True),
-               body, (1, 1), cached_chars=cached_prefix_chars(body)),
+               body, (1, 1), cached_chars=cached_prefix_chars(body), note=note),
         Prompt("_PICK_PROMPT (inline)",
                len(_PICK_PROMPT) - len("{menu}") + bundle_shell_chars(), body, (1, 1),
                cached_chars=cached_prefix_chars(body),
                note="the pick prompt also carries ApiMenu's feature menu, which is "
-                    "that pass's own output and is not counted here"),
+                    "that pass's own output and is not counted here" + (f"; {note}" if note else "")),
         Prompt("endpoint-sequence.md",
                shell_chars(PROMPTS_DIR, "endpoint-sequence.md",
                            ("flow", "handler_source"), bundled=True),
                min(body, ROUTES_CAP), (1, 1),
                cached_chars=cached_prefix_chars(min(body, ROUTES_CAP)),
                note="endpoint-sequence.md also carries the handler source the pick "
-                    "names, read back off disk; no pre-flight step can size it"),
+                    "names, read back off disk; no pre-flight step can size it"
+                    + (f"; {note}" if note else "")),
     ] + [overview_prompt()]
 
 

@@ -12,7 +12,8 @@ from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
 from crawl.core.drop_advice import drop_note, significant_drop
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, cached_prefix_chars, overview_prompt, shell_chars
-from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, build_bundle
+from .backend_crawl import DEFAULT_MAX_CHARS, LAYERS, SKIP_DIRS, SRC_EXT, build_bundle
+from crawl.core import patterns
 from .nodes import BuildBundle, Pipeline, LayerCode, Trace, empty_bundle_reason
 
 NAME = "backend"
@@ -59,11 +60,11 @@ def _footer(shared):
             f"&middot; {c.get('database', 0)} models.")
     if pattern_record(shared):
         base += " Counts are for a filtered walk; see manifest.json for the patterns."
-    return base
+    return base + patterns.footer_note(shared)
 
 def _md_preamble(shared):
     endpoint = shared.get("trace_endpoint")
-    return f"_Core endpoint: {endpoint}_\n" if endpoint else ""
+    return (f"_Core endpoint: {endpoint}_\n" if endpoint else "") + patterns.md_note(shared)
 
 THEME = Theme(
     title_suffix="backend", eyebrow="Backend",
@@ -78,7 +79,8 @@ THEME = Theme(
 def sent(shared):
     """What left the machine: the source files whose text reached the bundle
     (coderay-3eu), and the pattern flags that narrowed the walk (coderay-46b.6)."""
-    return {"files": shared.get("bundle_files", []), **pattern_record(shared)}
+    return patterns.sent_paths(shared, {"files": shared.get("bundle_files", []),
+                                        **pattern_record(shared)})
 
 
 def crawl(args):
@@ -86,8 +88,15 @@ def crawl(args):
     prompt_plan. Returns what build_bundle returns; the shape stays private to
     this analysis (coderay-lfd)."""
     include, exclude = pattern_flags(args)
-    return build_bundle(args.repo_path, max_chars=args.codebase_budget,
-                        include=include, exclude=exclude)
+    bundle, stats = build_bundle(args.repo_path, max_chars=args.codebase_budget,
+                                 include=include, exclude=exclude)
+    # The paths a pattern call would list, when a real run would make one: no
+    # model call here (coderay-ful.6).
+    stats["pattern_paths"] = (
+        patterns.walk_paths(args.repo_path, keep_ext=SRC_EXT, skip_dirs=SKIP_DIRS,
+                            keep_names=frozenset(), include=include, exclude=exclude)
+        if getattr(args, "propose_patterns", False) and not stats["counts"] else None)
+    return bundle, stats
 
 
 def preview(args, crawled=None) -> Preview:
@@ -125,7 +134,9 @@ def preview(args, crawled=None) -> Preview:
     # First, because a pattern that matched nothing explains both branches
     # below: an empty bundle and a drop the user meant to have steered.
     notes = unmatched_notes(stats["unmatched_patterns"])
-    if not bundle.strip():
+    if not bundle.strip() and stats.get("pattern_paths") is not None:
+        notes.append(patterns.preview_note(len(stats["pattern_paths"])))
+    elif not bundle.strip():
         notes.append(aborts(empty_bundle_reason(stats["counts"], *pattern_flags(args))))
     elif significant_drop(len(stats["budget_cut"]), len(stats["files"])):
         include, exclude = pattern_flags(args)
@@ -165,7 +176,8 @@ def preview(args, crawled=None) -> Preview:
 def init_shared(args):
     include, exclude = pattern_flags(args)
     return {"repo_path": args.repo_path, "codebase_budget": args.codebase_budget,
-            "include": include, "exclude": exclude, "redactions": Counts()}
+            "include": include, "exclude": exclude,
+            "propose_patterns": getattr(args, "propose_patterns", False), "redactions": Counts()}
 
 def build_flow():
     bundle, pipeline = BuildBundle(), Pipeline()
@@ -194,10 +206,12 @@ def overview_spec(shared):
 def add_arguments(parser) -> None:
     add_pattern_arguments(parser)
     parser.add_argument("--codebase-budget", **codebase_budget_argument(DEFAULT_MAX_CHARS))
+    parser.add_argument(patterns.FLAG, action="store_true", **patterns.flag_help("backend source"))
 
 
 def sample_text(crawled):
     """The repository text a token count samples."""
+    # Source only, as interfaces' (PR review).
     bundle, _stats = crawled
     return bundle
 
@@ -206,11 +220,16 @@ def prompt_plan(args, crawled):
     """Three prompts, each carrying the whole bundle once, then the overview.
     Every count is fixed: no node here branches on what the model answered."""
     from .nodes import PROMPTS_DIR
-    bundle, _stats = crawled
+    bundle, stats = crawled
     body = len(bundle)
-    return [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1),
-                   cached_chars=cached_prefix_chars(body))
-            for t in ("pipeline.md", "layer-code.md", "trace.md")] + [overview_prompt()]
+    first, note = [], ""
+    if stats.get("pattern_paths"):
+        # The model sorts the files: sized at the budget, a ceiling (coderay-ful.6).
+        first, body, note = ([patterns.estimate_prompt(stats["pattern_paths"], LAYERS)],
+                             args.codebase_budget, patterns.CEILING_NOTE)
+    return first + [Prompt(t, shell_chars(PROMPTS_DIR, t, (), bundled=True), body, (1, 1),
+                           cached_chars=cached_prefix_chars(body), note=note)
+                    for t in ("pipeline.md", "layer-code.md", "trace.md")] + [overview_prompt()]
 
 
 def run(args) -> None:

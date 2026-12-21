@@ -115,8 +115,13 @@ def main():
         measurement, assumed = None, False
         if args.count_tokens:
             provider, model = _resolve_for_count()
-            if plan is not None and hasattr(analysis, "sample_text"):
-                measurement = _measure(provider, model, analysis.sample_text(crawled))
+            sample = (analysis.sample_text(crawled)
+                      if plan is not None and hasattr(analysis, "sample_text") else "")
+            # Empty while a --propose-patterns call is pending: no source is
+            # known until the model answers, so the default ratio stands and
+            # UNMEASURED_NOTE says so (coderay-ful.6).
+            if sample:
+                measurement = _measure(provider, model, sample)
         elif plan is not None:
             provider, model, assumed = resolve_for_estimate()
         print(format_preview(analysis.NAME, args.repo_path, result, verbose=args.verbose))

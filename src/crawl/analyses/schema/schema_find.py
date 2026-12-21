@@ -21,6 +21,7 @@ import re
 
 from crawl.core import (
     DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path, walk)
+from crawl.core.files import DEFAULT_KEEP_EXT
 from crawl.core.gosrc import string_literals
 
 # Directories that never hold a schema: the shared skip set, which does not
@@ -199,6 +200,42 @@ def find_schema(repo, override=None, budget=SCHEMA_BUDGET, tally=None):
 
     return {"kind": None, "path": None, "files": [], "dropped": [], "budget_cut": [],
             "text": ""}
+
+
+# What --propose-patterns asks the model for, and the extensions its patterns
+# may reach: the walker's defaults plus Prisma's, which is not among them
+# (coderay-ful.6).
+PROPOSE_WHAT = ("the files that define the database schema: table or model definitions, "
+                "SQL DDL, ORM model classes, or a schema DSL file")
+PROPOSE_EXT = DEFAULT_KEEP_EXT | {".prisma"}
+
+
+def from_proposal(repo, rels, budget=SCHEMA_BUDGET, tally=None):
+    """The schema record for files model-proposed patterns matched, read and
+    joined like a multi-file schema: whole files, fewer of them, under budget."""
+    # The conventions never read a test file, and a fixture class would read
+    # as a table (PR review), so the proposal's matches are filtered the same way.
+    rels = [rel for rel in rels if not is_test_file(os.path.basename(rel))]
+    # Read no more than the join could keep: at most MAX_SCHEMA_FILES, and none
+    # past the point the budget is spent, however broad the pattern (PR review).
+    blocks, total, reached = [], 0, 0
+    for rel in rels[:MAX_SCHEMA_FILES]:
+        if total >= budget:
+            break
+        reached += 1
+        text = _read(os.path.join(repo, rel), repo, budget, tally)
+        if text.strip():
+            blocks.append((rel, text))
+            total += len(text)
+    text, kept, budget_cut = _join_within_budget(blocks, "#", budget)
+    # A match the read never reached is out for the budget's sake too, and the
+    # drop note is sized from this list (PR review). Past MAX_SCHEMA_FILES it is
+    # the cap's doing, which no budget would undo, as in _join_within_budget.
+    budget_cut = budget_cut + rels[reached:MAX_SCHEMA_FILES]
+    note = "" if len(kept) == len(rels) else f" of {len(rels)} matched"
+    return {"kind": "proposed",
+            "path": f"{len(kept)} file{'s' if len(kept) != 1 else ''} found by model-proposed patterns{note}",
+            "files": kept, "dropped": _left_out(rels, kept), "budget_cut": budget_cut, "text": text}
 
 
 def _left_out(candidates, kept):
