@@ -171,3 +171,12 @@ def test_an_in_repo_symlink_that_points_elsewhere_is_inside(tmp_path):
     (tmp_path / "svc/config/shared.yml").symlink_to(tmp_path / "common/shared.yml")
     md = "See `config/shared.yml:10`."
     assert c.annotate(md, repo) == (md, [])
+
+
+def test_a_fence_closes_only_on_its_own_marker(tmp_path):
+    """CommonMark: the closing fence uses the opening character, at least as
+    long, with no info string. A ``` inside a ```` or ~~~ fence is content."""
+    repo = _repo(tmp_path, FILES)
+    md = ("````markdown\n```\n`lost/gone.py` inside\n```\n````\n\n"
+          "~~~\n```\nA[`lost/x.py`] --> B\n~~~\n\nAfter: `src/api/orders.py`.")
+    assert c.annotate(md, repo) == (md, [])

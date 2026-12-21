@@ -20,7 +20,7 @@ import re
 from .files import DEFAULT_KEEP_EXT, DEFAULT_KEEP_NAMES, readable
 
 _SPAN = re.compile(r"`([^`\n]+)`")
-_FENCE = re.compile(r"^(```|~~~)")
+_FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 _CITATION = re.compile(r"(?P<path>[\w./@+-]+?)(?::(?P<first>\d+)(?:-(?P<last>\d+))?)?")
 
 NOT_FOUND = "not found"
@@ -117,13 +117,18 @@ def annotate(markdown, repo_path, repo=None):
     [(span, reason)]). Fenced code is left as it is. `repo`, a Repo for
     repo_path, lets several sections share one file-name lookup."""
     repo = repo or Repo(repo_path)
-    out, bad, fenced = [], [], False
+    out, bad, fence = [], [], None      # fence: the opening marker while inside one
     for line in str(markdown or "").split("\n"):
-        if _FENCE.match(line.lstrip()):
-            fenced = not fenced
+        m = _FENCE.match(line.lstrip())
+        if fence is None and m:
+            fence = m.group(1)
             out.append(line)
             continue
-        if fenced:
+        if fence is not None:
+            # CommonMark: closed only by the opening character, at least as
+            # long, with nothing after it (PR review).
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
             out.append(line)
             continue
 
