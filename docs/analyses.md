@@ -140,6 +140,10 @@ A five-stage pipeline ([FetchCode](../src/crawl/analyses/rules/nodes.py), three 
 - Each card carries a priority (P0 for money, regulation, data integrity or the system's central decision), a confidence, any parameters and edge cases, and a suspected defect where the code looks wrong. Every rule below High confidence is listed again with the question a subject-matter expert would need to answer.
 - Modeled on the code-modernization plugin's extract-rules workflow, which uses a referee agent per rule; crawl replaces those with the quote check.
 
+## Checked citations
+
+`backend`, `architecture` and `interfaces` ask the model to cite files. After the last LLM pass, crawl checks every file citation in the report (a code span such as `src/api/orders.py:42`) against the repository, with no model call. One whose file is missing, that points outside the repository, or whose line range runs past the end of the file is flagged right where it appears, and the footer says how many were. Citations that resolve are left as written.
+
 ## Interactive deep-dives
 
 Three skills have no `crawl` subcommand. Each runs in conversation inside a coding agent and checks what reading the code alone cannot, by tracing, testing or building it. They came from the book's chapter 4 agent experiments.

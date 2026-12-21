@@ -4,7 +4,8 @@ import sys
 
 from pocketflow import Flow
 
-from crawl.core import Counts, OverviewNode
+from crawl.core import Counts, OverviewNode, citations
+from crawl.core.nodes import CheckCitations
 from crawl.core.render import Section, Theme, esc
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
@@ -60,11 +61,12 @@ def _footer(shared):
             f"&middot; {c.get('database', 0)} models.")
     if pattern_record(shared):
         base += " Counts are for a filtered walk; see manifest.json for the patterns."
-    return base + patterns.footer_note(shared)
+    return base + patterns.footer_note(shared) + citations.footer_note(shared)
 
 def _md_preamble(shared):
     endpoint = shared.get("trace_endpoint")
-    return (f"_Core endpoint: {endpoint}_\n" if endpoint else "") + patterns.md_note(shared)
+    return ((f"_Core endpoint: {endpoint}_\n" if endpoint else "") + patterns.md_note(shared)
+            + citations.md_note(shared))
 
 THEME = Theme(
     title_suffix="backend", eyebrow="Backend",
@@ -183,7 +185,8 @@ def build_flow():
     bundle, pipeline = BuildBundle(), Pipeline()
     layercode, trace = LayerCode(), Trace()
     overview = OverviewNode(overview_spec)
-    bundle >> pipeline >> layercode >> trace >> overview
+    check = CheckCitations([s.key for s in SECTIONS])
+    bundle >> pipeline >> layercode >> trace >> check >> overview
     return Flow(start=bundle)
 
 def overview_spec(shared):

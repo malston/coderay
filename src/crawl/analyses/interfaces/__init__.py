@@ -5,7 +5,8 @@ import sys
 
 from pocketflow import Flow
 
-from crawl.core import Counts, OverviewNode
+from crawl.core import Counts, OverviewNode, citations
+from crawl.core.nodes import CheckCitations
 from crawl.core.render import (
     Section, Theme, card, esc, extract_mermaid, md, strip_mermaid)
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
@@ -159,11 +160,12 @@ def _footer(shared):
     of_found = "" if read == found else f" of {found} found"
     return (f"Read from {read} route files{of_found} &middot; "
             f"{len(shared.get('group_names', []))} feature groups."
-            + patterns.footer_note(shared))
+            + patterns.footer_note(shared) + citations.footer_note(shared))
 
 def _md_preamble(shared):
     opener = shared.get("opener")
-    return (opener.strip() + "\n" if opener else "") + patterns.md_note(shared)
+    return ((opener.strip() + "\n" if opener else "") + patterns.md_note(shared)
+            + citations.md_note(shared))
 
 THEME = Theme(
     title_suffix="interfaces", eyebrow="Interfaces",
@@ -192,7 +194,8 @@ def build_flow():
     find, menu = FindRoutes(), ApiMenu()
     trace, seq = TraceActions(), EndpointSequence()
     overview = OverviewNode(overview_spec)
-    find >> menu >> trace >> seq >> overview
+    check = CheckCitations([s.key for s in SECTIONS])
+    find >> menu >> trace >> seq >> check >> overview
     return Flow(start=find)
 
 def overview_spec(shared):

@@ -5,7 +5,8 @@ import sys
 
 from pocketflow import Flow
 
-from crawl.core import Counts, OverviewNode
+from crawl.core import Counts, OverviewNode, citations
+from crawl.core.nodes import CheckCitations
 from crawl.core.render import Section, Theme, esc, md
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.text import codebase_budget_argument
@@ -88,12 +89,13 @@ def _footer(shared):
             # for rather than leaving the page silent (coderay-q2r.10).
             + f" {esc(iac_note(stats.get('iac_frameworks') or [], stats.get('iac_declared'), stats.get('iac_candidates_unreadable', 0), stats.get('iac_capped', False)))}"
             + (f" SDK import evidence unavailable ({esc(note)}); connections are configured, not proven live." if note else "")
+            + citations.footer_note(shared)
             + (" SDK import evidence was capped; more imports may exist than are shown."
                if stats.get("sdk_capped") else ""))
 
 def _md_preamble(shared):
     verdict = shared.get("shape_verdict")
-    return f"**Shape verdict:** {verdict}\n" if verdict else ""
+    return (f"**Shape verdict:** {verdict}\n" if verdict else "") + citations.md_note(shared)
 
 THEME = Theme(
     title_suffix="architecture", eyebrow="Architecture",
@@ -124,7 +126,8 @@ def build_flow():
     bundle, inventory = BuildBundle(), Inventory()
     tech, trace = TechStack(), TraceRequest()
     overview = OverviewNode(overview_spec)
-    bundle >> inventory >> tech >> trace >> overview
+    check = CheckCitations([s.key for s in SECTIONS])
+    bundle >> inventory >> tech >> trace >> check >> overview
     return Flow(start=bundle)
 
 def overview_spec(shared):
