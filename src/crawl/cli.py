@@ -10,6 +10,7 @@ from crawl.core.env import env_defaults, load_dotenv
 from crawl.core.estimate import estimate, format_estimate, resolve_for_estimate
 from crawl.core.preview import aborted, format_preview
 from crawl.core.runner import require_directory
+from crawl.core.text import printable
 from crawl.core.token_count import CountError, measure
 
 ESTIMATE = "estimate-token-usage"
@@ -129,7 +130,10 @@ def main():
                 result["notes"].append(outside)
             # The files the preview says a run would send (coderay-ful.2).
             from crawl.core import injection
-            flagged = injection.note(injection.scan(args.repo_path, result.get("included", [])))
+            try:
+                flagged = injection.note(injection.scan(args.repo_path, result.get("included", [])))
+            except Exception as e:  # advice only, as in runner.flag_instructions (PR review)
+                flagged = f"Could not scan for instruction-shaped text: {printable(str(e), 200)}."
             if flagged:
                 result["notes"].append(flagged)
         # A crawl that found nothing has no run to size, and a zero-dollar

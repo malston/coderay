@@ -197,3 +197,15 @@ def test_a_failing_scan_never_fails_the_run_and_says_so(tmp_path, monkeypatch, c
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["instruction_scan"].startswith("failed: ")
     assert "embedded null byte" in capsys.readouterr().err
+
+
+def test_a_failing_scan_never_stops_the_estimate(tmp_path, monkeypatch, capsys):
+    import sys
+    from crawl import cli
+    repo = _repo(tmp_path, {"app/a.py": "x = 1\n"})
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.setattr(inj, "scan", lambda repo, rels: (_ for _ in ()).throw(ValueError("embedded null byte")))
+    monkeypatch.setattr(sys, "argv", ["crawl", "estimate-token-usage", "product-intent", repo])
+    cli.main()
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Input tokens" in out and "could not scan for instruction-shaped text" in out
