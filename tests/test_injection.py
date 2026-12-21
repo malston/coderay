@@ -208,4 +208,4 @@ def test_a_failing_scan_never_stops_the_estimate(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["crawl", "estimate-token-usage", "product-intent", repo])
     cli.main()
     out = " ".join(capsys.readouterr().out.split())
-    assert "Input tokens" in out and "could not scan for instruction-shaped text" in out
+    assert "Input tokens" in out and "Could not scan for instruction-shaped text" in out
