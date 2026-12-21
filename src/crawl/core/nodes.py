@@ -11,8 +11,39 @@ The *analysis* nodes stay in each analysis's own `nodes.py`.
 """
 from pocketflow import Node
 
+from . import citations
 from .call_llm import DETERMINISTIC_FAILURES
 from .overview import write_overview
+
+
+class CheckCitations(Node):
+    """No model call. Flags the file citations in the named sections'
+    markdown that do not resolve against the repository, right after each
+    one, and records them as `unresolved_citations` for the footer
+    (crawl.core.citations, coderay-ful.5). Runs before OverviewNode."""
+
+    def __init__(self, keys):
+        super().__init__()
+        self._keys = tuple(keys)
+
+    def prep(self, shared):
+        return shared["repo_path"], {k: shared[k] for k in self._keys if shared.get(k)}
+
+    def exec(self, inputs):
+        repo_path, texts = inputs
+        repo = citations.Repo(repo_path)
+        flagged, bad = {}, []
+        for key, text in texts.items():
+            flagged[key], misses = citations.annotate(text, repo_path, repo)
+            bad += misses
+        return flagged, bad
+
+    def post(self, shared, prep_res, exec_res):
+        flagged, bad = exec_res
+        shared.update(flagged)
+        shared["unresolved_citations"] = bad
+        if bad:
+            print(f"  Citations: {len(bad)} did not resolve and are flagged in the report")
 
 
 class OverviewNode(Node):
