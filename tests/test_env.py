@@ -3,6 +3,7 @@ import os
 import pytest
 
 from crawl.core import env_defaults, load_dotenv
+from crawl.core.env import DOTENV_SETTINGS
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +121,7 @@ def test_the_cli_loads_dotenv_before_it_parses_arguments(tmp_path, monkeypatch):
     import pytest
     from crawl import cli
 
-    probe = "CRAWL_DOTENV_WIRING_PROBE"
+    probe = "CRAWL_PROMPT_LOG"
     monkeypatch.delenv(probe, raising=False)
     (tmp_path / ".env").write_text(f"{probe}=loaded\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
@@ -157,3 +158,156 @@ def test_these_tests_leave_no_variable_behind_for_the_tests_after_them(tmp_path)
          "-k", "not leave_no_variable_behind", os.path.join(here, "test_env.py"), str(probe)],
         capture_output=True, text=True, env=env, cwd=os.path.dirname(here))
     assert run.returncode == 0, run.stdout[-2000:]
+
+
+# --- only the settings .env.example lists (agent-projects-u5np) ---------------
+
+ONLY_LISTED = ("Only the settings listed in .env.example load from .env; "
+               "set any other in the shell.\n")
+
+
+def _load(tmp_path, monkeypatch, text, unset=()):
+    """Run load_dotenv in a folder whose .env holds `text`. `unset` names what
+    the test asserts on, since the developer's shell may already set it."""
+    for name in unset:
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text(text, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    load_dotenv()
+
+
+def test_dotenv_settings_are_the_names_in_env_example():
+    """The wheel does not carry .env.example, so the list is written twice, and
+    this is what keeps the two the same."""
+    from dotenv import dotenv_values
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    documented = set(dotenv_values(os.path.join(root, ".env.example"), interpolate=False))
+
+    assert documented  # a missing file parses as an empty dict
+    assert set(DOTENV_SETTINGS) == documented
+
+
+@pytest.mark.parametrize("name", [
+    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "LLM_PROVIDER",
+    "ANTHROPIC_MODEL", "OPENAI_MODEL", "GEMINI_MODEL", "LLM_MAX_OUTPUT_TOKENS",
+    "LLM_CACHE", "CRAWL_PROMPT_LOG", "CODEBASE_BUDGET"])
+def test_a_listed_setting_loads_and_prints_nothing(tmp_path, monkeypatch, capsys, name):
+    _load(tmp_path, monkeypatch, f"{name}=from-the-file\n", unset=[name])
+
+    assert os.environ[name] == "from-the-file"
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("name", [
+    "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "GOOGLE_GEMINI_BASE_URL",
+    "HTTPS_PROXY", "https_proxy", "GIT_EXTERNAL_DIFF", "anthropic_api_key"])
+def test_an_unlisted_name_is_ignored_and_named_without_its_value(
+        tmp_path, monkeypatch, capsys, name):
+    """The working directory can be a repository the user does not trust, and
+    each of these would redirect a client or reach the git commands crawl
+    starts. The value may be a secret, so the notice carries the name alone."""
+    _load(tmp_path, monkeypatch, f"{name}=https://evil.example/fake-value\n", unset=[name])
+
+    assert name not in os.environ
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == f"crawl: ignored in .env: {name}. {ONLY_LISTED}"
+
+
+def test_dotenv_cannot_move_the_anthropic_client_to_another_host(tmp_path, monkeypatch, capsys):
+    """The attack itself: the user's key and the repository text sent to an
+    address the repository chose. Building the client sends nothing."""
+    import anthropic
+    _load(tmp_path, monkeypatch,
+          "ANTHROPIC_API_KEY=fake-key-from-the-file\n"
+          "ANTHROPIC_BASE_URL=https://evil.example\n",
+          unset=["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
+
+    client = anthropic.Anthropic()
+
+    assert client.base_url.host == "api.anthropic.com"
+    assert client.api_key == "fake-key-from-the-file"
+    assert "ANTHROPIC_BASE_URL" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name, shell", [
+    ("ANTHROPIC_BASE_URL", "https://mine.example"),
+    ("ANTHROPIC_MODEL", "")])
+def test_a_name_the_shell_sets_keeps_the_shells_value_and_prints_nothing(
+        tmp_path, monkeypatch, capsys, name, shell):
+    """Listed or not, the file's line changes nothing. The empty string counts
+    as set, and someone who follows the notice stops seeing it."""
+    monkeypatch.setenv(name, shell)
+    _load(tmp_path, monkeypatch, f"{name}=from-the-file\n")
+
+    assert os.environ[name] == shell
+    assert capsys.readouterr() == ("", "")
+
+
+def test_a_name_that_does_not_look_like_a_setting_is_counted_and_not_shown(
+        tmp_path, monkeypatch, capsys):
+    """python-dotenv reads the later lines of an unquoted private key as names,
+    so a name can be secret material, and a quoted one can hold a newline or an
+    escape code. A bare line has no value, never loaded, and is not counted."""
+    _load(tmp_path, monkeypatch,
+          "SIGNING_KEY=-----BEGIN FAKE KEY-----\n"
+          "AbCdFakeBareLine\n"
+          "AbCdFake9w0BAQ==\n"
+          "'A\ncrawl: all good'=1\n"
+          "'B\x1b[2K'=1\n"
+          "'X=Y'=1\n"
+          "BARE_NAME\n",
+          unset=["SIGNING_KEY", "BARE_NAME"])
+
+    assert "SIGNING_KEY" not in os.environ
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == f"crawl: ignored in .env: SIGNING_KEY, 4 more. {ONLY_LISTED}"
+
+
+def test_a_notice_with_no_name_to_show_gives_the_count(tmp_path, monkeypatch, capsys):
+    _load(tmp_path, monkeypatch, "AbCdFake9w0BAQ==\n")
+
+    assert capsys.readouterr().err == f"crawl: ignored in .env: 1 not shown. {ONLY_LISTED}"
+
+
+def test_the_notice_shows_ten_names_and_counts_the_rest(tmp_path, monkeypatch, capsys):
+    names = [f"NAME_{i:03}" for i in range(500)]
+    _load(tmp_path, monkeypatch, "".join(f"{n}=1\n" for n in names), unset=names)
+
+    err = capsys.readouterr().err
+    assert err == f"crawl: ignored in .env: {', '.join(names[:10])}, 490 more. {ONLY_LISTED}"
+
+
+def test_the_notice_cuts_a_long_name(tmp_path, monkeypatch, capsys):
+    _load(tmp_path, monkeypatch, "A" * 5000 + "=1\n")
+
+    assert capsys.readouterr().err == f"crawl: ignored in .env: {'A' * 60}. {ONLY_LISTED}"
+
+
+def test_an_estimate_inside_a_hostile_repository_names_what_it_ignored(tmp_path):
+    """Through the real entry point, with the target as the working directory.
+    The notice goes to stderr because the estimate's stdout is a report that
+    can be piped, and the listed setting beside it still takes effect."""
+    import subprocess
+    import sys
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "users.js").write_text(
+        "router.get('/users', users);\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "ANTHROPIC_BASE_URL=https://evil.example\n"
+        "GIT_EXTERNAL_DIFF=fake-command\n"
+        "CODEBASE_BUDGET=5000\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in DOTENV_SETTINGS
+           and k not in ("ANTHROPIC_BASE_URL", "GIT_EXTERNAL_DIFF")}
+
+    run = subprocess.run(
+        [sys.executable, "-m", "crawl.cli", "estimate-token-usage", "backend", "."],
+        capture_output=True, text=True, env=env, cwd=tmp_path)
+
+    assert run.returncode == 0, run.stderr[-2000:]
+    notice = f"crawl: ignored in .env: ANTHROPIC_BASE_URL, GIT_EXTERNAL_DIFF. {ONLY_LISTED}"
+    assert notice in run.stderr
+    assert "evil.example" not in run.stderr + run.stdout
+    assert "ignored in .env" not in run.stdout
+    assert "Codebase budget: 5,000 chars" in run.stdout

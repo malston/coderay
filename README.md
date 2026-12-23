@@ -90,7 +90,7 @@ Three places, and nothing in the target repository:
 
 ### What is configurable
 
-Everything crawl reads from the environment is declared in [`.env.example`](.env.example). Crawl loads `.env` from the working directory only, never from a parent, so running it inside someone else's checkout cannot pick up a key sitting above it. A variable already set in the shell wins over the file, and a flag wins over both.
+The settings crawl takes from `.env` are the ones listed in [`.env.example`](.env.example). Any other name in the file is ignored, and crawl names it on stderr, because the working directory can be a repository you do not trust. Set the two XDG variables below, a proxy or another API address in the shell instead. Crawl loads `.env` from the working directory only, never from a parent, so running it inside someone else's checkout cannot pick up a key sitting above it. A variable already set in the shell wins over the file, and a flag wins over both.
 
 | Variable                                                | What it sets                                                                                                                                                                                                  | Default                                                |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -101,7 +101,7 @@ Everything crawl reads from the environment is declared in [`.env.example`](.env
 | `LLM_CACHE`                                             | `0` turns the response cache off                                                                                                                                                                              | `1`                                                    |
 | `CRAWL_PROMPT_LOG`                                      | `1` writes `prompt_log.jsonl` in the run's output directory, one line per LLM call (timestamp, template, provider, model, char count, cache hit), appended as each call happens so `tail -f` shows a run live | off                                                    |
 | `CODEBASE_BUDGET`                                       | Characters of source sent to the model; `--codebase-budget` overrides it for one run                                                                                                                          | per analysis, see "Every flag"                         |
-| `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`                     | Where the cache and `pricing.json` live                                                                                                                                                                       | `~/.cache`, `~/.config`                                |
+| `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`                     | Where the cache and `pricing.json` live; shell only, never read from `.env`                                                                                                                                   | `~/.cache`, `~/.config`                                |
 
 The pricing table for any model outside those defaults lives in `pricing.json` above, and the flags each analysis takes are under "Every flag" below.
 
