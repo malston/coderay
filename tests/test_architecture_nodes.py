@@ -167,7 +167,7 @@ def test_the_no_sources_guard_names_missing_sdk_evidence_too(tmp_path):
 def test_inventory_stores_the_markdown_the_diagram_and_the_verdict(monkeypatch):
     reply = ("**Shape verdict:** A gateway in front of four services.\n\n"
              "```mermaid\ngraph LR;\ngateway-->auth;\n```\n\n" + CARDS)
-    monkeypatch.setattr(n, "call_llm", lambda prompt: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: reply)
     shared = {"codebase": "x"}
     n.Inventory().run(shared)
     assert shared["inventory_md"].startswith("**Shape verdict:**")
@@ -182,14 +182,14 @@ def test_inventory_takes_the_verdict_line_and_not_another_bold_run(monkeypatch):
     """
     reply = ("**Note:** read the bands first.\n\n"
              "**Shape verdict:** A monolith with one worker.\n\n" + CARDS)
-    monkeypatch.setattr(n, "call_llm", lambda prompt: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: reply)
     shared = {"codebase": "x"}
     n.Inventory().run(shared)
     assert shared["shape_verdict"] == "A monolith with one worker."
 
 
 def test_inventory_leaves_the_verdict_and_diagram_empty_when_the_reply_has_neither(monkeypatch):
-    monkeypatch.setattr(n, "call_llm", lambda prompt: CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: CARDS)
     shared = {"codebase": "x"}
     n.Inventory().run(shared)
     assert shared["shape_verdict"] == ""
@@ -208,7 +208,7 @@ def test_every_llm_node_retries_a_reply_with_no_cards(monkeypatch, node_cls, key
         calls.append(prompt)
         return "prose, no cards" if len(calls) < 3 else CARDS
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
     node = node_cls()
     node.wait = 0
     shared = {"codebase": "x", "inventory_md": CARDS}
@@ -224,7 +224,7 @@ def test_every_llm_node_retries_a_reply_with_no_cards(monkeypatch, node_cls, key
 def test_the_later_passes_are_given_the_inventory_so_all_three_name_the_same_nodes(
         monkeypatch, node_cls, key):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: prompts.append(p) or CARDS)
     inventory = "### 1 · Gateway\nThe front door.\n"
     node_cls().run({"codebase": "COMPOSE-BUNDLE", "inventory_md": inventory})
     assert inventory in prompts[0]
@@ -240,7 +240,7 @@ def test_every_prompt_loads_and_leaves_the_bundle_to_bundle_first(name):
 
 def test_the_codebase_slot_is_filled_before_the_prompt_goes_out(monkeypatch):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: prompts.append(p) or CARDS)
     n.Inventory().run({"codebase": "COMPOSE-BUNDLE"})
     assert "{codebase}" not in prompts[0]
     assert "COMPOSE-BUNDLE" in prompts[0]

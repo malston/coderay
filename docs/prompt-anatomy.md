@@ -230,6 +230,9 @@ list is reused by the two after it, so all three name the same graph.
 | `trace-request.md` | 5,473 | yes        | 1,575 plus inventory | 7,048 plus | 1     |
 | shared overview    | 3,351 | voice only | 0                    | 3,351      | 1     |
 
+After a reply with no `###` card in it, each of the three templates gets a
+numbered line at the end of the next try's prompt.
+
 ## interfaces
 
 Five nodes. Finds entry-point files by framework convention and concatenates
