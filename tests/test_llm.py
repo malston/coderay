@@ -1,6 +1,7 @@
 import pytest
 
 import crawl.core.llm as llm
+from crawl.core.call_llm import CACHE_BREAKPOINT, DETERMINISTIC_FAILURES, EmptyReply
 from crawl.core.llm import extract_mermaid, parse_yaml
 
 
@@ -152,3 +153,85 @@ def test_the_rejection_reason_in_a_retry_is_cut_short():
     enough to say what was wrong, not the reply back again."""
     from crawl.core.llm import _retry_reason
     assert len(_retry_reason(AssertionError("x" * 5000))) <= llm.RETRY_REASON_CHARS + 3
+
+
+# ---- agent-projects-tdo1.1: a card reply that is rejected gets a real retry
+
+CARD = "### Booking\nbody"
+CARD_PROMPT = f"BUNDLE\n\n{CACHE_BREAKPOINT}\n\nTASK"
+CARD_LINE = "\n\nYour previous reply was rejected: it had no `###` card in it. (retry {})"
+
+
+def _card_replies(monkeypatch, *outcomes):
+    """Fake call_llm with `outcomes` in order, an exception raised and a string
+    returned. Returns the list the prompts land in."""
+    left, sent = list(outcomes), []
+
+    def fake(prompt):
+        sent.append(prompt)
+        outcome = left.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(llm, "call_llm", fake)
+    return sent
+
+
+def test_card_call_sends_the_prompt_as_is_and_returns_the_stripped_reply(monkeypatch):
+    sent, rejected = _card_replies(monkeypatch, f"\n{CARD}\n\n"), {}
+    assert llm.card_call(CARD_PROMPT, rejected, "no cards") == CARD
+    assert sent == [CARD_PROMPT]
+    assert rejected == {}
+
+
+@pytest.mark.parametrize("reply", ["prose, no cards", "## Two hashes only", "  \n "])
+def test_card_call_rejects_a_reply_with_no_card_after_one_call(monkeypatch, reply):
+    """One call, because the node's own tries are the only retry loop. A reply
+    of only spaces is cached like any other, so it counts as rejected."""
+    sent, rejected = _card_replies(monkeypatch, reply), {}
+    with pytest.raises(AssertionError) as e:
+        llm.card_call(CARD_PROMPT, rejected, "menu produced no cards")
+    assert str(e.value) == "menu produced no cards"
+    assert len(sent) == 1
+    assert rejected == {CARD_PROMPT: 1}
+
+
+def test_card_call_numbers_the_line_after_each_rejected_reply(monkeypatch):
+    """The number keeps the third prompt off the second's cached reply. The
+    text before the breakpoint is the provider's cached prefix and must hold."""
+    sent, rejected = _card_replies(monkeypatch, "prose", "prose", CARD), {}
+    for _ in range(2):
+        with pytest.raises(AssertionError, match="no cards"):
+            llm.card_call(CARD_PROMPT, rejected, "no cards")
+    assert llm.card_call(CARD_PROMPT, rejected, "no cards") == CARD
+    assert sent == [CARD_PROMPT, CARD_PROMPT + CARD_LINE.format(1),
+                    CARD_PROMPT + CARD_LINE.format(2)]
+    assert len({p.partition(CACHE_BREAKPOINT)[0] for p in sent}) == 1
+
+
+def test_card_call_counts_each_prompt_apart(monkeypatch):
+    """schema's deep dive makes one call per batch of tables inside one exec:
+    a rejection in one batch says nothing about the next."""
+    sent, rejected = _card_replies(monkeypatch, "prose", CARD, CARD), {}
+    with pytest.raises(AssertionError, match="no cards"):
+        llm.card_call("batch 1", rejected, "no cards")
+    llm.card_call("batch 1", rejected, "no cards")
+    llm.card_call("batch 2", rejected, "no cards")
+    assert sent == ["batch 1", "batch 1" + CARD_LINE.format(1), "batch 2"]
+
+
+@pytest.mark.parametrize("before", [{}, {CARD_PROMPT: 1}])
+@pytest.mark.parametrize("error", [ConnectionError("reset"), RuntimeError("no usage data"),
+                                   EmptyReply("empty response"),
+                                   *(f("too long") for f in DETERMINISTIC_FAILURES)],
+                         ids=lambda e: type(e).__name__)
+def test_card_call_passes_an_error_through_and_leaves_the_count_alone(monkeypatch, error, before):
+    """No reply was rejected. An EmptyReply is raised before the cache write,
+    so the same prompt again is already a real try."""
+    sent, rejected = _card_replies(monkeypatch, error), dict(before)
+    with pytest.raises(type(error)) as e:
+        llm.card_call(CARD_PROMPT, rejected, "no cards")
+    assert e.value is error
+    assert len(sent) == 1
+    assert rejected == before

@@ -17,6 +17,7 @@ from .call_llm import (  # noqa: F401
 )
 from .llm import (  # noqa: F401
     bundle_first,
+    card_call,
     escape_boundary,
     untrusted,
     house_style,

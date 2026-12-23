@@ -2,7 +2,7 @@ import pytest
 
 import crawl.core.llm as llm_module
 from crawl.core.call_llm import (CACHE_BREAKPOINT, DETERMINISTIC_FAILURES, EmptyReply,
-                                 PromptTooLarge, ResponseTruncated)
+                                 PromptTooLarge, ResponseTruncated, _active_label)
 from crawl.analyses.interfaces import nodes as n
 
 CARDS = "### Booking (12)\nbody\n\n### Auth (3)\nbody\n"
@@ -93,7 +93,7 @@ def test_first_card_falls_back_to_a_prefix_when_there_are_no_cards():
 
 def test_api_menu_stores_the_split_and_the_group_names(monkeypatch):
     reply = "Opener line.\n\n### Booking (12)\nbody\n\n### Auth (3)\nbody\n"
-    monkeypatch.setattr(n, "call_llm", lambda p: reply)
+    _fake_llm(monkeypatch, lambda p: reply)
     shared = {"routes": "x"}
     n.ApiMenu().run(shared)
     assert shared["opener"] == "Opener line."
@@ -109,7 +109,7 @@ def test_the_card_nodes_retry_a_reply_with_no_cards(monkeypatch, node_cls, key):
         calls.append(prompt)
         return "prose, no cards" if len(calls) < 3 else CARDS
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    _fake_llm(monkeypatch, reply)
     node = node_cls()
     node.wait = 0
     shared = {"routes": "x", "group_names": ["Booking (12)"]}
@@ -120,7 +120,7 @@ def test_the_card_nodes_retry_a_reply_with_no_cards(monkeypatch, node_cls, key):
 
 def test_trace_actions_is_given_the_group_names(monkeypatch):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    _fake_llm(monkeypatch, lambda p: prompts.append(p) or CARDS)
     n.TraceActions().run({"routes": "ROUTE-BUNDLE", "group_names": ["Booking (12)"]})
     assert "Booking (12)" in prompts[0]
     assert "ROUTE-BUNDLE" in prompts[0]
@@ -128,7 +128,7 @@ def test_trace_actions_is_given_the_group_names(monkeypatch):
 
 def test_trace_actions_falls_back_to_the_groups_markdown_when_no_names_parsed(monkeypatch):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    _fake_llm(monkeypatch, lambda p: prompts.append(p) or CARDS)
     n.TraceActions().run({"routes": "x", "group_names": [], "groups_md": "### Fallback group\n"})
     assert "Fallback group" in prompts[0]
 
@@ -256,7 +256,7 @@ def test_every_prompt_loads(name):
 
 def test_the_routes_slot_is_filled_before_the_prompt_goes_out(monkeypatch):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    _fake_llm(monkeypatch, lambda p: prompts.append(p) or CARDS)
     n.ApiMenu().run({"routes": "ROUTE-BUNDLE"})
     assert "{routes}" not in prompts[0]
     assert "ROUTE-BUNDLE" in prompts[0]
@@ -862,3 +862,119 @@ def test_an_empty_reply_to_the_pick_still_stops_the_run(tmp_path, monkeypatch):
         _sequence_node().run({"repo_path": repo, "routes": "r", "menu_md": "m", "flows_md": "",
                               "route_files": ["pages/api/book.ts"]})
     assert len(picks) == 3
+
+
+# ---- agent-projects-tdo1.1: a menu or trace reply with no card gets a real retry
+
+CARD_LINE = "\n\nYour previous reply was rejected: it had no `###` card in it. (retry {})"
+
+card_nodes = pytest.mark.parametrize("node_cls,key,message", [
+    (n.ApiMenu, "menu_md", "menu produced no `###` feature-group cards"),
+    (n.TraceActions, "flows_md", "trace produced no `###` flow cards"),
+])
+
+
+def _carding(monkeypatch, node_cls, *outcomes):
+    """A card node whose paid calls give `outcomes` in order, an exception
+    raised and a string returned. The fake remembers replies as call_llm's
+    cache does: a prompt that got one gets it again, unpaid. Returns the node,
+    its shared state and the list the paid prompts land in."""
+    left, cache, paid = list(outcomes), {}, []
+
+    def reply(prompt):
+        if prompt not in cache:
+            paid.append(prompt)
+            outcome = left.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            cache[prompt] = outcome
+        return cache[prompt]
+
+    _fake_llm(monkeypatch, reply)
+    node = node_cls()
+    node.wait = 0
+    return node, {"routes": "x", "group_names": ["Booking (12)"]}, paid
+
+
+@card_nodes
+def test_a_reply_with_no_card_gets_a_real_second_try(monkeypatch, node_cls, key, message):
+    """call_llm caches a reply before the node looks at it, so the same prompt
+    again replays the rejected one and a single bad reply ended the run."""
+    node, shared, paid = _carding(monkeypatch, node_cls, "prose, no cards", CARDS)
+    node.run(shared)
+    assert paid[1:] == [paid[0] + CARD_LINE.format(1)]
+    assert "previous reply" not in paid[0]
+    assert shared[key] == CARDS.strip()
+
+
+@card_nodes
+def test_three_replies_with_no_card_are_three_paid_calls_and_stop_the_run(
+        monkeypatch, node_cls, key, message):
+    # Two good replies stand behind the three, so a fourth call would show.
+    node, shared, paid = _carding(monkeypatch, node_cls, "one", "two", "three", CARDS, CARDS)
+    with pytest.raises(AssertionError) as e:
+        node.run(shared)
+    assert str(e.value) == message
+    assert paid == [paid[0], paid[0] + CARD_LINE.format(1), paid[0] + CARD_LINE.format(2)]
+    assert len({p.partition(CACHE_BREAKPOINT)[0] for p in paid}) == 1
+    assert key not in shared
+
+
+@card_nodes
+def test_a_card_retry_after_only_a_network_error_sends_the_first_prompt_again(
+        monkeypatch, node_cls, key, message):
+    node, shared, paid = _carding(monkeypatch, node_cls, ConnectionError("reset"), CARDS)
+    node.run(shared)
+    assert len(paid) == 2 and paid[1] == paid[0]
+    assert "previous reply" not in paid[0]
+
+
+@card_nodes
+def test_a_network_error_keeps_the_count_of_rejected_card_replies(
+        monkeypatch, node_cls, key, message):
+    """The rejected reply is still cached, so a third prompt without the line
+    would replay it."""
+    node, shared, paid = _carding(
+        monkeypatch, node_cls, "prose", ConnectionError("reset"), CARDS)
+    node.run(shared)
+    assert len(paid) == 3
+    assert paid[2] == paid[0] + CARD_LINE.format(1)
+    assert shared[key] == CARDS.strip()
+
+
+@pytest.mark.parametrize("error", [ConnectionError("reset"), EmptyReply("empty response")],
+                         ids=lambda e: type(e).__name__)
+@card_nodes
+def test_three_errors_from_a_card_call_stop_the_run_with_the_error(
+        monkeypatch, node_cls, key, message, error):
+    node, shared, paid = _carding(monkeypatch, node_cls, *[error] * 3)
+    with pytest.raises(type(error)) as e:
+        node.run(shared)
+    assert e.value is error
+    assert paid == [paid[0]] * 3
+    assert key not in shared
+
+
+@card_nodes
+def test_a_second_run_of_a_card_node_starts_without_the_line(
+        monkeypatch, node_cls, key, message):
+    """The count lives on the prep result; on the node it would outlast a run."""
+    replies, sent = ["prose", CARDS, CARDS], []
+    _fake_llm(monkeypatch, lambda p: sent.append(p) or replies.pop(0))
+    node = node_cls()
+    node.wait = 0
+    node.run({"routes": "x", "group_names": ["Booking (12)"]})
+    node.run({"routes": "x", "group_names": ["Booking (12)"]})
+    assert sent[1] == sent[0] + CARD_LINE.format(1)
+    assert sent[2] == sent[0]
+
+
+@pytest.mark.parametrize("node_cls,label", [(n.ApiMenu, "api-menu"), (n.TraceActions, "trace-action")])
+def test_a_card_node_labels_its_call_on_every_try(monkeypatch, node_cls, label):
+    """The prompt log and the per-prompt usage name a call by this label."""
+    labels, replies = [], ["prose", CARDS]
+    _fake_llm(monkeypatch, lambda p: labels.append(_active_label["v"]) or replies.pop(0))
+    node = node_cls()
+    node.wait = 0
+    node.run({"routes": "x", "group_names": ["Booking (12)"]})
+    assert labels == [label, label]

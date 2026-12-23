@@ -1,6 +1,7 @@
 """Shared plumbing for the pipeline's LLM-calling nodes: fill a prompt's
-`{slots}`, pull a fenced ```yaml block, and retry a structured call when a
-flaky model drops a field or returns malformed YAML.
+`{slots}`, pull a fenced ```yaml block, retry a structured call when a
+flaky model drops a field or returns malformed YAML, and make one try at a
+reply that must hold a `###` card, for a node that retries by itself.
 """
 import json
 import re
@@ -219,3 +220,37 @@ def yaml_call(prompt, normalize, retries=4):
             print(f"  yaml_call attempt {k + 1}/{retries} failed: {e}")
             last = e
     raise AssertionError(f"yaml_call gave up after {retries} tries. Last error: {last}")
+
+
+# Joined to the end of a prompt by card_call. The end, so the text before
+# CACHE_BREAKPOINT is the same on every try; numbered, so the third try does
+# not replay the second's cached reply.
+CARD_RETRY_LINE = ("\n\nYour previous reply was rejected: it had no `###` card in it. "
+                   "(retry {k})")
+
+
+def card_call(prompt, rejected, missing):
+    """Call the model once for a reply that must hold a `###` card, and return
+    it stripped. A reply without one raises AssertionError(missing).
+
+    There is no loop here: the node's own max_retries is the only one, so a
+    rejected reply costs at most that many paid calls. What this adds is that
+    each of those tries is a real one. call_llm caches a reply before anyone
+    looks at it, so the same prompt again replays the rejected reply; after a
+    rejection the prompt goes out with CARD_RETRY_LINE at its end
+    (agent-projects-tdo1).
+
+    `rejected` maps a prompt to how many of its replies were rejected. The
+    node's prep creates it empty and hands it over in the prep result, which
+    PocketFlow passes to every try and prep makes anew for each run. It counts
+    per prompt because one exec can send several, as schema's deep dive does.
+
+    Errors from call_llm are NOT caught and not counted, since no reply was
+    rejected. That includes EmptyReply, which call_llm raises before the cache
+    write: the same prompt again is already a real try."""
+    k = rejected.get(prompt, 0)
+    md = call_llm(prompt + CARD_RETRY_LINE.format(k=k) if k else prompt).strip()
+    if "###" not in md:
+        rejected[prompt] = k + 1
+        raise AssertionError(missing)
+    return md
