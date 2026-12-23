@@ -406,3 +406,48 @@ def test_the_selection_share_the_docs_quote_is_the_one_target_count_asks_for():
         text = (root / doc).read_text(encoding="utf-8")
         assert "0.1-2%" not in text and phrase in text, doc
     assert phrase in SmartCrawl.__doc__
+
+
+# ---- agent-projects-fqos: the tour's output folder and run.log
+
+@pytest.mark.parametrize("below", ["", "new/tour"])
+def test_run_takes_an_out_folder_that_is_a_link_or_below_one(tmp_path, monkeypatch, below):
+    _, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [{"name": "Engine"}])
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "named").symlink_to(tmp_path / "disk")
+    args.out = str(tmp_path / "named" / below)
+    run(args)
+    assert "Engine" in (tmp_path / "disk" / below / "run.log").read_text(encoding="utf-8")
+
+
+def test_a_second_run_into_the_default_folder_replaces_what_the_first_left(tmp_path, monkeypatch):
+    """Two whole runs with only the model faked, the second one shorter."""
+    import json
+    import crawl.analyses.tour as tour
+    repo = tmp_path / "toy_repo"
+    repo.mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    def run_with(*names):
+        def fake_run_flow(flow, shared, out, dump, log=None):
+            shared.update(selected_files=names, previewed_files=[], selection_reasoning="",
+                          abstractions=[{"name": n} for n in names], relationships=[], summary="s",
+                          chapters=[{"name": n, "filename": f"{i:02d}_{n}.md", "content": n}
+                                    for i, n in enumerate(names, 1)])
+        monkeypatch.setattr(tour, "resolve_provider_and_model", lambda: ("anthropic", "m"))
+        monkeypatch.setattr(tour, "ensure_priced", lambda p, m: None)
+        monkeypatch.setattr(tour, "run_flow", fake_run_flow)
+        run(argparse.Namespace(repo_path=str(repo), out=None, instructions="beginner-tutorial",
+                               codebase_budget=1_000_000))
+
+    out = tmp_path / "output" / "toy_repo-beginner-tutorial-tour"
+    run_with("engine", "storage")
+    assert (out / "02_storage.html").is_file()
+    (out / "run_state.json").write_text("{}", encoding="utf-8")
+    run_with("parser")
+
+    assert sorted(p.name for p in out.iterdir()) == [
+        "01_parser.html", "01_parser.md", "index.html", "index.md", "manifest.json", "run.log"]
+    log = (out / "run.log").read_text(encoding="utf-8")
+    assert "parser" in log and "engine" not in log and log.count("started:") == 1
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["files"] == ["parser"]

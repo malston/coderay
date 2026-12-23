@@ -800,3 +800,21 @@ def test_format_session_summary_says_how_many_of_a_labels_calls_were_cached():
     out = format_session_summary(usage, wall_seconds=1.0)
     assert "6 calls (5 cached)" in _call_line(out, "write-chapter")
     assert "cached" not in _call_line(out, "select-files")
+
+
+@pytest.mark.parametrize("hard", [False, True])
+def test_write_chapter_files_replaces_a_link_and_leaves_its_target_alone(tmp_path, hard):
+    out = tmp_path / "out"
+    out.mkdir()
+    keep = tmp_path / "keep.txt"
+    keep.write_text("keep", encoding="utf-8")
+    names = [ch["filename"] for ch in _chapters()]
+    names += [n.replace(".md", ".html") for n in names]
+    for name in names:
+        (out / name).hardlink_to(keep) if hard else (out / name).symlink_to(keep)
+
+    write_chapter_files(_chapters(), "myrepo", str(out), [], generated_at="2026-08-31")
+
+    assert keep.read_text(encoding="utf-8") == "keep"
+    for name in names:
+        assert not (out / name).is_symlink() and (out / name).read_text(encoding="utf-8") != "keep"
