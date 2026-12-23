@@ -16,6 +16,7 @@ from .call_llm import (  # noqa: F401
     resolve_provider_and_model,
 )
 from .llm import (  # noqa: F401
+    CARD_START,
     bundle_first,
     card_call,
     escape_boundary,

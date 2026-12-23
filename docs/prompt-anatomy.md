@@ -271,6 +271,10 @@ migration directory with the most timestamped entries.
 | `migration-acts.md`  | 5,353 | yes        | 104 (names) | 5,457    | 0 or 1            |
 | shared overview      | 3,351 | voice only | 0           | 3,351    | 1                 |
 
+After a reply with no `###` card in it, each of the four templates gets a
+numbered line at the end of the next try's prompt. For `table-deep-dive.md` that
+is only the batch whose reply was rejected.
+
 Two things here catch out anyone estimating cost.
 
 `table-deep-dive.md` fires once per batch of four tables, and the table count

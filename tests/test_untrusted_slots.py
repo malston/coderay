@@ -148,8 +148,9 @@ def test_migration_acts_marks_the_migration_names(monkeypatch):
     from crawl.analyses.schema import nodes as n
     sent = _capture(monkeypatch, n)
     names = [f"2024010{i}_{INJECTION}" for i in range(n.MIGRATION_FLOOR)]
+    node = n.MigrationActs()
     with pytest.raises(Sent):
-        n.MigrationActs().exec(names)
+        node.exec(node.prep({"migration_names": names}))
     _only_inside_tags(sent[0], INJECTION)
 
 
