@@ -52,7 +52,7 @@ def test_a_provider_key_alone_does_not_turn_the_live_test_on(monkeypatch, key):
     _assert_off_reason(reason)
 
 
-@pytest.mark.parametrize("value", ["", "0", "true"])
+@pytest.mark.parametrize("value", ["", "0", "true", "false", "no", "yes", "10", " 1"])
 def test_only_exactly_1_turns_the_live_test_on(monkeypatch, value):
     monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
     monkeypatch.setenv("CRAWL_LIVE_TESTS", value)

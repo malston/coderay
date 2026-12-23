@@ -22,10 +22,11 @@ Run the full suite, not a narrowed one, before calling a change verified.
 
 ## The live test stays off
 
-`make verify` leaves `tests/test_smoke.py` skipped, so one skipped test in the
-counts line is expected. That test runs a real `crawl tour` and makes paid LLM
-calls, so it costs money every time. Run it only when the owner says yes to that
-run, and never export the variable that turns it on:
+`make verify` leaves `tests/test_smoke.py` skipped, which counts as one skipped
+test in the counts line. A few others can skip by platform, such as on a
+case-sensitive disk or when run as root. The smoke test runs a real `crawl tour`
+and makes paid LLM calls. Treat every run as paid: run it only when the owner
+says yes to that run, and never export the variable that turns it on:
 
 ```bash
 CRAWL_LIVE_TESTS=1 uv run pytest tests/test_smoke.py -q -rs
@@ -33,6 +34,11 @@ CRAWL_LIVE_TESTS=1 uv run pytest tests/test_smoke.py -q -rs
 
 It also needs a provider key in the environment. "The live test" in
 `CONTRIBUTING.md` has the details, including the command for a key kept in `.env`.
+
+A live run makes paid calls unless crawl's response cache already holds the
+replies. A repeat run can then pass without contacting the provider, so don't
+report that pass as proof the provider works. Adding `LLM_CACHE=0` to the command
+forces real, paid calls.
 
 ## Read the verdict
 

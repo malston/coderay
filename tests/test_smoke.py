@@ -10,7 +10,8 @@ _TURNED_ON = os.environ.get("CRAWL_LIVE_TESTS") == "1"
 _HAS_KEY = any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"))
 
 # A key alone is not enough: a developer who exports one for crawl itself would
-# pay for a tour on every suite run. tests/test_smoke_opt_in.py pins this.
+# pay for a tour just by running the suite, whenever crawl's response cache did
+# not already hold the replies. tests/test_smoke_opt_in.py pins this.
 pytestmark = pytest.mark.skipif(
     not (_TURNED_ON and _HAS_KEY),
     reason=(
