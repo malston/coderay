@@ -213,6 +213,9 @@ All three prompts carry the same bundle.
 | `trace.md`      | 5,901 | yes        | 5,988   | 11,889   | 1     |
 | shared overview | 3,351 | voice only | 0       | 3,351    | 1     |
 
+After a reply with no `###` card in it, each of the three templates gets a
+numbered line at the end of the next try's prompt.
+
 ## architecture
 
 Five nodes. Overlays process declarations, environment variable names, declared

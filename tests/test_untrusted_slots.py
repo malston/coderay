@@ -44,7 +44,10 @@ def _capture(monkeypatch, nodes_module, reply=None):
             raise Sent
         return reply
 
-    monkeypatch.setattr(nodes_module, "call_llm", fake)
+    # A nodes module that calls the model only through a crawl.core helper has
+    # no call_llm of its own to patch.
+    if hasattr(nodes_module, "call_llm"):
+        monkeypatch.setattr(nodes_module, "call_llm", fake)
     monkeypatch.setattr(llm_module, "call_llm", fake)
     return sent
 

@@ -38,14 +38,14 @@ def test_build_bundle_still_builds_a_bundle_when_it_finds_one_layer(tmp_path):
 
 def test_pipeline_stores_markdown_and_the_diagram(monkeypatch):
     reply = "```mermaid\nflowchart LR\n  a --> b\n```\n\n" + CARDS
-    monkeypatch.setattr(n, "call_llm", lambda prompt: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: reply)
     shared = {"codebase": "x"}
     n.Pipeline().run(shared)
     assert shared["pipeline_md"].startswith("```mermaid")
     assert shared["pipeline_diagram"] == "flowchart LR\n  a --> b"
 
 def test_pipeline_leaves_the_diagram_empty_when_none_is_drawn(monkeypatch):
-    monkeypatch.setattr(n, "call_llm", lambda prompt: CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: CARDS)
     shared = {"codebase": "x"}
     n.Pipeline().run(shared)
     assert shared["pipeline_diagram"] == ""
@@ -57,7 +57,7 @@ def test_pipeline_retries_a_reply_with_no_cards(monkeypatch):
         calls.append(prompt)
         return "no cards here" if len(calls) < 3 else CARDS
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
     node = n.Pipeline()
     node.wait = 0
     shared = {"codebase": "x"}
@@ -66,20 +66,20 @@ def test_pipeline_retries_a_reply_with_no_cards(monkeypatch):
     assert shared["pipeline_md"] == CARDS.strip()
 
 def test_layer_code_stores_markdown(monkeypatch):
-    monkeypatch.setattr(n, "call_llm", lambda prompt: CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: CARDS)
     shared = {"codebase": "x"}
     n.LayerCode().run(shared)
     assert shared["layercode_md"] == CARDS.strip()
 
 def test_trace_pulls_the_endpoint_out_of_the_reply(monkeypatch):
     reply = "**Endpoint:** POST /json/messages\n\n" + CARDS
-    monkeypatch.setattr(n, "call_llm", lambda prompt: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: reply)
     shared = {"codebase": "x"}
     n.Trace().run(shared)
     assert shared["trace_endpoint"] == "POST /json/messages"
 
 def test_trace_tolerates_a_reply_with_no_endpoint_line(monkeypatch):
-    monkeypatch.setattr(n, "call_llm", lambda prompt: CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda prompt: CARDS)
     shared = {"codebase": "x"}
     n.Trace().run(shared)
     assert shared["trace_endpoint"] == ""
@@ -97,7 +97,7 @@ def test_the_codebase_slot_is_filled(monkeypatch):
         seen["p"] = prompt
         return CARDS
 
-    monkeypatch.setattr(n, "call_llm", capture)
+    monkeypatch.setattr("crawl.core.llm.call_llm", capture)
     n.Pipeline().run({"codebase": "MARKER_TEXT"})
     assert "MARKER_TEXT" in seen["p"]
     assert "{codebase}" not in seen["p"]

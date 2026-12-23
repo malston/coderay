@@ -15,7 +15,7 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import drop_pointer, significant_drop
 from crawl.core.text import describe_patterns, unmatched_notes
-from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, extract_mermaid
+from crawl.core import Counts, bundle_first, card_call, prompt_label, read_prompt, extract_mermaid
 from crawl.core import patterns
 from . import backend_crawl as bc
 
@@ -116,13 +116,13 @@ class Pipeline(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return bundle_first(shared["codebase"], load_prompt("pipeline.md"))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["codebase"], load_prompt("pipeline.md")), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("pipeline"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "pipeline produced no `### Layer` cards"
-        return md
+            return card_call(prompt, rejected, "pipeline produced no `### Layer` cards")
 
     def post(self, shared, prep_res, exec_res):
         shared["pipeline_md"] = exec_res
@@ -139,13 +139,13 @@ class LayerCode(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return bundle_first(shared["codebase"], load_prompt("layer-code.md"))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["codebase"], load_prompt("layer-code.md")), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("layer-code"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "layer-code produced no `### Layer` cards"
-        return md
+            return card_call(prompt, rejected, "layer-code produced no `### Layer` cards")
 
     def post(self, shared, prep_res, exec_res):
         shared["layercode_md"] = exec_res
@@ -161,13 +161,13 @@ class Trace(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return bundle_first(shared["codebase"], load_prompt("trace.md"))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["codebase"], load_prompt("trace.md")), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("trace"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "trace produced no `###` cards"
-        return md
+            return card_call(prompt, rejected, "trace produced no `###` cards")
 
     def post(self, shared, prep_res, exec_res):
         ep = re.search(r"\*\*Endpoint:\*\*\s*(.+)", exec_res)
