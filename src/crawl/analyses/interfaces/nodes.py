@@ -18,8 +18,8 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import (DETERMINISTIC_FAILURES, Counts, EmptyReply, PromptTooLarge,
-                        ResponseTruncated, bundle_first, call_llm, prompt_label,
-                        read_prompt, fill, untrusted, yaml_call)
+                        ResponseTruncated, bundle_first, call_llm, card_call,
+                        prompt_label, read_prompt, fill, untrusted, yaml_call)
 from crawl.core import patterns
 from crawl.core.preview import PATH_LIMIT
 from crawl.core.text import printable
@@ -125,13 +125,13 @@ class ApiMenu(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return bundle_first(shared["routes"], load_prompt("api-menu.md"))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["routes"], load_prompt("api-menu.md")), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("api-menu"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "menu produced no `###` feature-group cards"
-        return md
+            return card_call(prompt, rejected, "menu produced no `###` feature-group cards")
 
     def post(self, shared, prep_res, exec_res):
         opener, groups_md, tour_md = split_menu(exec_res)
@@ -154,13 +154,14 @@ class TraceActions(Node):
 
     def prep(self, shared):
         groups = "\n".join(shared["group_names"]) or shared.get("groups_md", "")[:4000]
-        return bundle_first(shared["routes"], fill(load_prompt("trace-action.md"), groups=groups))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["routes"],
+                            fill(load_prompt("trace-action.md"), groups=groups)), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("trace-action"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "trace produced no `###` flow cards"
-        return md
+            return card_call(prompt, rejected, "trace produced no `###` flow cards")
 
     def post(self, shared, prep_res, exec_res):
         shared["flows_md"] = exec_res

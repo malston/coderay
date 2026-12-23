@@ -249,6 +249,8 @@ could be read. That second part cannot be sized before the run, the same way
 tour's bundle cannot. When a reply comes back empty or with no diagram in it, the
 next try joins one numbered line to the end of this prompt saying so, which also
 keeps the response cache from replaying the rejected reply.
+After a reply with no `###` card in it, `api-menu.md` and `trace-action.md` get a
+numbered line at the end the same way.
 
 ## schema
 
