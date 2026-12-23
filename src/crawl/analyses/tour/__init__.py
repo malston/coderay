@@ -216,10 +216,10 @@ def run(args) -> None:
     require_directory(args.repo_path)
 
     provider, model = resolve_provider_and_model()
+    out = make_output_dir(args.out, default_output_dir(args.repo_path, args.instructions))
     ensure_priced(provider, model)
 
     name = os.path.basename(os.path.abspath(args.repo_path))
-    out = make_output_dir(args.out, default_output_dir(args.repo_path, args.instructions))
 
     reset_usage()
     open_prompt_log(out)

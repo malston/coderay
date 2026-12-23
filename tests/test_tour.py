@@ -1,4 +1,5 @@
 import argparse
+import os
 
 import pytest
 
@@ -451,3 +452,31 @@ def test_a_second_run_into_the_default_folder_replaces_what_the_first_left(tmp_p
     log = (out / "run.log").read_text(encoding="utf-8")
     assert "parser" in log and "engine" not in log and log.count("started:") == 1
     assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["files"] == ["parser"]
+
+
+# ---- agent-projects-8c3n: the tour's folder stops being writable during the run
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
+@pytest.mark.parametrize("cache, said", [("1", 1), ("0", 0)])
+def test_a_tour_that_loses_its_folder_says_whether_a_rerun_pays_again(
+        tmp_path, monkeypatch, capsys, cache, said):
+    import crawl.analyses.tour as tour
+    from crawl.core.files import write_text_atomic
+    monkeypatch.setenv("LLM_CACHE", cache)
+    out, args = _tour_run_writing_a_log(tmp_path, monkeypatch, [{"name": "Engine"}])
+
+    def write_after_the_folder_closes(*a, **k):
+        out.chmod(0o500)
+        write_text_atomic(str(out / "index.html"), "a report")
+
+    monkeypatch.setattr(tour, "write_index_html", write_after_the_folder_closes)
+    try:
+        with pytest.raises(PermissionError, match="index.html"):
+            run(args)
+    finally:
+        out.chmod(0o700)
+
+    err = capsys.readouterr().err
+    assert "the partial run state could not be written" in err
+    assert err.count("The replies received so far are in the response cache: the same command with "
+                     "--out naming another folder does not pay for them again.\n") == said
