@@ -20,6 +20,24 @@ the branch's base (default `origin/main`).
 
 Run the full suite, not a narrowed one, before calling a change verified.
 
+## The live test stays off
+
+`make verify` leaves `tests/test_smoke.py` skipped, which counts as one skipped
+test in the counts line. A few others can skip by platform, such as on a
+case-sensitive disk or when run as root. The smoke test runs a real `crawl tour`.
+With the command below, every run contacts the provider and costs money. Run it
+only when the owner says yes to that run, and never export `CRAWL_LIVE_TESTS`:
+
+```bash
+CRAWL_LIVE_TESTS=1 LLM_CACHE=0 uv run pytest tests/test_smoke.py -q -rs
+```
+
+It also needs a provider key in the environment. "The live test" in
+`CONTRIBUTING.md` has the details, including the command for a key kept in `.env`.
+
+`LLM_CACHE=0` is there because crawl reuses saved replies, so a run without it
+can pass without contacting the provider.
+
 ## Read the verdict
 
 - The first line is the verdict: `verify: PASS` or `verify: FAIL`, with the reason.

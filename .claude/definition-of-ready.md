@@ -64,6 +64,7 @@ worker cannot act on.
 <!-- Fill these in. The auditor reads them verbatim. -->
 
 - Test command: `make test` (`uv run pytest tests/ -q`)
+- Live test: `CRAWL_LIVE_TESTS=1 LLM_CACHE=0 uv run pytest tests/test_smoke.py -q -rs`, with a provider key in the environment. With that command, every run contacts the provider and costs money. `LLM_CACHE=0` is there because crawl reuses saved replies, so a run without it can pass without contacting the provider. `make test` skips the test unless `CRAWL_LIVE_TESTS` is exported. No bead's proof should need it unless the owner agreed.
 - Source layout: `src/crawl/core/` holds standalone modules, one file per concern (`call_llm.py`, `estimate.py`, `pricing.py`, etc.); `src/crawl/analyses/<name>/` holds one directory per analysis type (`architecture/`, `backend/`, `git_history/`, `interfaces/`, `product_intent/`, `schema/`, `tour/`); `tests/` mirrors both.
 - Reasonable slice size: one core module or one analysis type per bead.
 - Things that always need a `human` tag here: any change to a prompt template (see `docs/prompt-anatomy.md` -- these change what gets sent to the LLM and its cost, and are not a mechanical edit a worker should decide alone).
