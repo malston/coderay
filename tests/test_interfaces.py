@@ -609,3 +609,119 @@ def test_empty_matches_spend_no_budget_in_the_read(tmp_path):
     _text, _files, kept, _cut = rf.from_proposal(
         str(tmp_path), ["api/a.py", "api/b.py", "api/c.py", "api/z.py"], max_chars=budget)
     assert kept == ["api/z.py"]
+
+
+# ---- agent-projects-iaq1.1: a report whose sequence diagram could not be drawn
+
+CUT_OFF = "the model's reply was cut off before it finished"
+UNDRAWN_NOTE = "The endpoint sequence diagram could not be drawn; its section says why."
+
+
+def _undrawn(**over):
+    return {"repo_path": "/tmp/toy_repo", "opener": "A booking API.",
+            "group_names": ["Booking (12)"], "groups_md": "### Booking (12)\nbody",
+            "flows_md": "### Flow\nbody", "route_files": ["app/urls.py"],
+            "sequence_md": "", "sequence_error": CUT_OFF, "sequence_endpoint": "POST /api/book",
+            "sequence_grounded": True, "sequence_fallback": None, "sequence_dropped": [], **over}
+
+
+@pytest.mark.parametrize("over", [
+    {},
+    {"sequence_grounded": False},
+    {"sequence_fallback": "app/urls.py"},
+    {"sequence_fallback": "app/urls.py", "sequence_dropped": ["gone.py"]},
+    {"sequence_dropped": ["gone.py"]},
+    {"sequence_fallback": "app/urls.py", "sequence_pick_error": "PromptTooLarge"},
+])
+def test_both_pages_say_the_diagram_could_not_be_drawn_and_why(over):
+    """The other notes describe a diagram, so with none there they would point
+    the reader at something missing. The error note replaces them all."""
+    import html as html_module
+    from crawl.core.render import render_html, render_markdown
+
+    shared = _undrawn(**over)
+    page = html_module.unescape(render_html(interfaces, "repo", shared))
+    markdown = render_markdown(interfaces, "repo", shared)
+    html_section = page[page.index(">Endpoint sequence<"):page.index("<footer>")]
+    md_section = markdown[markdown.index("## Endpoint sequence"):]
+
+    assert ("<strong>The sequence diagram could not be drawn:</strong> "
+            f"{CUT_OFF}. The other sections are not affected.") in html_section
+    assert ("**The sequence diagram could not be drawn:** "
+            f"{CUT_OFF}. The other sections are not affected.") in md_section
+    assert '<div class="card-top">POST /api/book</div>' in html_section
+    assert '<pre class="mermaid">' not in html_section
+    for section in (html_section, md_section):
+        assert "The diagram below" not in section
+        assert "drawn from" not in section.lower()
+        assert "gone.py" not in section
+
+
+def test_the_footer_and_the_preamble_say_the_diagram_is_missing():
+    drawn = _undrawn(sequence_error=None)
+    before, before_md = interfaces._footer(drawn), interfaces._md_preamble(drawn)
+    assert "could not be drawn" not in before + before_md
+    assert interfaces._footer(_undrawn()) == f"{before} {UNDRAWN_NOTE}"
+    assert interfaces._md_preamble(_undrawn()) == f"{before_md}\n_{UNDRAWN_NOTE}_\n"
+
+
+def test_the_overview_is_not_told_about_a_diagram_that_was_not_drawn():
+    spec = interfaces.overview_spec(_undrawn())
+    assert [t for t, _ in spec["sections"]] == ["Feature menu", "The tour", "Action flows"]
+    assert spec["facts"] == "A booking API. 1 feature groups."
+
+
+def test_the_overview_spec_is_unchanged_when_the_diagram_was_drawn():
+    spec = interfaces.overview_spec(_undrawn(sequence_error=None))
+    assert spec["sections"][3] == (
+        "Endpoint sequence", "a message-by-message diagram of one endpoint, request to response")
+    assert spec["facts"] == ("A booking API. 1 feature groups. "
+                             "Endpoint diagrammed: POST /api/book.")
+
+
+def test_a_run_whose_diagram_call_fails_still_writes_the_whole_report(
+        tmp_path, monkeypatch, capsys):
+    """The bug end to end: a truncated diagram reply ended the run before the
+    overview, the pages and the manifest were written."""
+    import importlib
+    import json
+    from crawl.core.call_llm import ResponseTruncated
+
+    repo, out = tmp_path / "toy_repo", tmp_path / "out"
+    (repo / "pages/api").mkdir(parents=True)
+    (repo / "pages/api/book.ts").write_text("export default function book() {}\n", encoding="utf-8")
+    (repo / "lib").mkdir()
+    (repo / "lib/db.ts").write_text("export const save = () => {}\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    overview_prompts = []
+
+    def surface(prompt):
+        if "draw as a sequence diagram" in prompt:
+            return ('```yaml\nendpoint: "POST /api/book"\nfiles:\n'
+                    '  - pages/api/book.ts\n  - lib/db.ts\n```')
+        if "export const save" in prompt:      # the diagram prompt alone carries it
+            raise ResponseTruncated("cut off; raise LLM_MAX_OUTPUT_TOKENS")
+        return "Opener.\n\n### Booking (1)\nbody\n"
+
+    def overview(prompt):
+        overview_prompts.append(prompt)
+        return "## Welcome\nA booking API.\n"
+
+    for module, fake in (("crawl.analyses.interfaces.nodes", surface),
+                         ("crawl.core.llm", surface), ("crawl.core.overview", overview)):
+        monkeypatch.setattr(importlib.import_module(module), "call_llm", fake)
+
+    interfaces.run(argparse.Namespace(repo_path=str(repo), out=str(out), codebase_budget=900_000))
+
+    assert "could not be drawn (ResponseTruncated: " in capsys.readouterr().out
+    assert "could not be drawn" in (out / "index.md").read_text(encoding="utf-8")
+    page = (out / "index.html").read_text(encoding="utf-8")
+    assert "could not be drawn" in page and "A booking API." in page
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["files"] == ["pages/api/book.ts", "lib/db.ts"]
+    assert not (out / "run_state.json").exists()
+    assert not (out / "manifest.stopped.json").exists()
+    assert len(overview_prompts) == 1
+    assert "Endpoint sequence" not in overview_prompts[0]
+    assert "Endpoint diagrammed" not in overview_prompts[0]

@@ -1,7 +1,8 @@
 import pytest
 
 import crawl.core.llm as llm_module
-from crawl.core.call_llm import DETERMINISTIC_FAILURES
+from crawl.core.call_llm import (CACHE_BREAKPOINT, DETERMINISTIC_FAILURES, EmptyReply,
+                                 PromptTooLarge, ResponseTruncated)
 from crawl.analyses.interfaces import nodes as n
 
 CARDS = "### Booking (12)\nbody\n\n### Auth (3)\nbody\n"
@@ -678,3 +679,173 @@ def test_find_routes_does_not_speak_for_files_no_budget_could_admit(tmp_path, ca
 
     n.FindRoutes().run({"repo_path": repo, "codebase_budget": 1_000_000})
     assert "estimate-token-usage" not in capsys.readouterr().out
+
+
+# ---- agent-projects-iaq1.1: the diagram call fails and the run goes on
+
+DIAGRAM = "```mermaid\nsequenceDiagram\n  a->>b: hi\n```"
+RETRY_LINE = ("\n\nYour previous reply was rejected: it had no Mermaid "
+              "`sequenceDiagram` in it. (retry {})")
+
+
+def _drawing(tmp_path, monkeypatch, *outcomes):
+    """A node whose pick always succeeds and whose diagram calls give
+    `outcomes` in order, an exception raised and a string returned. Returns
+    the node, its shared state and the list the diagram prompts land in."""
+    repo = _repo(tmp_path, {"pages/api/book.ts": 'const k = "AKIAIOSFODNN7EXAMPLE";\n'})
+    left, draws = list(outcomes), []
+
+    def reply(prompt):
+        if "sequence diagram" in prompt:
+            return ('```yaml\nendpoint: "POST /x"\nfiles:\n  - pages/api/book.ts\n'
+                    '  - pages/api/gone.ts\n```')
+        draws.append(prompt)
+        outcome = left.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    _fake_llm(monkeypatch, reply)
+    shared = {"repo_path": repo, "routes": "r", "menu_md": "m", "flows_md": "",
+              "route_files": ["pages/api/book.ts"]}
+    return _sequence_node(), shared, draws
+
+
+@pytest.mark.parametrize("failure", list(DETERMINISTIC_FAILURES))
+def test_a_diagram_call_that_hits_a_deterministic_failure_does_not_end_the_run(
+        tmp_path, monkeypatch, capsys, failure):
+    """These derive from SystemExit, so neither the retry loop nor
+    exec_fallback sees one: only a handler in exec keeps the report. One call,
+    since a retry would bill the same failure again."""
+    node, shared, draws = _drawing(
+        tmp_path, monkeypatch, failure("the reply\x1b[2K was cut; raise LLM_MAX_OUTPUT_TOKENS"))
+    node.run(shared)
+    assert len(draws) == 1
+    assert shared["sequence_md"] == ""
+    assert shared["sequence_error"] == {
+        ResponseTruncated: "the model's reply was cut off before it finished",
+        PromptTooLarge: "the prompt was larger than the model accepts"}[failure]
+    out = capsys.readouterr().out
+    assert out.count("could not be drawn") == 1
+    # The message names the setting to raise, so it reaches the console whole.
+    assert failure.__name__ in out and "raise LLM_MAX_OUTPUT_TOKENS" in out
+    assert "\x1b" not in out
+    assert "source files)" not in out
+
+
+def test_a_failed_diagram_keeps_what_its_try_learned(tmp_path, monkeypatch, capsys):
+    """The card titles itself with the endpoint, the manifest lists the files
+    the prompt carried, and the redaction count covers them once."""
+    node, shared, _draws = _drawing(tmp_path, monkeypatch, "prose", "prose", "prose")
+    node.run(shared)
+    assert shared["sequence_endpoint"] == "POST /x"
+    assert shared["sequence_files"] == ["pages/api/book.ts"]
+    assert shared["sequence_grounded"] is True
+    assert shared["sequence_fallback"] is None
+    assert shared["sequence_dropped"] == ["pages/api/gone.ts"]
+    assert shared["sequence_pick_error"] is None
+    assert shared["redactions"].total() == 1
+    assert "could not be drawn" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad,reason,named", [
+    ("no diagram here", "the model's last reply had no sequence diagram in it",
+     "AssertionError: no sequence diagram produced"),
+    (EmptyReply("anthropic returned an empty response"), "the model's last reply was empty",
+     "EmptyReply: anthropic returned an empty response"),
+])
+def test_three_replies_with_no_diagram_are_three_real_tries_and_then_no_diagram(
+        tmp_path, monkeypatch, capsys, bad, reason, named):
+    """call_llm caches a reply before the node looks at it, so an identical
+    prompt replays the rejected one: every try has to differ from the last.
+    The text before the breakpoint must not, or the provider's cached prefix
+    is lost with it."""
+    node, shared, draws = _drawing(tmp_path, monkeypatch, bad, bad, bad)
+    node.run(shared)
+    assert len(draws) == 3
+    first = draws[0]
+    assert "previous reply" not in first
+    assert draws[1] == first + RETRY_LINE.format(1)
+    assert draws[2] == first + RETRY_LINE.format(2)
+    assert len({p.partition(CACHE_BREAKPOINT)[0] for p in draws}) == 1
+    assert shared["sequence_md"] == "" and shared["sequence_error"] == reason
+    out = capsys.readouterr().out
+    assert out.count("could not be drawn") == 1 and named in out
+    assert "source files)" not in out
+
+
+def test_the_last_reply_names_the_reason(tmp_path, monkeypatch, capsys):
+    node, shared, _draws = _drawing(tmp_path, monkeypatch, EmptyReply("empty"), "prose", "prose")
+    node.run(shared)
+    assert shared["sequence_error"] == "the model's last reply had no sequence diagram in it"
+    assert "AssertionError" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["no diagram here", EmptyReply("empty")])
+def test_a_retry_that_draws_the_diagram_is_a_normal_run(tmp_path, monkeypatch, capsys, bad):
+    node, shared, draws = _drawing(tmp_path, monkeypatch, bad, DIAGRAM)
+    node.run(shared)
+    assert len(draws) == 2
+    assert shared["sequence_md"] == DIAGRAM and shared["sequence_error"] is None
+    out = capsys.readouterr().out
+    assert "could not be drawn" not in out and "(from 1 source files)" in out
+
+
+@pytest.mark.parametrize("reply", ["```mermaid\nflowchart TD\n```", "sequenceDiagram\n  a->>b: hi"])
+def test_either_mark_of_a_diagram_is_enough(tmp_path, monkeypatch, reply):
+    """What counts as a diagram is the same loose test as before a failed one
+    could be survived: tightening it would turn drawn diagrams into missing ones."""
+    node, shared, draws = _drawing(tmp_path, monkeypatch, reply)
+    node.run(shared)
+    assert len(draws) == 1
+    assert shared["sequence_md"] == reply and shared["sequence_error"] is None
+
+
+def test_a_second_run_of_the_node_starts_its_count_again(tmp_path, monkeypatch, capsys):
+    """The count lives on the prep result; on the node it would outlast a run."""
+    node, shared, draws = _drawing(tmp_path, monkeypatch, "prose", DIAGRAM, DIAGRAM)
+    node.run(shared)
+    node.run(shared)
+    assert draws[2] == draws[0]
+
+
+@pytest.mark.parametrize("outcomes,error", [
+    ([ConnectionError("reset")] * 3, ConnectionError),
+    (["prose", "prose", ConnectionError("reset")], ConnectionError),
+    ([RuntimeError("Gemini stopped early (finish_reason=SAFETY)")] * 3, RuntimeError),
+])
+def test_any_other_error_on_the_last_try_still_stops_the_run(
+        tmp_path, monkeypatch, outcomes, error):
+    node, shared, draws = _drawing(tmp_path, monkeypatch, *outcomes)
+    with pytest.raises(error, match="reset|Gemini stopped early"):
+        node.run(shared)
+    assert len(draws) == 3
+    assert "sequence_md" not in shared
+
+
+def test_a_network_error_adds_no_retry_line(tmp_path, monkeypatch):
+    """The line says the last reply was rejected; after a network error there
+    was no reply. The count is of rejected replies, not of tries."""
+    node, shared, draws = _drawing(
+        tmp_path, monkeypatch, ConnectionError("reset"), "prose", DIAGRAM)
+    node.run(shared)
+    assert draws[1] == draws[0]
+    assert draws[2] == draws[0] + RETRY_LINE.format(1)
+    assert shared["sequence_error"] is None
+
+
+def test_an_empty_reply_to_the_pick_still_stops_the_run(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, {"pages/api/book.ts": "export default book\n"})
+    picks = []
+
+    def reply(prompt):
+        if "sequence diagram" in prompt:
+            picks.append(prompt)
+            raise EmptyReply("anthropic returned an empty response")
+        return DIAGRAM
+
+    _fake_llm(monkeypatch, reply)
+    with pytest.raises(EmptyReply):
+        _sequence_node().run({"repo_path": repo, "routes": "r", "menu_md": "m", "flows_md": "",
+                              "route_files": ["pages/api/book.ts"]})
+    assert len(picks) == 3

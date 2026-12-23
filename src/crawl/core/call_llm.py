@@ -184,6 +184,14 @@ class PromptTooLarge(SystemExit):
 DETERMINISTIC_FAILURES = (ResponseTruncated, PromptTooLarge)
 
 
+class EmptyReply(RuntimeError):
+    """The model answered with no text. A RuntimeError like the other general
+    errors here, and not in DETERMINISTIC_FAILURES, because another try can
+    come back with text. It has a class of its own so a caller that can go on
+    without the reply can tell it from a wrong provider name, missing usage
+    data or a blocked reply (agent-projects-iaq1.1)."""
+
+
 def _too_large(detail, hint=INPUT_HINT):
     return PromptTooLarge(f"{detail}; {hint}")
 
@@ -496,7 +504,7 @@ def call_llm(prompt: str) -> str:
         text = resp.text
 
     if not text:
-        raise RuntimeError(f"{provider} returned an empty response")
+        raise EmptyReply(f"{provider} returned an empty response")
 
     _cache_put(provider, model, max_out, plain_prompt, text)
     return text

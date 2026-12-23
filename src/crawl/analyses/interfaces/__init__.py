@@ -80,10 +80,15 @@ def _source_note(shared):
 
 
 def _sequence_note(shared):
-    """Which note, if any, belongs beside the sequence diagram: the q2r.25
-    ungrounded warning takes precedence, then the 5wu.1 fallback-source note.
-    Shared between the HTML card and the markdown section's md_note hook so
-    both pages say the same thing (coderay-5wu.10)."""
+    """Which note, if any, belongs beside the sequence diagram: that there is
+    none and why (agent-projects-iaq1.1), then the q2r.25 ungrounded warning,
+    then the 5wu.1 fallback-source note. The last two describe a diagram, so
+    they are left out when there is none. Shared between the HTML card and the
+    markdown section's md_note hook so both pages say the same thing
+    (coderay-5wu.10)."""
+    if shared.get("sequence_error"):
+        return (f"**The sequence diagram could not be drawn:** {shared['sequence_error']}. "
+                "The other sections are not affected.")
     if not shared.get("sequence_grounded", True):
         return UNGROUNDED_NOTE
     return _source_note(shared)
@@ -151,21 +156,30 @@ def _hero_prefix(shared):
         '    </section>\n'
     )
 
+def _undrawn_note(shared):
+    """The footer's and the preamble's sentence about a missing sequence
+    diagram, or ""."""
+    return ("The endpoint sequence diagram could not be drawn; its section says why."
+            if shared.get("sequence_error") else "")
+
 def _footer(shared):
     found = len(shared.get("route_files", []))
     # route_files_read is what reached the bundle; the rest were dropped by the
     # size cap or read empty. Saying "read from N found files" overstates the
     # provenance of the whole report (coderay-q2r.24).
     read = len(shared.get("route_files_read", shared.get("route_files", [])))
+    undrawn = _undrawn_note(shared)
     of_found = "" if read == found else f" of {found} found"
     return (f"Read from {read} route files{of_found} &middot; "
             f"{len(shared.get('group_names', []))} feature groups."
-            + patterns.footer_note(shared) + citations.footer_note(shared))
+            + patterns.footer_note(shared) + citations.footer_note(shared)
+            + (f" {undrawn}" if undrawn else ""))
 
 def _md_preamble(shared):
     opener = shared.get("opener")
+    undrawn = _undrawn_note(shared)
     return ((opener.strip() + "\n" if opener else "") + patterns.md_note(shared)
-            + citations.md_note(shared))
+            + citations.md_note(shared) + (f"\n_{undrawn}_\n" if undrawn else ""))
 
 THEME = Theme(
     title_suffix="interfaces", eyebrow="Interfaces",
@@ -179,7 +193,11 @@ THEME = Theme(
 
 def sent(shared):
     """What left the machine: the route files read into the surface bundle and
-    the source files the sequence view read on the model's pick, each once (coderay-3eu)."""
+    the source files the sequence view read on the model's pick, each once
+    (coderay-3eu). The sequence files are listed when the diagram could not be
+    drawn too, since its prompt carried them. A prompt refused for its size may
+    not have been sent, and its files stay listed: this record may name a file
+    that did not leave, never miss one that did (agent-projects-iaq1.1)."""
     files = list(shared.get("route_files_read", []))
     files += [f for f in shared.get("sequence_files", []) if f not in files]
     return patterns.sent_paths(shared, {"files": files})
@@ -199,7 +217,10 @@ def build_flow():
     return Flow(start=find)
 
 def overview_spec(shared):
-    """Analysis-specific bits for the shared OverviewNode (crawl/core/nodes.py)."""
+    """Analysis-specific bits for the shared OverviewNode (crawl/core/nodes.py).
+    Without a sequence diagram the overview is not told of one, so it cannot
+    describe what the page does not have (agent-projects-iaq1.1)."""
+    drawn = not shared.get("sequence_error")
     name = repo_name_of(shared["repo_path"]) or shared["repo_path"]
     return {
         "name": name,
@@ -208,11 +229,11 @@ def overview_spec(shared):
             ("Feature menu", "every endpoint grouped by feature, biggest group first, each tagged public/user/admin"),
             ("The tour", "a short walk through the groups that say the most about the product"),
             ("Action flows", "which services fire, in order, for one user gesture"),
-            ("Endpoint sequence", "a message-by-message diagram of one endpoint, request to response"),
-        ],
+        ] + ([("Endpoint sequence", "a message-by-message diagram of one endpoint, request to response")]
+             if drawn else []),
         "facts": (f"{shared.get('opener', '')[:400]} "
-                  f"{len(shared.get('group_names', []))} feature groups. "
-                  f"Endpoint diagrammed: {shared.get('sequence_endpoint', '')}."),
+                  f"{len(shared.get('group_names', []))} feature groups."
+                  + (f" Endpoint diagrammed: {shared.get('sequence_endpoint', '')}." if drawn else "")),
     }
 
 

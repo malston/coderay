@@ -96,6 +96,7 @@ A five-stage pipeline ([FindRoutes](../src/crawl/analyses/interfaces/nodes.py), 
 - Expects a web API. Pointed at a repository with no surface files, the run stops before it spends an LLM call.
 - Known limitation, worth reading before you spend a run:
   - When the model's endpoint pick cannot be read, the sequence diagram falls back to the largest route file, preferring a Next.js `pages/api/` handler where there is one, and the card names the file it was drawn from and the named files that went unread. If nothing readable is left, the diagram is written from the route list alone and its `file:line` references are the model's inference; the card says so rather than reading like a grounded one.
+  - When the diagram itself cannot be drawn, because the model's reply was cut off, its prompt was too large, or the reply to the last of three tries was empty or had no diagram in it, the run finishes without it. The card and the footer say so, the card gives the reason, and the other sections are not affected. A network or login error still stops the run.
 - [`skill/INTERFACES.md`](../skill/INTERFACES.md) -- the analysis packaged as an agent skill.
 
 ## Schema
