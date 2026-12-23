@@ -75,7 +75,7 @@ def test_schema_tour_stores_the_erd_the_product_and_the_tables(monkeypatch):
     reply = ("**Product:** Acme Booking\n"
              "**Schema one-liner:** Bookings against rooms.\n\n"
              + ERD + "\n\n" + CARDS)
-    monkeypatch.setattr(n, "call_llm", lambda p: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: reply)
     shared = {"schema": "model users {}\nmodel orders {}", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
     assert shared["product_name"] == "Acme Booking"
@@ -90,7 +90,7 @@ def test_schema_tour_takes_the_er_diagram_not_whichever_fence_came_first(monkeyp
     """
     reply = ("**Product:** Acme\n\n"
              "```mermaid\nflowchart LR\n  a --> b\n```\n\n" + ERD + "\n\n" + CARDS)
-    monkeypatch.setattr(n, "call_llm", lambda p: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: reply)
     shared = {"schema": "model users {}\nmodel orders {}", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
     assert shared["erd"].startswith("erDiagram")
@@ -108,7 +108,7 @@ def test_schema_tour_names_the_product_after_the_directory_for_a_relative_path(
     repo = tmp_path / "toy_repo"
     repo.mkdir()
     monkeypatch.chdir(repo)
-    monkeypatch.setattr(n, "call_llm", lambda p: ERD + "\n\n" + CARDS)  # no **Product:** line
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: ERD + "\n\n" + CARDS)  # no **Product:** line
     shared = {"schema": "model users {}", "repo_path": "."}
     n.SchemaTour().run(shared)
     assert shared["product_name"] == "toy_repo"
@@ -116,7 +116,7 @@ def test_schema_tour_names_the_product_after_the_directory_for_a_relative_path(
 
 def test_trace_flows_is_given_the_table_list(monkeypatch):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: prompts.append(p) or CARDS)
     n.TraceFlows().run({"schema": "SCHEMA-TEXT", "table_list": ["users", "orders"]})
     assert "`users`, `orders`" in prompts[0]
     assert "SCHEMA-TEXT" in prompts[0]
@@ -126,7 +126,7 @@ def test_table_deep_dive_batches_the_tables(monkeypatch):
     """One call per BATCH tables, not one call for all of them: a single call
     for twenty detailed cards overflows the output budget and truncates."""
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: prompts.append(p) or CARDS)
     shared = {"schema": "s", "product_name": "Acme", "one_liner": "x",
               "table_list": [f"t{i}" for i in range(9)]}
     n.TableDeepDive().run(shared)
@@ -137,7 +137,7 @@ def test_table_deep_dive_batches_the_tables(monkeypatch):
 
 def test_table_deep_dive_drops_each_batch_preamble_so_the_cards_concatenate(monkeypatch):
     """A model that opens with prose would otherwise wedge it between batches."""
-    monkeypatch.setattr(n, "call_llm", lambda p: "Here are the tables:\n\n" + CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: "Here are the tables:\n\n" + CARDS)
     shared = {"schema": "s", "product_name": "Acme", "one_liner": "x",
               "table_list": ["a", "b", "c", "d", "e"]}
     n.TableDeepDive().run(shared)
@@ -149,7 +149,7 @@ def test_migration_acts_skips_a_history_too_short_to_cluster(monkeypatch):
     """Fewer than four migrations is not a roadmap, and asking anyway invites
     the model to invent one. The LLM must not be called at all."""
     calls = []
-    monkeypatch.setattr(n, "call_llm", lambda p: calls.append(p) or CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: calls.append(p) or CARDS)
     shared = {"migration_names": ["0001_initial", "0002_more"]}
     n.MigrationActs().run(shared)
     assert calls == []
@@ -157,9 +157,17 @@ def test_migration_acts_skips_a_history_too_short_to_cluster(monkeypatch):
     assert shared["migrations_sent"] == []  # nothing went, so the manifest says none
 
 
+def test_migration_acts_says_how_many_migrations_were_too_few(monkeypatch, capsys):
+    """Three, not two: prep returns a pair, and a message that counted the pair
+    would be right by accident for a history of two."""
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: CARDS)
+    n.MigrationActs().run({"migration_names": ["0001_a", "0002_b", "0003_c"]})
+    assert "skipped (3 migrations, too few to cluster)" in capsys.readouterr().out
+
+
 def test_migration_acts_clusters_a_real_history(monkeypatch):
     prompts = []
-    monkeypatch.setattr(n, "call_llm", lambda p: prompts.append(p) or CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: prompts.append(p) or CARDS)
     names = [f"0{i:03d}_change" for i in range(1, 7)]
     shared = {"migration_names": names}
     n.MigrationActs().run(shared)
@@ -179,7 +187,7 @@ def test_the_card_nodes_retry_a_reply_with_no_cards(monkeypatch, node_cls, key, 
         calls.append(prompt)
         return "prose, no cards" if len(calls) < 3 else CARDS
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
     node = node_cls()
     node.wait = 0
     shared = {"schema": "model users {}", **extra}
@@ -207,7 +215,7 @@ def test_migration_acts_retries_a_reply_with_no_act_cards(monkeypatch):
         calls.append(prompt)
         return "" if len(calls) < 3 else CARDS
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
     node = n.MigrationActs()
     node.wait = 0
     shared = {"migration_names": [f"0{i:03d}_change" for i in range(1, 7)]}
@@ -254,7 +262,7 @@ def test_schema_tour_filters_the_fallback_when_the_erd_will_not_parse(monkeypatc
     reply = ("**Product:** Acme\n\n"
              "```mermaid\nerDiagram\n  totally malformed\n```\n\n"
              "### Step 1 (`users`, `invented_table`)\nbody\n")
-    monkeypatch.setattr(n, "call_llm", lambda p: reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: reply)
     shared = {"schema": "model users {}", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
     assert shared["table_list"] == ["users"]
@@ -284,7 +292,7 @@ def test_deep_dive_keeps_finished_cards_when_a_later_batch_fails(monkeypatch):
             raise ResponseTruncated("response truncated")
         return "### one\nbody\n"
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
     shared = {"schema": "s", "product_name": "p", "one_liner": "o",
               "table_list": [f"t{i}" for i in range(8)]}
 
@@ -303,7 +311,7 @@ def test_deep_dive_resumes_after_the_batches_it_already_bought(monkeypatch):
             raise RuntimeError("connection reset")
         return f"### card {len(calls)}\nbody\n"
 
-    monkeypatch.setattr(n, "call_llm", reply)
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
     shared = {"schema": "s", "product_name": "p", "one_liner": "o",
               "table_list": [f"t{i}" for i in range(8)]}
     n.TableDeepDive().run(shared)
@@ -312,6 +320,69 @@ def test_deep_dive_resumes_after_the_batches_it_already_bought(monkeypatch):
     assert len(calls) == 3
     assert len(shared["deepdive_cards"]) == 2
     assert "### card 1" in shared["deepdive_md"]
+
+
+# ---- agent-projects-tdo1.4: a rejected batch gets a real retry of its own
+
+CARD_LINE = "\n\nYour previous reply was rejected: it had no `###` card in it. (retry {})"
+
+
+def _deep_dive(monkeypatch, tables, *replies):
+    """A deep dive over `tables` tables whose new prompts get `replies` in
+    order. The fake remembers replies as call_llm's cache does, so a repeated
+    prompt gets its old reply. Returns the node, its shared state and the list
+    every prompt lands in, repeats too: a batch must not even be sent again."""
+    left, cache, sent = list(replies), {}, []
+
+    def reply(prompt):
+        sent.append(prompt)
+        if prompt not in cache:
+            cache[prompt] = left.pop(0)
+        return cache[prompt]
+
+    monkeypatch.setattr("crawl.core.llm.call_llm", reply)
+    node = n.TableDeepDive()
+    node.wait = 0
+    shared = {"schema": "s", "product_name": "p", "one_liner": "o",
+              "table_list": [f"t{i}" for i in range(tables)]}
+    return node, shared, sent
+
+
+def test_deep_dive_retries_a_rejected_batch_without_buying_the_one_before_it(monkeypatch):
+    node, shared, sent = _deep_dive(monkeypatch, 8, "### one\nbody", "prose", "### two\nbody")
+    node.run(shared)
+    assert len(sent) == 3
+    assert "`t0`" in sent[0] and "`t4`" in sent[1]
+    assert sent[2] == sent[1] + CARD_LINE.format(1)
+    assert shared["deepdive_md"] == "### one\nbody\n\n### two\nbody"
+
+
+def test_deep_dive_keeps_a_rejection_out_of_the_next_batch(monkeypatch):
+    node, shared, sent = _deep_dive(monkeypatch, 8, "prose", "### one\nbody", "### two\nbody")
+    node.run(shared)
+    assert len(sent) == 3
+    assert sent[1] == sent[0] + CARD_LINE.format(1)
+    assert "`t4`" in sent[2] and "previous reply" not in sent[2]
+
+
+def test_deep_dive_shares_its_three_tries_between_the_batches(monkeypatch):
+    """One rejection in each of three batches uses up the node's tries. The
+    sixth reply is good, so a fourth try would show."""
+    node, shared, sent = _deep_dive(monkeypatch, 12, "prose", "### one\nbody", "prose",
+                                    "### two\nbody", "prose", "### three\nbody")
+    with pytest.raises(AssertionError) as e:
+        node.run(shared)
+    assert str(e.value) == "deep-dive produced no `###` cards for ['t8', 't9', 't10', 't11']"
+    assert len(sent) == 5
+    assert shared["deepdive_cards"] == ["### one\nbody", "### two\nbody"]
+
+
+def test_deep_dive_cuts_at_the_card_and_not_at_a_mention_of_one(monkeypatch):
+    """The rejection line itself says `###`, so a retry's opener may repeat it."""
+    reply = "My last reply had no `###` card. Here:\n\n### one\nbody"
+    node, shared, _sent = _deep_dive(monkeypatch, 1, reply)
+    node.run(shared)
+    assert shared["deepdive_md"] == "### one\nbody"
 
 
 # ---- coderay-46b.18: a real run past a significant drop says so
@@ -451,7 +522,7 @@ def test_a_proposed_schema_in_an_orm_the_recognizer_misses_keeps_its_tables(monk
     there `known` came back empty and dropped every table (PR review). A name
     the schema text contains is still grounded; an invented one is not."""
     erd = "```mermaid\nerDiagram\n  User ||--o{ Order : places\n  Order ||--o{ Ghost : haunts\n```"
-    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
     shared = {"schema": SQLALCHEMY, "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
     assert shared["table_list"] == ["User", "Order"]
@@ -461,7 +532,7 @@ def test_a_proposed_schema_does_not_take_column_names_or_types_for_tables(monkey
     """The fallback grounds names in declarations, not in every word: a header
     that backticks a column and a type must not make them tables (PR review)."""
     md = "### Step 1 (`User`, `id`, `Integer`)\nbody\n"
-    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + md)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: "**Product:** Shop\n\n" + md)
     shared = {"schema": SQLALCHEMY + "    id = Column(Integer, primary_key=True)\n",
               "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
@@ -476,7 +547,7 @@ def test_a_proposed_schema_does_not_take_column_names_or_types_for_tables(monkey
 ])
 def test_a_proposed_schema_recognizes_common_orm_declarations(monkeypatch, schema, table):
     erd = f"```mermaid\nerDiagram\n  {table} ||--o{{ Other : has\n```"
-    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
     shared = {"schema": schema, "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
     assert shared["table_list"] == [table]
@@ -485,7 +556,7 @@ def test_a_proposed_schema_recognizes_common_orm_declarations(monkeypatch, schem
 def test_a_convention_schema_keeps_the_strict_declaration_filter(monkeypatch):
     """Outside the fallback, a name must be a declared table, as before."""
     erd = "```mermaid\nerDiagram\n  User ||--o{ Order : places\n```"
-    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
     shared = {"schema": SQLALCHEMY, "schema_kind": "models", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)
     assert shared["table_list"] == []
@@ -495,7 +566,7 @@ def test_a_stray_recognizer_hit_does_not_shut_out_the_orm_names(monkeypatch):
     """`model for` in a comment gave the strict recognizer one name, and the
     fallback ran only when it found none (PR review)."""
     erd = "```mermaid\nerDiagram\n  Order ||--o{ Item : holds\n```"
-    monkeypatch.setattr(n, "call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
+    monkeypatch.setattr("crawl.core.llm.call_llm", lambda p: "**Product:** Shop\n\n" + erd + "\n\n" + CARDS)
     schema = "# Shared model for audit columns\nclass Order(Base):\n    pass\nclass Item(Base):\n    pass\n"
     shared = {"schema": schema, "schema_kind": "proposed", "repo_path": "/tmp/toy_repo"}
     n.SchemaTour().run(shared)

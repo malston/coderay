@@ -10,6 +10,7 @@ import crawl.core.llm as llm_module
 from crawl.analyses.architecture import nodes as architecture
 from crawl.analyses.backend import nodes as backend
 from crawl.analyses.interfaces import nodes as interfaces
+from crawl.analyses.schema import nodes as schema
 from crawl.core.call_llm import EmptyReply, _active_label
 
 CARDS = "### Booking (12)\nbody\n\n### Auth (3)\nbody\n"
@@ -37,6 +38,10 @@ ARCHITECTURE = {"codebase": "x"}
 MAPPED = {**ARCHITECTURE, "inventory_md": "### 1 · Gateway"}   # after Inventory has run
 BACKEND = {"codebase": "x"}
 INTERFACES = {"routes": "x", "group_names": ["Booking (12)"]}
+SCHEMA = {"schema": "x", "repo_path": "/tmp/toy_repo"}
+# After SchemaTour has run. One table, so the deep dive makes one batch.
+TOURED = {**SCHEMA, "product_name": "Acme", "one_liner": "x", "table_list": ["users"]}
+MIGRATIONS = {"migration_names": [f"000{i}_change" for i in range(schema.MIGRATION_FLOOR)]}
 
 ROWS = [
     Row(architecture, "Inventory", ARCHITECTURE, "inventory_md", "inventory",
@@ -55,6 +60,14 @@ ROWS = [
         "menu produced no `###` feature-group cards"),
     Row(interfaces, "TraceActions", INTERFACES, "flows_md", "trace-action",
         "trace produced no `###` flow cards"),
+    Row(schema, "SchemaTour", SCHEMA, "tour_md", "schema-tour",
+        "tour produced no `###` step cards"),
+    Row(schema, "TraceFlows", TOURED, "flows_md", "trace-flows",
+        "flows produced no `###` action cards"),
+    Row(schema, "TableDeepDive", TOURED, "deepdive_md", "table-deep-dive",
+        "deep-dive produced no `###` cards for ['users']"),
+    Row(schema, "MigrationActs", MIGRATIONS, "migration_md", "migration-acts",
+        "migration-acts produced no `###` act cards"),
 ]
 
 card_nodes = pytest.mark.parametrize(

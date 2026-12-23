@@ -16,7 +16,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, bundle_first, call_llm, untrusted, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import CARD_START, Counts, bundle_first, card_call, untrusted, prompt_label, read_prompt, fill, extract_mermaid
 from crawl.core import patterns
 from crawl.core.runner import repo_name_of
 from . import schema_find as sf
@@ -196,13 +196,13 @@ class SchemaTour(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return bundle_first(shared["schema"], load_prompt("schema-tour.md"))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["schema"], load_prompt("schema-tour.md")), {}
 
-    def exec(self, prompt):
+    def exec(self, inputs):
+        prompt, rejected = inputs
         with prompt_label("schema-tour"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "tour produced no `###` step cards"
-        return md
+            return card_call(prompt, rejected, "tour produced no `###` step cards")
 
     def post(self, shared, prep_res, exec_res):
         md = exec_res
@@ -240,15 +240,15 @@ class TraceFlows(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
+        # The dict counts rejected replies across this run's tries (card_call).
         return bundle_first(shared["schema"], fill(
             load_prompt("trace-flows.md"),
-            table_list=untrusted(", ".join(f"`{t}`" for t in shared["table_list"]), "tables")))
+            table_list=untrusted(", ".join(f"`{t}`" for t in shared["table_list"]), "tables"))), {}
 
-    def exec(self, prompt):
+    def exec(self, inputs):
+        prompt, rejected = inputs
         with prompt_label("trace-flows"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "flows produced no `###` action cards"
-        return md
+            return card_call(prompt, rejected, "flows produced no `###` action cards")
 
     def post(self, shared, prep_res, exec_res):
         shared["flows_md"] = exec_res
@@ -281,6 +281,9 @@ class TableDeepDive(Node):
             "tables": shared["table_list"],
             "template": load_prompt("table-deep-dive.md"),
             "cards": shared["deepdive_cards"],
+            # Counts rejected replies across this run's tries, each batch's
+            # prompt apart (card_call).
+            "rejected": {},
         }
 
     def exec(self, ctx):
@@ -297,11 +300,12 @@ class TableDeepDive(Node):
                 one_liner=ctx["one_liner"],
                 table_list=untrusted(", ".join(f"`{t}`" for t in batch), "tables")))
             with prompt_label("table-deep-dive"):
-                md = call_llm(prompt).strip()
-            assert "###" in md, f"deep-dive produced no `###` cards for {batch}"
+                md = card_call(prompt, ctx["rejected"],
+                               f"deep-dive produced no `###` cards for {batch}")
             # Keep only from the first card header on, so any preamble is dropped
-            # and the batches concatenate into one clean stream of cards.
-            cards.append(md[md.index("###"):])
+            # and the batches concatenate into one clean stream of cards. The
+            # search finds one, since card_call accepted the reply by it.
+            cards.append(md[CARD_START.search(md).start():])
         return "\n\n".join(cards)
 
     def post(self, shared, prep_res, exec_res):
@@ -326,28 +330,28 @@ class MigrationActs(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return shared["migration_names"]
+        # The dict counts rejected replies across this run's tries (card_call).
+        return shared["migration_names"], {}
 
-    def exec(self, migration_names):
+    def exec(self, inputs):
+        migration_names, rejected = inputs
         if len(migration_names) < MIGRATION_FLOOR:
             # Too few (or squashed) to reconstruct a roadmap; don't ask the LLM
             # to hallucinate one.
             return None
         prompt = fill(load_prompt("migration-acts.md"),
                       migration_names=untrusted("\n".join(migration_names), "migrations"))
+        # Without the card check an empty reply would pass for a history that is
+        # too short, and post would give that false reason (coderay-q2r.23).
         with prompt_label("migration-acts"):
-            md = call_llm(prompt).strip()
-        # The other three LLM nodes assert this; without it an empty reply
-        # renders the deliberate too-few note and states a false reason
-        # (coderay-q2r.23).
-        assert "###" in md, "migration-acts produced no `###` act cards"
-        return md
+            return card_call(prompt, rejected, "migration-acts produced no `###` act cards")
 
     def post(self, shared, prep_res, exec_res):
+        migration_names, _rejected = prep_res
         shared["migration_md"] = exec_res
         # Below the floor no prompt carried the names (coderay-3eu).
-        shared["migrations_sent"] = prep_res if exec_res is not None else []
+        shared["migrations_sent"] = migration_names if exec_res is not None else []
         if exec_res:
             print(f"  Migrations: {exec_res.count(chr(35) + '##')} acts")
         else:
-            print(f"  Migrations: skipped ({len(prep_res)} migrations, too few to cluster)")
+            print(f"  Migrations: skipped ({len(migration_names)} migrations, too few to cluster)")

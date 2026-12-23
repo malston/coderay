@@ -222,6 +222,11 @@ def yaml_call(prompt, normalize, retries=4):
     raise AssertionError(f"yaml_call gave up after {retries} tries. Last error: {last}")
 
 
+# Where a `###` card starts. card_call checks a reply for it, and a node that
+# drops the text before the first card cuts here, so the two cannot disagree.
+CARD_START = re.compile(r"^###\s", re.MULTILINE)
+
+
 # Joined to the end of a prompt by card_call. The end, so the text before
 # CACHE_BREAKPOINT is the same on every try; numbered, so the third try does
 # not replay the second's cached reply.
@@ -252,7 +257,7 @@ def card_call(prompt, rejected, missing):
     write: the same prompt again is already a real try."""
     k = rejected.get(prompt, 0)
     md = call_llm(prompt + CARD_RETRY_LINE.format(k=k) if k else prompt).strip()
-    if not re.search(r"^###\s", md, re.MULTILINE):
+    if not CARD_START.search(md):
         rejected[prompt] = k + 1
         raise AssertionError(missing)
     return md
