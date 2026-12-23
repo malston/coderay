@@ -197,6 +197,28 @@ def test_card_call_rejects_a_reply_with_no_card_after_one_call(monkeypatch, repl
     assert rejected == {CARD_PROMPT: 1}
 
 
+@pytest.mark.parametrize("reply", [
+    "Sorry, my previous reply had no `###` card in it. The API has 3 groups.",
+    "Intro.\n\n#### Booking\nbody",
+    "Intro.\n\n###Booking\nbody",
+], ids=["inside a sentence", "four hashes", "no space"])
+def test_card_call_rejects_hashes_that_do_not_start_a_card(monkeypatch, reply):
+    """The page cuts a card where a line starts with `### `, so a reply that
+    only mentions one renders no cards. The rejection line itself says `###`,
+    which a model may repeat back."""
+    sent, rejected = _card_replies(monkeypatch, reply), {}
+    with pytest.raises(AssertionError, match="no cards"):
+        llm.card_call(CARD_PROMPT, rejected, "no cards")
+    assert len(sent) == 1
+    assert rejected == {CARD_PROMPT: 1}
+
+
+def test_card_call_accepts_a_card_after_an_opener(monkeypatch):
+    reply = f"This API is about booking.\n\n{CARD}"
+    _card_replies(monkeypatch, reply)
+    assert llm.card_call(CARD_PROMPT, {}, "no cards") == reply
+
+
 def test_card_call_numbers_the_line_after_each_rejected_reply(monkeypatch):
     """The number keeps the third prompt off the second's cached reply. The
     text before the breakpoint is the provider's cached prefix and must hold."""

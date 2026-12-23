@@ -231,7 +231,9 @@ CARD_RETRY_LINE = ("\n\nYour previous reply was rejected: it had no `###` card i
 
 def card_call(prompt, rejected, missing):
     """Call the model once for a reply that must hold a `###` card, and return
-    it stripped. A reply without one raises AssertionError(missing).
+    it stripped. A reply without one raises AssertionError(missing). A card is a
+    line that starts with `###` and whitespace, which is where core/render.py
+    cuts one; `###` inside a sentence or `####` is not.
 
     There is no loop here: the node's own max_retries is the only one, so a
     rejected reply costs at most that many paid calls. What this adds is that
@@ -250,7 +252,7 @@ def card_call(prompt, rejected, missing):
     write: the same prompt again is already a real try."""
     k = rejected.get(prompt, 0)
     md = call_llm(prompt + CARD_RETRY_LINE.format(k=k) if k else prompt).strip()
-    if "###" not in md:
+    if not re.search(r"^###\s", md, re.MULTILINE):
         rejected[prompt] = k + 1
         raise AssertionError(missing)
     return md
