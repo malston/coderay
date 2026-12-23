@@ -14,7 +14,7 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import Counts, bundle_first, call_llm, prompt_label, read_prompt, fill, extract_mermaid
+from crawl.core import Counts, bundle_first, card_call, prompt_label, read_prompt, fill, extract_mermaid
 from . import arch_crawl as ac
 
 PROMPTS_DIR = resources.files("crawl.analyses.architecture") / "prompts"
@@ -116,13 +116,13 @@ class Inventory(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
-        return bundle_first(shared["codebase"], load_prompt("inventory.md"))
+        # The dict counts rejected replies across this run's tries (card_call).
+        return bundle_first(shared["codebase"], load_prompt("inventory.md")), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("inventory"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "inventory produced no `### N · node` cards"
-        return md
+            return card_call(prompt, rejected, "inventory produced no `### N · node` cards")
 
     def post(self, shared, prep_res, exec_res):
         md = exec_res
@@ -142,14 +142,14 @@ class TechStack(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
+        # The dict counts rejected replies across this run's tries (card_call).
         return bundle_first(shared["codebase"], fill(load_prompt("tech-stack.md"),
-                                                inventory=shared["inventory_md"]))
+                                                inventory=shared["inventory_md"])), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("tech-stack"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "tech-stack produced no `### N · node` cards"
-        return md
+            return card_call(prompt, rejected, "tech-stack produced no `### N · node` cards")
 
     def post(self, shared, prep_res, exec_res):
         shared["techstack_md"] = exec_res
@@ -164,14 +164,14 @@ class TraceRequest(Node):
         super().__init__(max_retries=3, wait=2)
 
     def prep(self, shared):
+        # The dict counts rejected replies across this run's tries (card_call).
         return bundle_first(shared["codebase"], fill(load_prompt("trace-request.md"),
-                                                inventory=shared["inventory_md"]))
+                                                inventory=shared["inventory_md"])), {}
 
-    def exec(self, prompt):
+    def exec(self, prep_res):
+        prompt, rejected = prep_res
         with prompt_label("trace-request"):
-            md = call_llm(prompt).strip()
-        assert "###" in md, "trace produced no `###` cards"
-        return md
+            return card_call(prompt, rejected, "trace produced no `###` cards")
 
     def post(self, shared, prep_res, exec_res):
         shared["trace_md"] = exec_res

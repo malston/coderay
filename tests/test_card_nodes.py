@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 import pytest
 
 import crawl.core.llm as llm_module
+from crawl.analyses.architecture import nodes as architecture
 from crawl.analyses.backend import nodes as backend
 from crawl.analyses.interfaces import nodes as interfaces
 from crawl.core.call_llm import EmptyReply, _active_label
@@ -32,10 +33,18 @@ class Row(NamedTuple):
         return copy.deepcopy(self.start)
 
 
+ARCHITECTURE = {"codebase": "x"}
+MAPPED = {**ARCHITECTURE, "inventory_md": "### 1 · Gateway"}   # after Inventory has run
 BACKEND = {"codebase": "x"}
 INTERFACES = {"routes": "x", "group_names": ["Booking (12)"]}
 
 ROWS = [
+    Row(architecture, "Inventory", ARCHITECTURE, "inventory_md", "inventory",
+        "inventory produced no `### N · node` cards"),
+    Row(architecture, "TechStack", MAPPED, "techstack_md", "tech-stack",
+        "tech-stack produced no `### N · node` cards"),
+    Row(architecture, "TraceRequest", MAPPED, "trace_md", "trace-request",
+        "trace produced no `###` cards"),
     Row(backend, "Pipeline", BACKEND, "pipeline_md", "pipeline",
         "pipeline produced no `### Layer` cards"),
     Row(backend, "LayerCode", BACKEND, "layercode_md", "layer-code",
