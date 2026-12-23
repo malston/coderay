@@ -246,7 +246,9 @@ uses `_PICK_PROMPT`, a string constant in `nodes.py` rather than a file on disk.
 which is 60,000, in this one prompt, plus `{handler_source}`, which holds whatever
 files the pick named, read back off disk, or the fallback file when none of them
 could be read. That second part cannot be sized before the run, the same way
-tour's bundle cannot.
+tour's bundle cannot. When a reply comes back empty or with no diagram in it, the
+next try joins one numbered line to the end of this prompt saying so, which also
+keeps the response cache from replaying the rejected reply.
 
 ## schema
 

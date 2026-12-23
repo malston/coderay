@@ -17,9 +17,11 @@ from importlib import resources
 from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
-from crawl.core import (DETERMINISTIC_FAILURES, Counts, bundle_first, call_llm,
-                        prompt_label, read_prompt, fill, untrusted, yaml_call)
+from crawl.core import (DETERMINISTIC_FAILURES, Counts, EmptyReply, PromptTooLarge,
+                        ResponseTruncated, bundle_first, call_llm, prompt_label,
+                        read_prompt, fill, untrusted, yaml_call)
 from crawl.core import patterns
+from crawl.core.preview import PATH_LIMIT
 from crawl.core.text import printable
 from . import routes_find as rf
 
@@ -217,13 +219,49 @@ def _pick_endpoint(menu, routes):
         return yaml_call(bundle_first(routes, fill(_PICK_PROMPT, menu=menu)), normalize)
 
 
+# Why a report has no sequence diagram, by the class of the failure. Fixed
+# text, because it reaches the page: an exception's message can quote the
+# provider or the reply, and goes to the console alone.
+UNDRAWN = {
+    ResponseTruncated: "the model's reply was cut off before it finished",
+    PromptTooLarge: "the prompt was larger than the model accepts",
+    AssertionError: "the model's last reply had no sequence diagram in it",
+    EmptyReply: "the model's last reply was empty",
+}
+
+# Joined to the end of the diagram prompt after a reply with no diagram.
+# call_llm caches a reply before the node looks at it, so the same prompt again
+# replays the rejected reply; the number keeps the third try off the second's.
+RETRY_LINE = ("\n\nYour previous reply was rejected: it had no Mermaid "
+              "`sequenceDiagram` in it. (retry {k})")
+
+
+class NoDiagram(AssertionError):
+    """The diagram call came back without a diagram. Retried like any failed
+    try; carries the result the node ends with if no try is left."""
+    def __init__(self, result):
+        super().__init__(result["error"])
+        self.result = result
+
+
+def _undrawn(result, failure):
+    """`result` for a report that goes out without the diagram."""
+    return {**result, "md": "", "error": UNDRAWN[type(failure)], "failure": failure}
+
+
 class EndpointSequence(Node):
     """Two steps: an LLM picks the endpoint and its source files, they are read,
     then an LLM draws the sequence diagram. When the pick is unusable, names no
     files, or names files none of which can be read, the diagram is drawn from
     the largest route file (a Next.js `pages/api/` handler if any) and the node
     records which file that was and which named files went unread, so the card
-    can say so."""
+    can say so.
+
+    When the diagram cannot be drawn, the run goes on without it: at once for a
+    DETERMINISTIC_FAILURE, and after the node's tries for a reply that is empty
+    or has no diagram in it. `sequence_md` is then empty and `sequence_error`
+    holds the reason the card gives. Every other error still stops the run
+    (agent-projects-iaq1.1)."""
     def __init__(self):
         super().__init__(max_retries=3, wait=2)
 
@@ -234,6 +272,11 @@ class EndpointSequence(Node):
             "menu": shared["menu_md"],
             "flow": first_card(shared.get("flows_md", "")),
             "route_files": shared["route_files"],
+            # Replies so far with no diagram in them. PocketFlow hands this
+            # dict to every try, and prep makes a new one for each run.
+            # cur_retry would also count tries lost to a network error, where
+            # no reply was rejected.
+            "no_diagram": 0,
         }
 
     def exec(self, ctx):
@@ -264,7 +307,8 @@ class EndpointSequence(Node):
             # Only the pick is lost: the fallback below still draws a diagram.
             # Step 2 is a separate call that may well succeed, since its routes
             # are capped at ROUTES_CAP, though its handler_source is not, and a
-            # diagram is a longer reply than the pick's YAML.
+            # diagram is a longer reply than the pick's YAML. If it fails the
+            # same way, step 2's own handler finishes the run without it.
             pick_error = type(e).__name__
             print(f"  Sequence: endpoint pick unusable, falling back "
                   f"({pick_error}: {e})")
@@ -310,26 +354,53 @@ class EndpointSequence(Node):
             load_prompt("endpoint-sequence.md"), flow=ctx["flow"],
             handler_source=(untrusted(handler_source, "source") if handler_source
                             else "(handler source unavailable)")))
-        with prompt_label("endpoint-sequence"):
-            md = call_llm(prompt).strip()
-        assert "```mermaid" in md or "sequenceDiagram" in md, "no sequence diagram produced"
+        if ctx["no_diagram"]:
+            prompt += RETRY_LINE.format(k=ctx["no_diagram"])
         # `grounded` says source existed; `fallback` and `dropped` say whether it
         # was the source the model named, so the card can tell the reader
         # (coderay-5wu.1).
-        return {"md": md, "endpoint": endpoint, "files": resolved,
-                "grounded": bool(handler_source.strip()),
-                "fallback": fallback, "dropped": dropped,
-                "pick_error": pick_error, "redactions": redactions}
+        result = {"error": None, "endpoint": endpoint, "files": resolved,
+                  "grounded": bool(handler_source.strip()),
+                  "fallback": fallback, "dropped": dropped,
+                  "pick_error": pick_error, "redactions": redactions}
+        try:
+            with prompt_label("endpoint-sequence"):
+                md = call_llm(prompt).strip()
+        except DETERMINISTIC_FAILURES as e:
+            # Not retried: the same prompt would bill the same failure again.
+            return _undrawn(result, e)
+        except EmptyReply as e:
+            ctx["no_diagram"] += 1
+            raise NoDiagram(_undrawn(result, e)) from e
+        if "```mermaid" not in md and "sequenceDiagram" not in md:
+            ctx["no_diagram"] += 1
+            raise NoDiagram(_undrawn(result, AssertionError("no sequence diagram produced")))
+        return {**result, "md": md}
+
+    def exec_fallback(self, prep_res, exc):
+        # The last try decides. A network or login error there says nothing
+        # about the diagram, so it stops the run whatever came before it.
+        if isinstance(exc, NoDiagram):
+            return exc.result
+        raise exc
 
     def post(self, shared, prep_res, exec_res):
         shared.setdefault("redactions", Counts()).merge(exec_res["redactions"])
         shared["sequence_md"] = exec_res["md"]
+        shared["sequence_error"] = exec_res["error"]
         shared["sequence_endpoint"] = exec_res["endpoint"]
         shared["sequence_files"] = exec_res["files"]
         shared["sequence_grounded"] = exec_res["grounded"]
         shared["sequence_fallback"] = exec_res["fallback"]
         shared["sequence_dropped"] = exec_res["dropped"]
         shared["sequence_pick_error"] = exec_res["pick_error"]
+        if exec_res["error"]:
+            # The whole message: a ResponseTruncated's ends with the setting to raise.
+            failure = exec_res["failure"]
+            why = printable(f"{type(failure).__name__}: {failure}", PATH_LIMIT)
+            print(f"  Sequence: the diagram could not be drawn ({why}); "
+                  "the report goes on without it")
+            return
         dropped = exec_res["dropped"]
         print(f"  Sequence: {printable(exec_res['endpoint'], 80) or 'endpoint'} "
               f"(from {len(exec_res['files'])} source files)"

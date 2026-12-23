@@ -637,6 +637,19 @@ def test_thinking_only_anthropic_response_raises(monkeypatch):
         call_llm("prompt")
 
 
+def test_an_empty_reply_has_its_own_class_that_retries_like_any_runtime_error(monkeypatch):
+    """agent-projects-iaq1.1. A caller that can go on without the reply has to
+    tell an empty one from the other general errors call_llm raises. It stays a
+    RuntimeError outside DETERMINISTIC_FAILURES, so every other caller's retry
+    loop treats it as before: another try can come back with text."""
+    from crawl.core import EmptyReply
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text=""))
+    with pytest.raises(EmptyReply, match="^anthropic returned an empty response$"):
+        call_llm("prompt")
+    assert issubclass(EmptyReply, RuntimeError)
+    assert not issubclass(EmptyReply, call_llm_module.DETERMINISTIC_FAILURES)
+
+
 def test_healthy_anthropic_response_is_cached_and_returned(monkeypatch, tmp_path):
     call_llm_module.CACHE_DIR = str(tmp_path)
     monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
@@ -1520,6 +1533,7 @@ def test_gemini_content_blocks_stay_retryable(monkeypatch, finish_reason):
         call_llm("prompt")
 
     assert not isinstance(excinfo.value, call_llm_module.ResponseTruncated)
+    assert not isinstance(excinfo.value, call_llm_module.EmptyReply)
     assert finish_reason in str(excinfo.value)
     assert "LLM_MAX_OUTPUT_TOKENS" not in str(excinfo.value)
 
