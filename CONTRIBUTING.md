@@ -7,7 +7,7 @@ make install       # uv sync --locked
 cp .env.example .env
 ```
 
-Add one API key to `.env`. See `.env.example` for the full list of keys. You need a key only to run the pipeline against a real repo (`crawl tour path/to/repo`). The test suite needs no key and no network access.
+Add one API key to `.env`. See `.env.example` for the full list of keys. You need a key only to run the pipeline against a real repo (`crawl tour path/to/repo`). By default the test suite needs no key and no network access. One opt-in test is the exception: see [The live test](#the-live-test).
 
 ## Running tests
 
@@ -15,7 +15,7 @@ Add one API key to `.env`. See `.env.example` for the full list of keys. You nee
 make test          # uv run pytest tests/ -q
 ```
 
-The tests fake LLM (large language model) calls at the `call_llm`/`yaml_call` boundary. See `tests/conftest.py`. The tests do not mock code deeper in the call stack. No test needs an API key or the network.
+The tests in this default run fake LLM (large language model) calls at the `call_llm`/`yaml_call` boundary. See `tests/conftest.py`. They do not mock code deeper in the call stack, and none of them needs an API key or the network. The live test fakes nothing, so the default run skips it.
 
 Run the suite three times before you call a change done, because two environment variables reach the code paths the estimate and the budgets depend on and a default-only run does not exercise them:
 
@@ -26,6 +26,17 @@ LLM_MAX_OUTPUT_TOKENS=128000 uv run pytest tests/ -q
 ```
 
 Use `uv run pytest`, not a bare `pytest`. A bare interpreter can resolve the editable `crawl` package to a different checkout. After a change that restores a token of the same length, clear `src/**/__pycache__`: Python invalidates bytecode by mtime and size, and a same-size edit can leave stale bytecode running.
+
+### The live test
+
+`tests/test_smoke.py` runs one real `crawl tour` over `tests/fixtures/toy_repo`. It makes paid LLM calls, so every run costs money. It is skipped unless `CRAWL_LIVE_TESTS` is exactly `1` and a provider key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`) is in the environment. CI does not run it.
+
+```bash
+CRAWL_LIVE_TESTS=1 uv run pytest tests/test_smoke.py -q -rs                   # key already in the shell
+CRAWL_LIVE_TESTS=1 uv run --env-file .env pytest tests/test_smoke.py -q -rs   # key in .env
+```
+
+Set the variable on that one command and do not export it. While it is exported beside a key, every run of the suite makes the paid calls again. `-rs` prints the reason if the test skips. `crawl` loads `.env` itself but pytest does not, which is why the second command passes the file in.
 
 ### What the suite holds
 

@@ -20,6 +20,20 @@ the branch's base (default `origin/main`).
 
 Run the full suite, not a narrowed one, before calling a change verified.
 
+## The live test stays off
+
+`make verify` leaves `tests/test_smoke.py` skipped, so one skipped test in the
+counts line is expected. That test runs a real `crawl tour` and makes paid LLM
+calls, so it costs money every time. Run it only when the owner says yes to that
+run, and never export the variable that turns it on:
+
+```bash
+CRAWL_LIVE_TESTS=1 uv run pytest tests/test_smoke.py -q -rs
+```
+
+It also needs a provider key in the environment. "The live test" in
+`CONTRIBUTING.md` has the details, including the command for a key kept in `.env`.
+
 ## Read the verdict
 
 - The first line is the verdict: `verify: PASS` or `verify: FAIL`, with the reason.

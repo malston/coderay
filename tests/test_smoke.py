@@ -6,9 +6,20 @@ import pytest
 
 FIXTURE_REPO = os.path.join(os.path.dirname(__file__), "fixtures", "toy_repo")
 
+_TURNED_ON = os.environ.get("CRAWL_LIVE_TESTS") == "1"
+_HAS_KEY = any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"))
+
+# A key alone is not enough: a developer who exports one for crawl itself would
+# pay for a tour on every suite run. tests/test_smoke_opt_in.py pins this.
 pytestmark = pytest.mark.skipif(
-    not any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY")),
-    reason="no API key set; smoke test needs a real LLM call",
+    not (_TURNED_ON and _HAS_KEY),
+    reason=(
+        "CRAWL_LIVE_TESTS=1 is set but no provider key is in the environment; "
+        "pytest does not read .env (see CONTRIBUTING.md)"
+        if _TURNED_ON else
+        "live test, off by default because it makes paid LLM calls; to run it, set "
+        "CRAWL_LIVE_TESTS=1 and a provider key (see CONTRIBUTING.md)"
+    ),
 )
 
 def test_crawl_tour_runs_end_to_end(tmp_path):
