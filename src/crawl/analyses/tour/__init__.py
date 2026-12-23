@@ -10,7 +10,7 @@ from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
                              pattern_flags, pattern_record, printable, unmatched_notes)
 from crawl.core.runner import (append_run_log, flag_instructions, format_session_summary,
-                                keeping_results, open_run_log,
+                                keeping_results, make_output_dir, open_run_log,
                                 report_redactions, require_directory, run_flow,
                                 run_state_writer, write_manifest)
 from crawl.analyses.tour.flow import create_tour_flow
@@ -219,8 +219,7 @@ def run(args) -> None:
     ensure_priced(provider, model)
 
     name = os.path.basename(os.path.abspath(args.repo_path))
-    out = args.out or default_output_dir(args.repo_path, args.instructions)
-    os.makedirs(out, exist_ok=True)
+    out = make_output_dir(args.out, default_output_dir(args.repo_path, args.instructions))
 
     reset_usage()
     open_prompt_log(out)

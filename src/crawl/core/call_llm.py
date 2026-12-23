@@ -33,7 +33,7 @@ import os
 import sys
 import time
 
-from .files import write_text_atomic
+from .files import append_log, write_text_atomic
 from .pricing import input_ceiling
 from .text import positive_int
 
@@ -125,16 +125,18 @@ def prompt_label(label):
 def open_prompt_log(out_dir):
     """Point the prompt log at out_dir/prompt_log.jsonl for this run when
     CRAWL_PROMPT_LOG=1, else leave it off. Clears any file an earlier run left,
-    since the default out_dir is the same one run to run."""
+    since the default out_dir is the same one run to run; when that file cannot
+    be removed the log is off for this run."""
+    _prompt_log["path"] = None
     if out_dir and os.environ.get("CRAWL_PROMPT_LOG") == "1":
         path = os.path.join(out_dir, "prompt_log.jsonl")
-        _prompt_log["path"] = path
         try:
             os.remove(path)
-        except OSError:
+        except FileNotFoundError:
             pass
-    else:
-        _prompt_log["path"] = None
+        except OSError:
+            return
+        _prompt_log["path"] = path
 
 
 def _log_prompt(label, provider, model, chars, cached):
@@ -151,8 +153,7 @@ def _log_prompt(label, provider, model, chars, cached):
         "chars": chars, "cached": cached,
     })
     try:
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        append_log(path, line)
     except OSError:
         pass
 
@@ -294,7 +295,13 @@ def _model_for(provider):
     }
     if provider not in models:
         raise RuntimeError(f"Unknown LLM_PROVIDER={provider!r}")
-    return models[provider]
+    model = models[provider]
+    # Refused here rather than cleaned wherever the name is printed. The message
+    # leaves the value out for the same reason.
+    if not model.isprintable():
+        raise SystemExit(f"{provider.upper()}_MODEL holds a line break or another character that "
+                         "cannot be printed; set it to a model name")
+    return model
 
 
 def _cache_path(provider, model, max_out, prompt):

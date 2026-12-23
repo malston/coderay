@@ -512,3 +512,31 @@ def write_text_atomic(path, text, mode=None):
                 os.unlink(tmp_path)
         raise
     return path
+
+
+# Windows has no O_NOFOLLOW.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def _write_line(path, flags, line):
+    # 0o666 less the umask is the mode a plain open() gives a new file.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | _NO_FOLLOW | flags, 0o666)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+
+
+def start_log(path, line):
+    """Create the log at `path` with `line` in it, for a file append_log adds to
+    while the run goes on. Whatever was at `path` is removed first, so a link
+    there is replaced and its target left alone, as write_text_atomic does.
+    Raises OSError, with nothing opened, when it cannot be removed."""
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path)
+    _write_line(path, os.O_EXCL, line)
+
+
+def append_log(path, line):
+    """Add `line` to the log at `path`, creating it when there is none. Raises
+    OSError when `path` is a symlink. In place rather than write_text_atomic's
+    rename, which would swap the file out from under a reader following it."""
+    _write_line(path, os.O_APPEND, line)

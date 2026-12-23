@@ -1,11 +1,14 @@
 import json
 import os
+import stat
 import subprocess
 import sys
 import textwrap
+import types
 
 import pytest
 
+from crawl.analyses import ANALYSES
 from crawl.core.redact import Counts
 from crawl.core.render import Section, Theme, render_html, render_markdown
 from crawl.core.runner import keeping_results, report_redactions, run_analysis, run_flow
@@ -595,3 +598,262 @@ def test_the_next_run_clears_a_stopped_manifest(tmp_path):
         run_analysis(_paid_then_stopped(), _Args(str(tmp_path), out=str(out)))
     run_analysis(_fake_analysis(), _Args(str(tmp_path), out=str(out)))
     assert not (out / "manifest.stopped.json").exists() and (out / "manifest.json").exists()
+
+
+# ---- agent-projects-fqos: a run's output folder and logs
+
+def _tree(root):
+    """Every path below `root`, with the text of each file."""
+    return {str(p.relative_to(root)): p.read_text(encoding="utf-8") if p.is_file() else None
+            for p in sorted(root.rglob("*"))}
+
+
+@pytest.fixture
+def in_a_repo(tmp_path, monkeypatch):
+    """A git repository as the working directory, a fake key, and a provider
+    SDK that records being reached instead of calling anything. Returns the
+    repository and that record."""
+    repo = tmp_path / "work" / "toy_repo"
+    repo.mkdir(parents=True)
+    (repo / "server.py").write_text("def handler():\n    return 1\n", encoding="utf-8")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+           "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "first"]):
+        subprocess.run([*git, *args], check=True)
+
+    reached = []
+
+    class Anthropic:
+        def __init__(self, *a, **k):
+            reached.append("anthropic")
+            raise SystemExit("a model call was made")
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Anthropic))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_CACHE", "0")
+    monkeypatch.chdir(repo)
+    return repo, reached
+
+
+def _default_folder_name(analysis):
+    return "toy_repo-beginner-tutorial-tour" if analysis == "tour" else f"toy_repo-{analysis}"
+
+
+def _crawl(monkeypatch, *argv):
+    from crawl import cli
+    monkeypatch.setattr(sys, "argv", ["crawl", *argv])
+    cli.main()
+
+
+@pytest.mark.parametrize("linked", ["output", "the folder inside it"])
+@pytest.mark.parametrize("analysis", list(ANALYSES))
+def test_a_run_stops_when_a_default_output_folder_is_a_symlink(
+        in_a_repo, tmp_path, monkeypatch, analysis, linked):
+    repo, reached = in_a_repo
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    elsewhere = tmp_path / "elsewhere"
+    inner = _default_folder_name(analysis)
+    if linked == "output":
+        link, filled = repo / "output", elsewhere / inner
+    else:
+        (repo / "output").mkdir()
+        link, filled = repo / "output" / inner, elsewhere
+    filled.mkdir(parents=True)
+    for name in ("keep.txt", "manifest.json", "run_state.json", "01_keep.md",
+                 "run.log", "prompt_log.jsonl"):
+        (filled / name).write_text("keep", encoding="utf-8")
+    link.symlink_to(elsewhere)
+    before = _tree(elsewhere)
+
+    with pytest.raises(SystemExit) as stop:
+        _crawl(monkeypatch, analysis, ".")
+
+    assert _tree(elsewhere) == before
+    assert str(stop.value) == (
+        f"crawl: {os.path.join(os.getcwd(), link.relative_to(repo))} is a symlink, and crawl does "
+        "not follow one to its default output folder. If you made it, name the folder with --out.")
+    assert reached == []
+
+
+@pytest.mark.parametrize("linked", ["output", "output/toy_repo-demo"])
+def test_a_dangling_link_at_a_default_output_folder_stops_the_run_too(tmp_path, monkeypatch, linked):
+    repo = tmp_path / "toy_repo"
+    repo.mkdir()
+    monkeypatch.chdir(tmp_path)
+    link = tmp_path / linked
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(tmp_path / "nowhere")
+
+    with pytest.raises(SystemExit, match="is a symlink, and crawl does not follow one"):
+        run_analysis(_fake_analysis(), _Args(str(repo)))
+
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_link_to_a_folder_in_the_same_working_directory_stops_the_run(tmp_path, monkeypatch):
+    repo = tmp_path / "toy_repo"
+    repo.mkdir()
+    (tmp_path / "reports").mkdir()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "output").symlink_to("reports")
+
+    with pytest.raises(SystemExit, match="name the folder with --out"):
+        run_analysis(_fake_analysis(), _Args(str(repo)))
+
+    assert list((tmp_path / "reports").iterdir()) == []
+
+
+def test_the_symlink_stop_is_one_line_whatever_the_folder_is_called(tmp_path, monkeypatch):
+    repo = tmp_path / "toy\nrepo\x1b[2J"
+    repo.mkdir()
+    (tmp_path / "output").mkdir()
+    (tmp_path / "reports").mkdir()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "output" / f"{repo.name}-demo").symlink_to(tmp_path / "reports")
+
+    with pytest.raises(SystemExit) as stop:
+        run_analysis(_fake_analysis(), _Args(str(repo)))
+
+    assert "is a symlink" in str(stop.value)
+    assert str(stop.value).isprintable()
+
+
+@pytest.mark.parametrize("below", ["", "new/report"])
+def test_an_out_folder_the_user_names_may_be_a_link_or_below_one(tmp_path, monkeypatch, below):
+    """The default folder being a link as well does not matter: --out is the way
+    past it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "named").symlink_to(tmp_path / "disk")
+    (tmp_path / "output").symlink_to(tmp_path / "disk")
+    out = os.path.join(str(tmp_path), "named", below)
+
+    assert run_analysis(_fake_analysis(), _Args(str(tmp_path), out=out)) == out
+
+    assert (tmp_path / "disk" / below / "index.html").is_file()
+    assert (tmp_path / "disk" / below / "manifest.json").is_file()
+
+
+def _link_at(path, kind, keep):
+    """Put a link at `path`: to the file `keep`, or to a name beside it that
+    does not exist."""
+    if kind == "symlink":
+        path.symlink_to(keep)
+    elif kind == "hard link":
+        os.link(keep, path)
+    else:
+        path.symlink_to(keep.with_name("nowhere.txt"))
+
+
+@pytest.fixture
+def out_and_keep(tmp_path):
+    """An output folder, and a file outside it that has to stay as it is."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (tmp_path / "kept").mkdir()
+    keep = tmp_path / "kept" / "keep.txt"
+    keep.write_text("keep", encoding="utf-8")
+    return out, keep
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link", "dangling symlink"])
+def test_the_run_log_replaces_a_link_and_leaves_its_target_alone(out_and_keep, kind):
+    from crawl.core.runner import append_run_log, open_run_log
+    out, keep = out_and_keep
+    _link_at(out / "run.log", kind, keep)
+
+    append_run_log(open_run_log(str(out), "crawl tour"), "chapters:")
+
+    assert not (out / "run.log").is_symlink()
+    assert (out / "run.log").read_text(encoding="utf-8") == "crawl tour\nchapters:\n"
+    assert _tree(keep.parent) == {"keep.txt": "keep"}
+
+
+def test_the_run_log_replaces_a_named_pipe_without_waiting_for_a_reader(tmp_path):
+    os.mkfifo(tmp_path / "run.log")
+    # In a process of its own: opening a pipe nobody reads never returns.
+    subprocess.run(
+        [sys.executable, "-c",
+         "import sys; from crawl.core.runner import open_run_log; open_run_log(sys.argv[1], 'crawl tour')",
+         str(tmp_path)], check=True, timeout=30)
+    assert (tmp_path / "run.log").is_file()
+    assert (tmp_path / "run.log").read_text(encoding="utf-8") == "crawl tour\n"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "dangling symlink"])
+def test_append_run_log_does_not_follow_a_link_put_there_after_the_start(out_and_keep, capsys, kind):
+    from crawl.core.runner import append_run_log, open_run_log
+    out, keep = out_and_keep
+    path = open_run_log(str(out), "crawl tour")
+    (out / "run.log").unlink()
+    _link_at(out / "run.log", kind, keep)
+
+    append_run_log(path, "Total cost: $1.00")
+
+    assert _tree(keep.parent) == {"keep.txt": "keep"}
+    err = capsys.readouterr().err
+    assert err.startswith("Could not write the run log at ") and err.count("\n") == 1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+def test_a_run_log_link_that_cannot_be_removed_is_not_written_through(out_and_keep, capsys, kind):
+    from crawl.core.runner import append_run_log, open_run_log
+    out, keep = out_and_keep
+    _link_at(out / "run.log", kind, keep)
+    out.chmod(0o500)
+    try:
+        path = open_run_log(str(out), "crawl tour")
+        append_run_log(path, "chapters:")
+    finally:
+        out.chmod(0o700)
+
+    assert path is None
+    assert keep.read_text(encoding="utf-8") == "keep"
+    err = capsys.readouterr().err
+    assert err.startswith("Could not open the run log at ") and err.count("\n") == 1
+    assert "PermissionError" in err, "the reason is the removal that failed"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link", "dangling symlink"])
+def test_the_run_log_does_not_open_a_link_that_appears_as_it_starts(out_and_keep, monkeypatch, capsys, kind):
+    from crawl.core import files
+    from crawl.core.runner import open_run_log
+    out, keep = out_and_keep
+    remove = os.remove
+    (out / "run.log").write_text("an earlier run\n", encoding="utf-8")
+
+    def remove_then_link(path):
+        remove(path)
+        _link_at(out / "run.log", kind, keep)
+
+    monkeypatch.setattr(files.os, "remove", remove_then_link)
+    assert open_run_log(str(out), "crawl tour") is None
+    assert _tree(keep.parent) == {"keep.txt": "keep"}
+    assert capsys.readouterr().err.startswith("Could not open the run log at ")
+
+
+def test_the_run_log_gets_the_mode_the_umask_asks_for(tmp_path):
+    from crawl.core.runner import open_run_log
+    before = os.umask(0o027)
+    try:
+        open_run_log(str(tmp_path), "crawl tour")
+    finally:
+        os.umask(before)
+    assert stat.S_IMODE((tmp_path / "run.log").stat().st_mode) == 0o640
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link", "dangling symlink"])
+def test_the_report_and_its_records_replace_a_link_and_leave_its_target_alone(out_and_keep, tmp_path, kind):
+    out, keep = out_and_keep
+    names = ("index.md", "index.html", "manifest.json", "manifest.stopped.json", "run_state.json")
+    for name in names:
+        _link_at(out / name, kind, keep)
+
+    run_analysis(_fake_analysis(), _Args(str(tmp_path), out=str(out)))
+    with pytest.raises(SystemExit):
+        run_analysis(_paid_then_stopped(), _Args(str(tmp_path), out=str(out)))
+
+    for name in ("index.md", "index.html", "manifest.stopped.json", "run_state.json"):
+        assert (out / name).is_file() and not (out / name).is_symlink(), name
+    assert _tree(keep.parent) == {"keep.txt": "keep"}

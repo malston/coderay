@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from .call_llm import (forget_unguarded_reports, get_usage, open_prompt_log,
                        resolve_provider_and_model)
 from .env import env_defaults
-from .files import write_text_atomic
+from .files import append_log, start_log, write_text_atomic
 from .preview import PATH_LIMIT
 from .pricing import cost_for, ensure_priced
 from .render import render_html, render_markdown
@@ -117,6 +117,29 @@ def default_output_dir(repo_path, analysis_name):
     name = repo_name_of(repo_path)
     return os.path.join(os.getcwd(), "output", f"{name}-{analysis_name}")
 
+
+def make_output_dir(named, default):
+    """Create the folder a run writes into and return it: `named`, the --out the
+    user gave, or else `default`, the folder crawl names under output/.
+
+    `named` is taken as given, links included. A default folder that is a
+    symlink, or that sits in an output/ that is one, a dangling one included,
+    stops the run before anything under it is created, removed or written:
+    --out is how the user says a linked folder is the one they mean.
+
+    This checks what is there when the run starts (agent-projects-fqos)."""
+    if not named:
+        for folder in (os.path.dirname(default), default):
+            if os.path.islink(folder):
+                raise SystemExit(
+                    f"crawl: {printable(folder, PATH_LIMIT)} is a symlink, and crawl does not "
+                    "follow one to its default output folder. If you made it, name the folder "
+                    "with --out.")
+    out_dir = named or default
+    os.makedirs(out_dir, exist_ok=True)
+    return out_dir
+
+
 def write_report(analysis, name, shared, out_dir):
     """Render the analysis and write index.md and index.html into out_dir.
 
@@ -184,14 +207,14 @@ def open_run_log(out_dir, header):
     Opened before the first node runs, so a run that dies early still leaves a
     record of what was attempted: write_run_state has nothing to write until a
     node has produced a result, and manifest.json is only written once the
-    report is. Truncating, since the default out_dir is the same one run to
-    run and an earlier run's log would read as this one's. Appended to from
-    then on, not written atomically as manifest.json is: a rename swaps the
-    file out from under a reader following it (coderay-189)."""
+    report is. A log an earlier run left is replaced by a new file, since the
+    default out_dir is the same one run to run and that log would read as this
+    one's; `tail -F` follows from one run to the next and `tail -f` does not.
+    Appended to from then on, not written atomically as manifest.json is: a
+    rename swaps the file out from under a reader following it (coderay-189)."""
     path = os.path.join(out_dir, "run.log")
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(header + "\n")
+        start_log(path, header)
     except OSError as e:
         print(f"Could not open the run log at {path}: {type(e).__name__}: {e}",
               file=sys.stderr, flush=True)
@@ -210,8 +233,7 @@ def append_run_log(path, text):
     if not path:
         return
     try:
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(text + "\n")
+        append_log(path, text)
     except OSError as e:
         print(f"Could not write the run log at {path}: {type(e).__name__}: {e}",
               file=sys.stderr, flush=True)
@@ -328,8 +350,7 @@ def run_analysis(analysis, args):
     # Before any call, as tour does, so the Session summary prints a cost
     # rather than `unknown` and the run does not stop mid-flight to ask.
     ensure_priced(*resolve_provider_and_model())
-    out_dir = args.out or default_output_dir(args.repo_path, analysis.NAME)
-    os.makedirs(out_dir, exist_ok=True)
+    out_dir = make_output_dir(args.out, default_output_dir(args.repo_path, analysis.NAME))
     open_prompt_log(out_dir)
 
     name = repo_name_of(args.repo_path)

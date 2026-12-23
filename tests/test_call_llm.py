@@ -1651,3 +1651,145 @@ def test_an_openai_length_stop_names_both_knobs(monkeypatch):
     message = str(excinfo.value)
     assert "--codebase-budget" in message
     assert "LLM_MAX_OUTPUT_TOKENS" in message
+
+
+# --- the prompt log and links (agent-projects-fqos) --------------------------
+
+@pytest.fixture
+def prompt_log_on(monkeypatch, tmp_path):
+    """The prompt log turned on, a fake provider, an output folder, and a file
+    outside that folder that has to stay as it is."""
+    monkeypatch.setenv("CRAWL_PROMPT_LOG", "1")
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
+    out = tmp_path / "out"
+    out.mkdir()
+    keep = tmp_path / "keep.txt"
+    keep.write_text("keep", encoding="utf-8")
+    return out, keep
+
+
+@pytest.mark.parametrize("hard", [False, True])
+def test_the_prompt_log_replaces_a_link_and_leaves_its_target_alone(prompt_log_on, hard):
+    out, keep = prompt_log_on
+    log = out / "prompt_log.jsonl"
+    log.hardlink_to(keep) if hard else log.symlink_to(keep)
+
+    open_prompt_log(str(out))
+    call_llm("prompt")
+
+    assert not log.is_symlink() and len(_read_log(log)) == 1
+    assert keep.read_text(encoding="utf-8") == "keep"
+
+
+def test_the_prompt_log_does_not_follow_a_link_put_there_after_the_start(prompt_log_on, tmp_path):
+    out, keep = prompt_log_on
+    log = out / "prompt_log.jsonl"
+    open_prompt_log(str(out))
+
+    log.symlink_to(keep)
+    assert call_llm("first") == "ok"
+    log.unlink()
+    log.symlink_to(tmp_path / "nowhere.txt")
+    assert call_llm("second") == "ok"
+
+    assert keep.read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / "nowhere.txt").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
+@pytest.mark.parametrize("hard", [False, True])
+def test_a_prompt_log_that_cannot_be_removed_is_off_for_the_run(prompt_log_on, hard):
+    out, keep = prompt_log_on
+    log = out / "prompt_log.jsonl"
+    log.hardlink_to(keep) if hard else log.symlink_to(keep)
+    out.chmod(0o500)
+    try:
+        open_prompt_log(str(out))
+        assert call_llm("prompt") == "ok"
+    finally:
+        out.chmod(0o700)
+    assert keep.read_text(encoding="utf-8") == "keep"
+
+
+def test_a_run_without_the_prompt_log_does_not_add_to_an_earlier_runs(prompt_log_on, monkeypatch):
+    out, _ = prompt_log_on
+    open_prompt_log(str(out))
+    call_llm("first run")
+    monkeypatch.delenv("CRAWL_PROMPT_LOG")
+    open_prompt_log(str(out))
+    call_llm("second run")
+    assert len(_read_log(out / "prompt_log.jsonl")) == 1
+
+
+def test_the_prompt_log_appears_with_the_first_call_and_not_before(prompt_log_on):
+    out, _ = prompt_log_on
+    open_prompt_log(str(out))
+    assert list(out.iterdir()) == []
+
+
+def test_the_prompt_log_gets_the_mode_the_umask_asks_for(prompt_log_on):
+    out, _ = prompt_log_on
+    before = os.umask(0o027)
+    try:
+        open_prompt_log(str(out))
+        call_llm("prompt")
+    finally:
+        os.umask(before)
+    assert stat.S_IMODE((out / "prompt_log.jsonl").stat().st_mode) == 0o640
+
+
+# --- a model name that cannot be printed (agent-projects-fqos) ---------------
+
+MODEL_VARIABLES = {"anthropic": "ANTHROPIC_MODEL", "openai": "OPENAI_MODEL", "gemini": "GEMINI_MODEL"}
+
+
+@pytest.mark.parametrize("provider", list(MODEL_VARIABLES))
+@pytest.mark.parametrize("character", ["\n", "\x1b", "\t", "\u202e", "\u2028"])
+def test_a_model_name_with_an_unprintable_character_is_refused(monkeypatch, provider, character):
+    variable = MODEL_VARIABLES[provider]
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv(variable, f"some-model{character}more")
+
+    with pytest.raises(SystemExit) as stop:
+        call_llm_module.resolve_provider_and_model()
+
+    assert str(stop.value) == (
+        f"{variable} holds a line break or another character that cannot be printed; "
+        "set it to a model name")
+
+
+@pytest.mark.parametrize("name", ["claude-sonnet-5-5", "ft:gpt-5.6-terra:team:name:id", ""])
+@pytest.mark.parametrize("provider", list(MODEL_VARIABLES))
+def test_a_printable_or_blank_model_name_is_taken_as_given(monkeypatch, provider, name):
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    monkeypatch.setenv(MODEL_VARIABLES[provider], name)
+    assert call_llm_module.resolve_provider_and_model() == (provider, name)
+
+
+def test_the_model_name_of_a_provider_not_in_use_is_not_checked(monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL", "some-model\nmore")
+    monkeypatch.setenv("GEMINI_MODEL", "some-model\nmore")
+    assert call_llm_module.resolve_provider_and_model() == ("anthropic", "claude-sonnet-5-5")
+
+
+@pytest.mark.parametrize("command", [["estimate-token-usage", "rules"], ["rules"], ["tour"]])
+def test_the_cli_stops_on_an_unprintable_model_name_before_it_writes_or_calls(
+        monkeypatch, tmp_path, capsys, command):
+    from crawl import cli
+    repo = tmp_path / "toy_repo"
+    repo.mkdir()
+    (repo / "server.py").write_text("def handler():\n    return 1\n", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # an import of it would raise
+    monkeypatch.setenv("ANTHROPIC_MODEL", "some-model\nmore")
+    # A tiny budget in the shell would leave the estimate nothing to price, and
+    # so no reason to look at the model.
+    monkeypatch.delenv("CODEBASE_BUDGET", raising=False)
+    monkeypatch.setattr(sys, "argv", ["crawl", *command, "."])
+
+    with pytest.raises(SystemExit, match="^ANTHROPIC_MODEL holds a line break"):
+        cli.main()
+
+    printed = capsys.readouterr()
+    assert printed.out == "" and "some-model" not in printed.err
+    assert [p.name for p in repo.iterdir()] == ["server.py"]
