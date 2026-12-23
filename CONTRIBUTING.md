@@ -29,16 +29,16 @@ Use `uv run pytest`, not a bare `pytest`. A bare interpreter can resolve the edi
 
 ### The live test
 
-`tests/test_smoke.py` runs one real `crawl tour` over `tests/fixtures/toy_repo`. It makes paid LLM calls, so treat every run as one that costs money. It is skipped unless `CRAWL_LIVE_TESTS` is exactly `1` and a provider key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`) is in the environment. CI does not run it.
+`tests/test_smoke.py` runs one real `crawl tour` over `tests/fixtures/toy_repo`. With the commands below, every run contacts the provider and costs money. It is skipped unless `CRAWL_LIVE_TESTS` is exactly `1` and a provider key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`) is in the environment. CI does not run it.
 
 ```bash
-CRAWL_LIVE_TESTS=1 uv run pytest tests/test_smoke.py -q -rs                   # key already in the shell
-CRAWL_LIVE_TESTS=1 uv run --env-file .env pytest tests/test_smoke.py -q -rs   # key in .env
+CRAWL_LIVE_TESTS=1 LLM_CACHE=0 uv run pytest tests/test_smoke.py -q -rs                   # key already in the shell
+CRAWL_LIVE_TESTS=1 LLM_CACHE=0 uv run --env-file .env pytest tests/test_smoke.py -q -rs   # key in .env
 ```
 
-Set the variable on that one command and do not export it. While it is exported beside a key, any run of the suite can make the paid calls. `-rs` prints the reason if the test skips. `crawl` loads `.env` itself but pytest does not, which is why the second command passes the file in.
+Set `CRAWL_LIVE_TESTS` on that one command and do not export it. While it is exported beside a key, any run of the suite can make the paid calls. `-rs` prints the reason if the test skips. `crawl` loads `.env` itself but pytest does not, which is why the second command passes the file in.
 
-A live run makes paid calls unless crawl's response cache already holds the replies. A repeat run can then pass without contacting the provider, so that pass says nothing about a new key or an SDK update. Adding `LLM_CACHE=0` to the command turns the cache off and forces real, paid calls.
+`LLM_CACHE=0` is there because crawl reuses saved replies, so a run without it can pass without contacting the provider.
 
 ### What the suite holds
 
