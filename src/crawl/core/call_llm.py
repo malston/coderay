@@ -188,8 +188,10 @@ class EmptyReply(RuntimeError):
     """The model answered with no text. A RuntimeError like the other general
     errors here, and not in DETERMINISTIC_FAILURES, because another try can
     come back with text. It has a class of its own so a caller that can go on
-    without the reply can tell it from a wrong provider name, missing usage
-    data or a blocked reply (agent-projects-iaq1.1)."""
+    without the reply can tell it from a wrong provider name or missing usage
+    data. A provider's block that comes back with no text also arrives as
+    this, except a Gemini candidate stopped with a reason, which raises a plain
+    RuntimeError (agent-projects-iaq1.1)."""
 
 
 def _too_large(detail, hint=INPUT_HINT):

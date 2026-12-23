@@ -195,9 +195,10 @@ def sent(shared):
     """What left the machine: the route files read into the surface bundle and
     the source files the sequence view read on the model's pick, each once
     (coderay-3eu). The sequence files are listed when the diagram could not be
-    drawn too, since its prompt carried them. A prompt refused for its size may
-    not have been sent, and its files stay listed: this record may name a file
-    that did not leave, never miss one that did (agent-projects-iaq1.1)."""
+    drawn too, since its prompt carried them. They are the files of the node's
+    last try: a file only an earlier try sent is not listed, and none are when
+    the run stops in that node. A prompt refused for its size may not have been
+    sent, and its files stay listed (agent-projects-iaq1.1)."""
     files = list(shared.get("route_files_read", []))
     files += [f for f in shared.get("sequence_files", []) if f not in files]
     return patterns.sent_paths(shared, {"files": files})

@@ -717,8 +717,9 @@ def test_a_diagram_call_that_hits_a_deterministic_failure_does_not_end_the_run(
     """These derive from SystemExit, so neither the retry loop nor
     exec_fallback sees one: only a handler in exec keeps the report. One call,
     since a retry would bill the same failure again."""
-    node, shared, draws = _drawing(
-        tmp_path, monkeypatch, failure("the reply\x1b[2K was cut; raise LLM_MAX_OUTPUT_TOKENS"))
+    # At least as long as the longest real one, which also ends with the setting.
+    message = "the reply\x1b[2K was cut " + "x" * 260 + "; raise LLM_MAX_OUTPUT_TOKENS"
+    node, shared, draws = _drawing(tmp_path, monkeypatch, failure(message))
     node.run(shared)
     assert len(draws) == 1
     assert shared["sequence_md"] == ""
@@ -793,8 +794,9 @@ def test_a_retry_that_draws_the_diagram_is_a_normal_run(tmp_path, monkeypatch, c
 
 @pytest.mark.parametrize("reply", ["```mermaid\nflowchart TD\n```", "sequenceDiagram\n  a->>b: hi"])
 def test_either_mark_of_a_diagram_is_enough(tmp_path, monkeypatch, reply):
-    """What counts as a diagram is the same loose test as before a failed one
-    could be survived: tightening it would turn drawn diagrams into missing ones."""
+    """Pins the loose check for a diagram that was here before a failed one could
+    be survived. It accepts too much: the unfenced reply draws nothing on the
+    page, and neither would prose that only names a `sequenceDiagram`."""
     node, shared, draws = _drawing(tmp_path, monkeypatch, reply)
     node.run(shared)
     assert len(draws) == 1
@@ -832,6 +834,17 @@ def test_a_network_error_adds_no_retry_line(tmp_path, monkeypatch):
     assert draws[1] == draws[0]
     assert draws[2] == draws[0] + RETRY_LINE.format(1)
     assert shared["sequence_error"] is None
+
+
+def test_a_network_error_does_not_reset_the_count_of_rejected_replies(tmp_path, monkeypatch):
+    """The rejected reply is still cached, so a third prompt without the line
+    would replay it. The number may repeat: the failed call cached nothing."""
+    node, shared, draws = _drawing(
+        tmp_path, monkeypatch, "prose", ConnectionError("reset"), DIAGRAM)
+    node.run(shared)
+    assert len(draws) == 3
+    assert draws[2] == draws[0] + RETRY_LINE.format(1)
+    assert shared["sequence_md"] == DIAGRAM and shared["sequence_error"] is None
 
 
 def test_an_empty_reply_to_the_pick_still_stops_the_run(tmp_path, monkeypatch):
