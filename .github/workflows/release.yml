@@ -38,4 +38,8 @@ jobs:
           files: |
             dist/*.whl
             dist/*.tar.gz
-          generate_release_notes: true
+          # The owner reads the draft, writes the notes and publishes it by hand
+          # (agent-projects-we68). The action publishes unless draft is exactly
+          # the word true.
+          draft: true
+          generate_release_notes: false

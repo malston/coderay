@@ -76,7 +76,7 @@ Keep test output clean. When a test triggers an error on purpose, assert on that
 
 Beside it, a `spelling` job runs `scripts/find_british_spellings.py` once, on one interpreter, with no dependencies installed. The suite already fails on a British spelling through `tests/test_find_british_spellings.py`; the job exists so that failure arrives as its own named check rather than one assertion inside a pytest run.
 
-That is all it runs. There is no formatter, no type checker and no coverage gate, the only linting is that spelling check, and it runs the suite under default environment variables only, so the two variants above are yours to run locally. `.github/workflows/release.yml` runs the suite once more on a single interpreter, builds the sdist and wheel, and creates a GitHub Release when a `v*.*.*` tag is pushed. A green check means the suite passed. It does not mean anyone read the diff.
+That is all it runs. There is no formatter, no type checker and no coverage gate, the only linting is that spelling check, and it runs the suite under default environment variables only, so the two variants above are yours to run locally. `.github/workflows/release.yml` runs the suite once more on a single interpreter, builds the sdist and wheel, and creates a draft GitHub Release with both attached and no notes when a `v*.*.*` tag is pushed. The owner adds the notes and publishes the draft by hand. A manual run of the workflow for an existing tag makes the draft, or replaces the files in a draft that is already there and keeps its notes. If that release is already published, a manual run replaces the published files. A green check means the suite passed. It does not mean anyone read the diff.
 
 ## Tracking work
 
