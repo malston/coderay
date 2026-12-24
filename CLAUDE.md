@@ -72,7 +72,7 @@ python -m pytest tests/ -v    # run the test suite (no API key or network needed
 crawl tour path/to/repo   # run the tour analysis end to end (needs an API key, see .env.example)
 ```
 
-CI runs `pytest`, the spelling check (`make spelling`) and the pyflakes check (`make lint`, ruff's `F` rules over `src` and `tests`) on every push/PR via `.github/workflows/tests.yml`. To cut a release, bump `version` in `pyproject.toml`, tag it (e.g. `git tag v0.2.0 && git push origin v0.2.0`), and `.github/workflows/release.yml` builds the package and creates a GitHub Release with the sdist/wheel attached.
+CI runs `pytest`, the spelling check (`make spelling`) and the pyflakes check (`make lint`, ruff's `F` rules over `src` and `tests`) on every push/PR via `.github/workflows/tests.yml`. To cut a release, bump `version` in `pyproject.toml`, tag it (e.g. `git tag v0.2.0 && git push origin v0.2.0`), and `.github/workflows/release.yml` builds the package and creates a draft GitHub Release with the sdist and wheel attached and no notes. The owner adds the notes and publishes the draft by hand.
 
 ## Architecture Overview
 
