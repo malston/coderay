@@ -32,7 +32,7 @@ def _key(prefix, rest):
 
 # Match priority: specific vendor shapes before the generic blob. Order among
 # vendor rules otherwise doesn't matter -- their prefixes don't overlap -- unless
-# one key runs on into the next, with nothing or a `-` between them.
+# one key runs on into the next, with nothing or one or two `-` between them.
 # The BEGIN line of a private key is not here: `redact_lines` blanks it after
 # the pass for the key's body, which has to see it.
 _RULES = [
@@ -273,13 +273,15 @@ def _redact_shapes(line, counts, keyword=False):
         counts.bump("url-cred")
         return m.group("scheme") + "[REDACTED:url-cred]"
 
+    # Read first: a key can take a word such as `_token` at its end with it.
+    keyword = keyword or bool(_KEYWORD_RE.search(line))
     for kind, rx, keep in _RULES:
         def repl(m, kind=kind, keep=keep):
             counts.bump(kind)
             return _mark(kind, keep, m.group(0))
         line = rx.sub(repl, line)
     line = _URL_CRED_RE.sub(sub_url, line)
-    if keyword or _KEYWORD_RE.search(line):
+    if keyword:
         def blob_repl(m):
             if _IDENTIFIER_RE.fullmatch(m.group("blob")):
                 return m.group(0)
@@ -295,6 +297,9 @@ _MARK_OR_CHUNK_RE = re.compile(r"(?:AKIA|AIza|eyJ)?\[REDACTED(?::[a-z-]+)?\]|\\[
                                rf"|(?P<chunk>{_KEY_CHUNK_RE.pattern})")
 # Every line break `splitlines` knows, at the end of a line.
 _LINE_END_RE = re.compile(r"(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])?\Z")
+# The ones that are no line end for git or an editor: what follows is still the
+# same line there.
+_INNER_END_RE = re.compile(r"[\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 
 def blank_key_lines(lines):
@@ -334,8 +339,12 @@ def redact_lines(lines, named, counts, blank_keys=blank_key_lines):
         passes.append((named, blank_keys(named)))
     out, begun, keyword = [], 0, False
     for i, (line, name) in enumerate(zip(lines, named)):
+        # What went with a value can hold the word for the rest of its line.
+        taken = bool(_INNER_END_RE.search(line) and _KEYWORD_RE.search(line))
         if not name:
+            keyword = keyword or taken and line[-1] != "\n"
             continue
+        keyword = keyword or taken
         found = Counts()
         if name != line:
             found.bump("config")
@@ -409,32 +418,46 @@ def _placeholder(head, value):
     return REDACTED
 
 
+# An entry of a YAML mapping. YAML asks for white space after the colon, and a
+# `=` makes no entry, so `c2VjcmV0==` and `alice:c2VjcmV0` are values.
+_ENTRY_RE = re.compile(r'^\s*(?:-\s*)?"?[A-Za-z_][\w.\-]{0,127}"?\s*:(?:\s|$)')
+
+
 def _nested_is_mapping(lines, i, indent):
     """True if the block under lines[i] is a mapping rather than the key's value.
 
-    `tokens:` followed by `- ghp_...` holds the secret in its items, but a
-    compose `secrets:` block holds named entries whose own values are read
-    line by line. Only the first deeper line decides which."""
+    `tokens:` followed by `- ghp_...` holds the secret in its items, whatever
+    signs they have in them, but a compose `secrets:` block holds named entries
+    (`_ENTRY_RE`) whose own values are read line by line. Only the first deeper
+    line decides which."""
     for j in range(i + 1, len(lines)):
         stripped = lines[j].rstrip('\n\r')
         if not stripped.strip():
             continue
         if _indent(stripped) <= indent:
             return False
-        return bool(_ASSIGN_RE.match(stripped) or _BARE_KEY_RE.match(stripped))
+        return bool(_ENTRY_RE.match(stripped))
     return False
 
 # A YAML block or folded scalar: the value is on the following, deeper lines.
 _BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*\s*(#.*)?$')
 
-# An interpolation/reference value, not a literal secret: `${VAR}`, `$VAR`,
-# `$(VAR)` or `{{ ... }}`, optionally quoted, optionally trailed by a comment.
-# `password: ${DB_PASSWORD}` names where the value comes from; blanking it loses
-# the wiring and hides no secret (a real secret is never written as `${...}`).
-# A bare word (`key: password`, a k8s secretKeyRef key NAME) is NOT matched
-# here: it is ambiguous with a literal value, so it stays redacted.
-_REFERENCE_VALUE_RE = re.compile(
-    r'^\s*["\']?(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]\w*|\{\{.*?\}\})["\']?\s*(?:#.*)?$')
+# A reference with no value of its own, optionally quoted. `password: ${DB_PASSWORD}`
+# names where the value comes from; blanking it loses the wiring and hides no
+# secret. These are the only forms that stay. Any other text in or beside a
+# reference can be a secret, as in `${DB_PASSWORD:-value}` or
+# `{{ .Values.p | default "value" }}`, so it is blanked like a plain value. So is
+# a bare word (`key: password`, a k8s secretKeyRef key NAME): nothing tells it
+# from a literal.
+_REFERENCE_VALUE_RE = re.compile(r"""
+    ^\s*["']? (?:
+        \$[A-Z_][A-Z0-9_]*                                  # $VAR, in capitals: `$ecret` can be a password
+      | \$\(\w+\)                                           # $(VAR)
+      | \$\{ (?:env:)?[\w.]+                                # ${VAR}, ${var.name}, ${env:VAR}
+            (?: :?-(?:\$[A-Z_][A-Z0-9_]*)?                  # ... ${VAR:-}, ${VAR:-$OTHER}
+              | :?\?[^}]* )? \}                             # ... ${VAR:?message}
+      | \{\{ (?: \b[A-Za-z_]\w* | [\s.$|(),-] )* \}\}       # {{ .Values.name | quote }}
+    ) ["']?\s*$""", re.X)
 
 # A Secret's keys are arbitrary, so nothing about the key name marks the value.
 # The document is scanned for `kind: Secret` before any line is redacted,

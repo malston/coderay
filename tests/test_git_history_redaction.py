@@ -515,6 +515,45 @@ def test_a_compose_password_is_blanked_by_its_key_name_old_and_new(tmp_path):
         "+    DB_PASSWORD: [REDACTED]", "     MODE: fast", ""]
 
 
+def test_a_changed_default_inside_a_reference_is_blanked_old_and_new(tmp_path):
+    repo = _init(tmp_path)
+    compose = "db:\n  environment:\n    DB_PASSWORD: ${{DB_PASSWORD:-{}}}\n    API_TOKEN: ${{API_TOKEN}}\n"
+    assert _config_hunk(repo, "docker-compose.yml", compose.format(PASSWORD), compose.format("other" + "pw")) == [
+        "@@ -1,4 +1,4 @@", " db:", "   environment:", "-    DB_PASSWORD: [REDACTED]",
+        "+    DB_PASSWORD: [REDACTED]", "     API_TOKEN: ${API_TOKEN}", ""]
+
+
+def test_a_changed_item_that_ends_in_two_equals_signs_goes_with_its_key(tmp_path):
+    repo = _init(tmp_path)
+    compose = "tokens:\n  - {}\nimage: x\n"
+    assert _config_hunk(repo, "docker-compose.yml", compose.format("b2xkMTIz" + "MQ=="), compose.format("bmV3MTIz" + "MQ==")) == [
+        "@@ -1,3 +1,3 @@", " tokens: [REDACTED]", " image: x", ""]
+
+
+@pytest.mark.parametrize("end", ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("rows,left", [
+    (["+tokens:", '+  password="x"@note: "V"', "+image: x"],
+     ["+tokens: [REDACTED]", '+note: "[REDACTED:secret]"', "+image: x", ""]),
+    (["   secrets:", '-    ghp_K_token="V"@- "V"', '+    ghp_K_token="V"@- "V"', " image: x"],
+     ["   secrets: [REDACTED]", '-- "[REDACTED:secret]"', '+- "[REDACTED:secret]"', " image: x", ""]),
+], ids=["a word", "a word at the end of a key"])
+def test_a_piece_of_a_row_that_goes_with_the_key_above_still_marks_a_quoted_value_there(rows, left, end):
+    rows = [row.replace("K", "aB3dE5gH7j" * 3).replace("V", "Zq4" * 14).replace("@", end) for row in rows]
+    assert _diff_lines(gl.redact_diff(_hunk("docker-compose.yml", "", *rows))[0])[1:] == left
+
+
+def test_a_word_in_a_row_that_goes_whole_marks_nothing_in_the_next_row():
+    rows = ["+tokens:", '+  password="x"\f    y', '+note: "' + "Zq4" * 14 + '"']
+    assert _diff_lines(gl.redact_diff(_hunk("docker-compose.yml", "", *rows))[0])[1:] == [
+        "+tokens: [REDACTED]", rows[2], ""]
+
+
+def test_a_word_in_a_row_that_loses_its_value_leaves_a_long_name_there():
+    rows = ['+"a_secret_with_a_name_of_forty_characters": "token=abc"']
+    assert _diff_lines(gl.redact_diff(_hunk("docker-compose.yml", "", *rows))[0])[1:] == [
+        '+"a_secret_with_a_name_of_forty_characters": [REDACTED]', ""]
+
+
 def test_a_key_named_value_in_an_ordinary_file_stays(tmp_path):
     repo = _init(tmp_path)
     before = 'keywords = ["a"]\npassword = "{}"\n'
@@ -549,6 +588,27 @@ def test_the_lines_under_a_blanked_block_go_whichever_side_the_key_is_on(tmp_pat
                         "password: |\n  plain-one\n  plain-two\nimage: x\n",
                         "about: |\n  plain-one\n  plain-three\nimage: x\n") == [
         "@@ -1,4 +1,4 @@", "-password: [REDACTED]", "+about: |", "+  plain-three", " image: x", ""]
+
+
+@pytest.mark.parametrize("old,new", [("password", "about"), ("about", "password")])
+@pytest.mark.parametrize("below", ["_token: ${X:-y}", "_token:\n    aGVsbG8" + "MQ==", "_token:\n    https://x/y"],
+                         ids=["a default", "padded base64", "a url"])
+def test_a_line_of_a_blanked_block_stays_gone_where_the_other_side_reads_it_as_a_key(tmp_path, below, old, new):
+    repo = _init(tmp_path)
+    block = f": |\n  {PASSWORD}{below}\nimage: x\n"
+    rows = _config_hunk(repo, "docker-compose.yml", old + block, new + block)
+    shown = {"password": "password: [REDACTED]", "about": "about: |"}
+    assert rows[1:] == ["-" + shown[old], "+" + shown[new], " image: x", ""]
+
+
+@pytest.mark.parametrize("rows", [
+    ["-- name: DB_PASSWORD", "+- name: DB_HOST", f"   value: {PASSWORD}"],
+    ["-kind: Secret", "+kind: ConfigMap", " data:", f"   a: {PASSWORD}"],
+], ids=["a name above it", "a Secret"])
+def test_a_line_blanked_in_the_old_version_stays_blanked_where_the_new_one_leaves_it(rows):
+    text = gl.redact_diff(_hunk("docker-compose.yml", "", *rows))[0]
+    assert PASSWORD not in text
+    assert text.count("[REDACTED]") == 1
 
 
 def test_the_missing_newline_note_does_not_end_a_blanked_block(tmp_path):
