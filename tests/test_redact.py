@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from crawl.core.redact import redact_config_lines, redact_secrets, redact_config, Counts
+from crawl.core.redact import _RULES, redact_config_lines, redact_secrets, redact_config, Counts
 
 def test_aws_key_redacted_keeps_prefix():
     text = 'aws_key = "AKIAIOSFODNN7EXAMPLE"'
@@ -503,6 +503,122 @@ def test_real_jwt_after_quote_still_redacted():
     out, counts = redact_secrets(f'"{jwt}"')
     assert jwt not in out
     assert "[REDACTED:jwt]" in out
+
+
+# --- What may stand right before a key (agent-projects-zxvw) ---
+
+# One made-up key per vendor rule, with what stays of it and its kind.
+_KEYS = {
+    "aws": ("AKIA" + "Q7RZT4WNB2XK9LMD", "AKIA", "aws-key"),
+    "github": ("ghp_" + "aB3dE5gH7j" * 3, "ghp_", "github-token"),
+    "github fine-grained": ("github_pat_" + "aB3dE5gH7j" * 3, "github_pat_", "github-token"),
+    "slack": ("xoxb-" + "1234567890-abcdefghij", "xoxb-", "slack-token"),
+    "google": ("AIza" + "aB3dE5gH7j" * 3 + "kLmN9", "AIza", "google-api-key"),
+    "anthropic": ("sk-ant-" + "api03-" + "aB3dE5gH7j" * 5, "sk-ant-", "anthropic-key"),
+    "stripe": ("sk_" + "live_" + "aB3dE5gH7j" * 2, "sk_", "stripe-key"),
+    "openai": ("sk-" + "aB3dE5gH7j" * 2 + "T3Blbk" + "FJ" + "kL4mN6pQ8r" * 2, "sk-", "openai-key"),
+    "jwt": ("eyJ" + "hbGciOi." + "eyJzdWIi." + "SflKxwRJ", "eyJ", "jwt"),
+}
+_every_key = pytest.mark.parametrize("key,kept,kind", _KEYS.values(), ids=_KEYS)
+
+
+def test_every_vendor_rule_has_a_key_here():
+    assert len(_KEYS) == len(_RULES)
+    for (_, rx, _), (key, _, _) in zip(_RULES, _KEYS.values()):
+        assert rx.fullmatch(key)
+
+
+@_every_key
+@pytest.mark.parametrize("lead", [
+    r"\a", r"\b", r"\f", r"\n", r"\r", r"\t", r"\v", r"one\r\n", r"\\n",
+    r"\303", r"caf\303\251", r"\x1b", r"\x0A", r"\u000a", r"\u00E9", r"\0", r"\e", r"\U0001f511", r"\U0001F511",
+    "-", "  -", "+-", "--", "> -", '"/-', "=-", "line\n-",
+    r"\a-", r"\b-", r"\f-", r"\n-", r"\r-", r"\t-", r"\v-", r"\\n-", r"\n--",
+    r"\303-", r"caf\303\251-", r"\x1b-", r"\x0A-", r"\u000a-", r"\u00E9-", r"\0-", r"\e-", r"\U0001f511-",
+    r"\t--", r"\303--", r"\x1b--", r"\u000a--", r"\0--", r"\e--", r"\U0001f511--",
+])
+def test_a_key_right_after_an_escape_or_a_leading_hyphen_is_blanked_once(lead, key, kept, kind):
+    out, counts = redact_secrets(f'{lead}{key}" rest')
+    assert out == f'{lead}{kept}[REDACTED:{kind}]" rest'
+    assert counts.describe() == f"1 {kind}"
+
+
+@_every_key
+@pytest.mark.parametrize("lead", [
+    "task-", "a-", "a--", "Z--", "7--", "_--", r"\na--", "Z-", "7-", "_-", "my_", "x", "n", "A", "7", r"\d", r"\w",
+    r"\30", r"\389", r"\x1", r"\xg1", r"\u00e", r"\u00g9", "x1b", "u000a", "303",
+    r"\nx", r"\n_", "n-", r"\na-", r"\d-", r"\n_-", r"\30-", r"\389-", r"\x1-", r"\xg1-", r"\u00e-", r"\u00g9-", "x1b-", "303-",
+    "e", "0", r"\1", r"\9", r"\1-", r"\E", r"\U0001f51", r"\U0001f51g", r"\u0001f511", "U0001f511", "e-", "0-", r"\E-", r"\U0001f51-", r"\U0001f51g-", "U0001f511-",
+    "n--", "e--", "0--", r"\d--", r"\30--", r"\x1--", r"\u00e--", r"\U0001f51--",
+])
+def test_the_letters_of_a_key_inside_a_longer_word_stay(lead, key, kept, kind):
+    text = f'{lead}{key}" rest'
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+
+@pytest.mark.parametrize("text", [
+    r"C:\new\task-queue\bin\nskype-eyJ.exe", r're.compile(r"\n\s*sk-[a-z]+\t|\x1b\[0m|\u00e9|\303-AKIA")',
+    r'print("-- one\n-- two\n\t-sk-primary-button\n")', r'{"url": "https:\/\/example.com\/a:b\/c"}',
+])
+def test_escapes_and_hyphens_with_no_key_behind_them_stay(text):
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+
+@pytest.mark.parametrize("slashes", [
+    "//", r"\/\/", r"\\/\\/", r"\\\/\\\/", r"\\\\/\\\\/",
+])
+@pytest.mark.parametrize("user", ["app", ""])
+def test_a_url_password_is_blanked_however_the_slashes_are_escaped(slashes, user):
+    password = "hunter2" + "zz"
+    out, counts = redact_secrets(f'"postgres:{slashes}{user}:{password}@db:5432{slashes[-2:]}x@y"')
+    assert out == f'"postgres:{slashes}{user}:[REDACTED:url-cred]@db:5432{slashes[-2:]}x@y"'
+    assert counts.describe() == "1 url-cred"
+
+
+@pytest.mark.parametrize("text", [
+    r"postgres:\/\/db:5432\/x@y", r"https:\/\/a.b\/c:d@e", "postgres://db:5432/x@y",
+    r"a:\\\\\/\/b:c@d", r"a:\/\\\\\/b:c@d", r"a:\\b:c@d",
+    r"a:\\\\\/\\\\\/b:c@d", r"a:/\/b:c@d", r"a:\//b:c@d", r"a:\/\\/b:c@d", r"a:\\/\/b:c@d", r"{operator:/\/\.|;|\^:=|:=|@@@|/}",
+])
+def test_a_port_a_path_or_a_regex_with_an_at_sign_behind_it_stays(text):
+    out, counts = redact_secrets(text)
+    assert out == text
+    assert counts.total() == 0
+
+
+@_every_key
+@pytest.mark.parametrize("lead", [" ", "-", r"\n"])
+@pytest.mark.parametrize("rest", ["://", r":\/\/", "+x://", ".://"])
+def test_a_url_password_is_blanked_where_a_key_stands_in_the_scheme(rest, lead, key, kept, kind):
+    password = "hunter2" + "zz"
+    out, _ = redact_secrets(f"{lead}{key}{rest}app:{password}@db")
+    assert out == f"{lead}{kept}[REDACTED:{kind}]{rest}app:[REDACTED:url-cred]@db"
+
+
+def test_a_placeholder_scheme_in_brackets_stays():
+    text = "[scheme]://user:password@host"
+    assert redact_secrets(text)[0] == text
+
+
+def test_a_vendor_rule_looks_for_the_start_of_its_key_before_what_stands_before_it():
+    """In the other order every rule tries every kind of boundary at every
+    character, which takes several times as long on ordinary text."""
+    for _, rx, _ in _RULES:
+        assert rx.pattern.startswith("(?=")
+
+
+@pytest.mark.parametrize("piece", [
+    r"\n", "-", r"\/", r"\nAKIA", r"a:\/\/", r"a:\\\\/", r"a:\/\/b:", "\\", "-sk-", "eyJaaaa.",
+    "--eyJ", "---eyJ", "-----eyJ", "--eyJaaaa", r"\n--eyJ", r"\0eyJ", r"\U0001f511-",
+])
+def test_many_escapes_hyphens_or_slashes_cost_no_time(piece):
+    started = time.perf_counter()
+    redact_secrets(piece * (500_000 // len(piece)))
+    assert time.perf_counter() - started < 5
 
 
 # --- coderay-68e: structural redaction widened to config files at every seam ---

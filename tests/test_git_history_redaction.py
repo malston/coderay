@@ -207,6 +207,32 @@ def test_a_key_right_after_a_wide_character_in_a_path_is_blanked(tmp_path):
     assert diff.startswith(f"a/{blanked} b/{blanked}\n") and f"\n+++ b/{blanked}\n" in diff
 
 
+def test_a_key_after_a_tab_or_a_leading_hyphen_in_a_file_name_is_blanked(tmp_path):
+    """git writes the tab as `\t` and puts the name in quotes."""
+    repo = _init(tmp_path)
+    _commit(repo, "one", {f"a\t{KEY}.py": "1\n", f"-{KEY}.py": "2\n"})
+    tabbed, hyphen = f"a\\t{MARK}.py", f"-{MARK}.py"
+    names = [hyphen, f'"{tabbed}"']
+    assert gl.git_log_commits(str(repo))[0]["files"] == names
+    assert gl.bulk_changes(str(repo), "A", 1)[0]["files"] == names
+    out = _show(repo)
+    assert not _leaked(KEY, out)
+    lines = out.split("\n")
+    for line in (f' "{tabbed}" | 1 +', f'diff --git "a/{tabbed}" "b/{tabbed}"', f'+++ "b/{tabbed}"',
+                 f"diff --git a/{hyphen} b/{hyphen}", f"+++ b/{hyphen}"):
+        assert line in lines
+    assert any(line.startswith(f" {hyphen} ") and line.endswith("| 1 +") for line in lines)
+
+
+def test_a_key_after_a_leading_hyphen_in_a_commit_message_is_blanked(tmp_path):
+    repo = _init(tmp_path)
+    _commit(repo, f"-{KEY}\n\nremove these:\n-{KEY}\n", {"a.py": "1\n"})
+    assert gl.git_log_commits(str(repo))[0]["subject"] == f"-{MARK}"
+    out = _show(repo)
+    assert not _leaked(KEY, out)
+    assert out.count(f"\n    -{MARK}\n") == 2
+
+
 def test_an_author_and_subject_that_together_look_like_a_url_password_keep_their_commit(tmp_path):
     """Redacting the raw log would blank from the author into the subject,
     take the `|` between them, and the record would no longer validate."""
@@ -224,8 +250,8 @@ def _diff_lines(text):
 
 
 def test_a_key_straight_after_a_line_marker_is_blanked_and_the_marker_stays(tmp_path):
-    """The shared rules refuse a match right after a `-`, so a removed line
-    that starts with a key is only seen with its marker off."""
+    """The markers come off so that each version is read as the file has it,
+    and they are no part of the key or of what replaces it."""
     repo = _init(tmp_path)
     kept, old, new = _aws("K1"), _aws("L2"), _aws("M3")
     _commit(repo, "one", {"a.txt": f"{kept}\n{old}\n"})
