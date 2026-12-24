@@ -1179,3 +1179,88 @@ def test_the_rerun_that_sentence_offers_makes_no_new_call(tmp_path, monkeypatch,
     run_analysis(analysis, _Args(str(tmp_path), out=str(good)))
     assert sent == ["one", "two"]
     assert (good / "index.html").is_file()
+
+
+# ---- agent-projects-undd: a reply that cannot be saved is used anyway
+
+@pytest.fixture
+def unsaved(tmp_path, monkeypatch):
+    """A stubbed model whose every reply is a card, and a response cache that
+    is on and cannot be created. Returns the prompts sent and the warning a
+    run prints."""
+    folder = tmp_path / "blocked"
+    folder.write_text("a file", encoding="utf-8")
+    monkeypatch.setattr(sys.modules["crawl.core.call_llm"], "CACHE_DIR", str(folder))
+    monkeypatch.setenv("LLM_CACHE", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    sent = []
+
+    class Anthropic:
+        def __init__(self):
+            self.messages = self
+
+        @contextlib.contextmanager
+        def stream(self, messages, **kwargs):
+            content = messages[0]["content"]
+            sent.append(content if isinstance(content, str) else "".join(part["text"] for part in content))
+            reply = types.SimpleNamespace(
+                usage=types.SimpleNamespace(input_tokens=1, output_tokens=1), stop_reason="end_turn",
+                content=[types.SimpleNamespace(type="text", text="### A card\n\nIts text.")])
+            yield types.SimpleNamespace(get_final_message=lambda: reply)
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Anthropic))
+    return sent, (
+        f"Warning: could not save a reply in the response cache {folder}: File exists. The run goes on "
+        "with the reply, but a rerun pays again for any reply that is not saved.\n")
+
+
+def _ask_twice():
+    from crawl.core import call_llm
+    call_llm("one")
+    call_llm("two")
+
+
+def test_each_run_in_one_process_warns_once_that_replies_are_not_saved(tmp_path, capsys, unsaved):
+    sent, warning = unsaved
+
+    class Flow:
+        def run(self, shared):
+            _ask_twice()
+            shared["body_md"] = "### A\ntext"
+
+    analysis = _fake_analysis()
+    analysis.build_flow = staticmethod(Flow)
+    for run in ("first", "second"):
+        run_analysis(analysis, _Args(str(tmp_path), out=str(tmp_path / run)))
+        assert capsys.readouterr().err == warning, run
+    assert sent == ["one", "two"] * 2
+
+
+def test_a_whole_run_whose_replies_cannot_be_saved_writes_its_report(
+        in_a_repo, tmp_path, monkeypatch, capsys, unsaved):
+    sent, warning = unsaved
+    monkeypatch.delenv("CODEBASE_BUDGET", raising=False)
+    (in_a_repo[0] / "routes").mkdir()
+    (in_a_repo[0] / "routes" / "users.py").write_text("def users():\n    return []\n", encoding="utf-8")
+
+    _crawl(monkeypatch, "backend", ".", "--out", str(tmp_path / "report"))
+
+    assert len(sent) == 4 and len(set(sent)) == 4, "each prompt is paid for once"
+    assert "A card" in (tmp_path / "report" / "index.html").read_text(encoding="utf-8")
+    assert capsys.readouterr().err == warning
+
+
+@needs_permissions
+def test_a_run_that_can_save_neither_replies_nor_its_report_says_both(tmp_path, capsys, unsaved):
+    _, warning = unsaved
+    out = tmp_path / "out"
+    out.mkdir()
+
+    with _read_only(out):
+        out.chmod(0o700)
+        with pytest.raises(PermissionError, match="index.md"):
+            run_analysis(_analysis_that_loses_its_folder(out, _ask_twice), _Args(str(tmp_path), out=str(out)))
+
+    err = capsys.readouterr().err
+    assert err.startswith(warning) and "\n" + CACHED in err
+    assert err.count(warning) == err.count(CACHED) == 1

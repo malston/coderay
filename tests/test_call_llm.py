@@ -1,4 +1,5 @@
 import ast
+import errno
 import importlib
 import json
 import os
@@ -1811,3 +1812,244 @@ def test_llm_cache_0_neither_reads_nor_writes_a_saved_reply(monkeypatch, tmp_pat
     assert call_llm("never asked") == "a new reply"
     assert sorted(os.listdir(tmp_path)) == saved
     assert json.loads((tmp_path / saved[0]).read_text(encoding="utf-8"))["response"] == "a saved reply"
+
+
+# ---- agent-projects-undd: a reply that cannot be saved is used anyway
+
+def _not_saved(folder, reason):
+    return (f"Warning: could not save a reply in the response cache {folder}: {reason}. "
+            "The run goes on with the reply, but a rerun pays again for any reply that is not saved.\n")
+
+
+@pytest.fixture
+def paid_calls(monkeypatch):
+    """The calls a fake provider was paid for, at the start of a run with the
+    response cache on. Every reply is "a paid reply"."""
+    monkeypatch.delenv("LLM_CACHE", raising=False)
+    fake = _fake_anthropic_module_that_records_calls(text="a paid reply")
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    call_llm_module.reset_usage()
+    return fake.stream_calls
+
+
+@pytest.fixture
+def blocked_cache(monkeypatch, tmp_path):
+    """A cache folder that cannot be created, since a file is in its place.
+    Fails for root too, which a read-only folder does not."""
+    folder = tmp_path / "blocked"
+    folder.write_text("a file", encoding="utf-8")
+    monkeypatch.setattr(call_llm_module, "CACHE_DIR", str(folder))
+    return folder
+
+
+@pytest.fixture
+def cache_folder(monkeypatch, tmp_path):
+    """An empty cache folder that works."""
+    folder = tmp_path / "cache"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(call_llm_module, "CACHE_DIR", str(folder))
+    return folder
+
+
+def _entry(folder, prompt):
+    """Where the reply to `prompt` is saved in `folder`."""
+    return folder / os.path.basename(_cache_path(
+        "anthropic", call_llm_module.DEFAULT_ANTHROPIC_MODEL, call_llm_module.max_output_tokens(), prompt))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
+def test_a_cache_folder_that_cannot_be_created_does_not_lose_the_reply(
+        monkeypatch, tmp_path, capsys, paid_calls):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(call_llm_module, "CACHE_DIR", str(home / "crawl"))
+    home.chmod(0o500)
+    try:
+        assert call_llm("prompt") == "a paid reply"
+    finally:
+        home.chmod(0o700)
+
+    assert len(paid_calls) == 1
+    assert capsys.readouterr() == ("", _not_saved(home / "crawl", "Permission denied"))
+
+
+def test_a_file_in_the_cache_folders_place_does_not_lose_the_reply(capsys, paid_calls, blocked_cache):
+    assert call_llm("prompt") == "a paid reply"
+    assert len(paid_calls) == 1
+    assert capsys.readouterr() == ("", _not_saved(blocked_cache, "File exists"))
+    assert blocked_cache.read_text(encoding="utf-8") == "a file"
+
+
+def test_a_folder_in_an_entrys_place_does_not_lose_the_reply(capsys, paid_calls, cache_folder):
+    _entry(cache_folder, "prompt").mkdir()
+    assert call_llm("prompt") == "a paid reply"
+    assert len(paid_calls) == 1
+    assert capsys.readouterr() == ("", _not_saved(cache_folder, "Is a directory"))
+    assert os.listdir(cache_folder) == [_entry(cache_folder, "prompt").name]
+
+
+def _disk_full(*args, **kwargs):
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), "a-random-temporary-name")
+
+
+def _fill_the_disk(monkeypatch, when):
+    """Make the disk full either when a temporary file is created or when text
+    is written to one that was."""
+    from crawl.core import files
+    if when == "creating":
+        monkeypatch.setattr(files.tempfile, "mkstemp", _disk_full)
+        return
+    real_fdopen = os.fdopen
+
+    def fdopen(*args, **kwargs):
+        fh = real_fdopen(*args, **kwargs)
+        fh.write = _disk_full
+        return fh
+
+    monkeypatch.setattr(files.os, "fdopen", fdopen)
+
+
+@pytest.mark.parametrize("when", ["creating", "writing"])
+def test_a_full_disk_does_not_lose_the_reply(monkeypatch, capsys, paid_calls, cache_folder, when):
+    with monkeypatch.context() as patched:
+        _fill_the_disk(patched, when)
+        assert call_llm("prompt") == "a paid reply"
+
+    assert len(paid_calls) == 1
+    assert capsys.readouterr() == ("", _not_saved(cache_folder, "No space left on device"))
+    assert os.listdir(cache_folder) == [], "no temporary file stays behind"
+
+
+def test_nothing_is_saved_in_a_cache_folder_whose_mode_cannot_be_set(
+        monkeypatch, capsys, paid_calls, cache_folder):
+    """The folder holds repository text, so one that might be open to others
+    gets no reply."""
+    real_chmod = os.chmod
+
+    def chmod(path, mode, **kwargs):
+        if path == str(cache_folder):
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM), path)
+        real_chmod(path, mode, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(call_llm_module.os, "chmod", chmod)
+        assert call_llm("prompt") == "a paid reply"
+
+    assert len(paid_calls) == 1
+    assert capsys.readouterr() == ("", _not_saved(cache_folder, "Operation not permitted"))
+    assert os.listdir(cache_folder) == []
+
+
+def test_the_warning_names_the_type_of_an_error_that_gives_no_reason(
+        monkeypatch, capsys, paid_calls, cache_folder):
+    def makedirs(*args, **kwargs):
+        raise TimeoutError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(call_llm_module.os, "makedirs", makedirs)
+        assert call_llm("prompt") == "a paid reply"
+
+    assert capsys.readouterr().err == _not_saved(cache_folder, "TimeoutError")
+
+
+def test_the_warning_is_one_printable_line_whatever_the_cache_path_holds(
+        monkeypatch, tmp_path, capsys, paid_calls):
+    folder = tmp_path / "one\nWarning: two\x1b[2K"
+    folder.write_text("a file", encoding="utf-8")
+    monkeypatch.setattr(call_llm_module, "CACHE_DIR", str(folder))
+
+    assert call_llm("prompt") == "a paid reply"
+
+    err = capsys.readouterr().err
+    assert err == _not_saved(tmp_path / "one Warning: two[2K", "File exists")
+    assert err.count("\n") == 1 and err[:-1].isprintable()
+
+
+def test_a_run_warns_once_however_many_replies_it_cannot_save(capsys, paid_calls, blocked_cache):
+    warning = _not_saved(blocked_cache, "File exists")
+    assert [call_llm("one"), call_llm("two")] == ["a paid reply"] * 2
+    assert len(paid_calls) == 2
+    assert capsys.readouterr().err == warning
+
+    call_llm_module.reset_usage()  # the next run
+    call_llm("three")
+    assert capsys.readouterr().err == warning
+
+
+def test_a_later_reply_is_saved_once_the_disk_has_room(monkeypatch, capsys, paid_calls, cache_folder):
+    with monkeypatch.context() as patched:
+        _fill_the_disk(patched, "writing")
+        call_llm("one")
+    call_llm("two")
+    assert os.listdir(cache_folder) == [_entry(cache_folder, "two").name]
+
+    assert call_llm("two") == "a paid reply"
+    assert len(paid_calls) == 2, "the saved reply is not paid for again"
+    assert capsys.readouterr().err == _not_saved(cache_folder, "No space left on device")
+
+
+def test_a_node_does_not_pay_again_for_a_reply_that_was_not_saved(capsys, paid_calls, blocked_cache):
+    from pocketflow import Node
+
+    class Asking(Node):
+        def exec(self, prep_res):
+            return call_llm("prompt")
+
+    assert Asking(max_retries=3, wait=0)._exec(None) == "a paid reply"
+    assert len(paid_calls) == 1
+    assert capsys.readouterr().err == _not_saved(blocked_cache, "File exists")
+
+
+def test_a_run_with_the_cache_off_says_nothing_about_a_cache_it_cannot_write(
+        monkeypatch, capsys, paid_calls, blocked_cache):
+    monkeypatch.setenv("LLM_CACHE", "0")
+    assert call_llm("prompt") == "a paid reply"
+    assert capsys.readouterr() == ("", "")
+
+
+def test_only_a_failed_save_is_carried_on_from(monkeypatch, capsys, cache_folder):
+    """A Ctrl-C and a programming error still stop the run."""
+    call_llm_module.reset_usage()
+    with pytest.raises(TypeError):
+        _cache_put("anthropic", "claude-x", 100, "prompt", object())
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(call_llm_module.os, "makedirs", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            _cache_put("anthropic", "claude-x", 100, "prompt", "reply")
+
+    assert capsys.readouterr() == ("", "")
+
+
+# Reading runs before the paid call, so a reply that cannot be read is asked
+# for, and saved over what was there.
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder and a file of any mode")
+@pytest.mark.parametrize("unreadable", ["folder", "entry"])
+def test_a_saved_reply_that_cannot_be_read_is_asked_for_again(capsys, paid_calls, cache_folder, unreadable):
+    call_llm("prompt")
+    locked = cache_folder if unreadable == "folder" else _entry(cache_folder, "prompt")
+    locked.chmod(0)
+    try:
+        assert call_llm("prompt") == "a paid reply"
+    finally:
+        locked.chmod(0o700)
+    assert len(paid_calls) == 2
+
+    assert call_llm("prompt") == "a paid reply"
+    assert len(paid_calls) == 2, "the new reply is saved"
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("content", [b'{"response": "caf\xe9"}', b'{"response": "a paid re', b""],
+                         ids=["not UTF-8", "cut short", "empty"])
+def test_a_damaged_saved_reply_is_asked_for_again(capsys, paid_calls, cache_folder, content):
+    _entry(cache_folder, "prompt").write_bytes(content)
+
+    assert [call_llm("prompt"), call_llm("prompt")] == ["a paid reply"] * 2
+
+    assert len(paid_calls) == 1, "the new reply is saved"
+    assert capsys.readouterr() == ("", "")
