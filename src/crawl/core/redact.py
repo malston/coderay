@@ -1,31 +1,53 @@
 import os
 import re
 
-# Match priority: specific vendor shapes before the generic blob. Order among
-# vendor rules otherwise doesn't matter -- their prefixes don't overlap.
-# A left boundary lookbehind on every prefix-anchored rule: a real secret is
-# preceded by a quote, `=`, `:`, whitespace or start-of-string, all of which
-# pass the lookbehind, while an identifier char right before the prefix
-# blocks it -- otherwise "xAKIA..." or "fooghp_..." would match mid-identifier.
-_LEFT_BOUNDARY = r"(?<![A-Za-z0-9_-])"
+# What may stand right before a key. After a letter, a digit, `_` or a `-` inside
+# a word its letters are part of a longer word ("xAKIA...", "task-..."), so they
+# stay. The letter or digit that ends an escape in source text is no part of a
+# word, and nor are one or two `-` with no word before them, right after an escape
+# included. After a longer word's `--` the letters stay: a rule that tried again at
+# each one would read a long line once for every key start in it.
+# A lookbehind has one fixed width, so each case has its own.
+# These are the escapes the rules know, not every one that a language has.
+_ESCAPES = [
+    r"\\[abefnrtv0]",
+    r"\\[0-7]{3}",             # git writes a byte of a file name this way
+    r"\\x[0-9A-Fa-f]{2}",
+    r"\\u[0-9A-Fa-f]{4}",
+    r"\\U[0-9A-Fa-f]{8}",
+]
+_LEFT_BOUNDARY = "(?:" + "|".join([
+    r"(?<![A-Za-z0-9_-])",
+    r"(?<=-)(?<![A-Za-z0-9_-]-)",
+    r"(?<=--)(?<![A-Za-z0-9_-]--)",
+    *(f"(?<={escape}{hyphens})" for escape in _ESCAPES for hyphens in ("", "-", "--")),
+]) + ")"
 
+
+def _key(prefix, rest):
+    """The rule for a key that starts with `prefix`. Looking for the prefix first
+    keeps the cases of the boundary from being tried at every character."""
+    return re.compile(f"(?={prefix}){_LEFT_BOUNDARY}{prefix}{rest}")
+
+
+# Match priority: specific vendor shapes before the generic blob. Order among
+# vendor rules otherwise doesn't matter -- their prefixes don't overlap -- unless
+# one key runs on into the next, with nothing or a `-` between them.
 # The BEGIN line of a private key is not here: `redact_lines` blanks it after
 # the pass for the key's body, which has to see it.
 _RULES = [
-    ("aws-key", re.compile(_LEFT_BOUNDARY + r"AKIA[0-9A-Z]{16}"), 4),
-    ("github-token", re.compile(_LEFT_BOUNDARY + r"gh[posur]_[A-Za-z0-9_]{20,}"), 4),
-    ("github-token", re.compile(_LEFT_BOUNDARY + r"github_pat_[A-Za-z0-9_]{20,}"), 11),
-    ("slack-token", re.compile(_LEFT_BOUNDARY + r"xox[baprs]-[A-Za-z0-9-]{10,}"), 5),
-    ("google-api-key", re.compile(_LEFT_BOUNDARY + r"AIza[0-9A-Za-z_\-]{35}"), 4),
-    ("anthropic-key", re.compile(_LEFT_BOUNDARY
-        + r"sk-ant-(?:api|admin|oat)\d{2}-[A-Za-z0-9_\-]{40,}"), 7),
-    ("stripe-key", re.compile(_LEFT_BOUNDARY
-        + r"(?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99}"), 3),
-    ("openai-key", re.compile(_LEFT_BOUNDARY + r"sk-(?:"
+    ("aws-key", _key("AKIA", r"[0-9A-Z]{16}"), 4),
+    ("github-token", _key("gh[posur]_", r"[A-Za-z0-9_]{20,}"), 4),
+    ("github-token", _key("github_pat_", r"[A-Za-z0-9_]{20,}"), 11),
+    ("slack-token", _key("xox[baprs]-", r"[A-Za-z0-9-]{10,}"), 5),
+    ("google-api-key", _key("AIza", r"[0-9A-Za-z_\-]{35}"), 4),
+    ("anthropic-key", _key("sk-ant-", r"(?:api|admin|oat)\d{2}-[A-Za-z0-9_\-]{40,}"), 7),
+    ("stripe-key", _key("[sr]k_", r"(?:test|live|prod)_[a-zA-Z0-9]{10,99}"), 3),
+    ("openai-key", _key("sk-", r"(?:"
         r"[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}"
         r"|(?:proj|svcacct|admin)-(?:[A-Za-z0-9_\-]{74}|[A-Za-z0-9_\-]{58})"
         r"T3BlbkFJ(?:[A-Za-z0-9_\-]{74}|[A-Za-z0-9_\-]{58}))"), 3),
-    ("jwt", re.compile(_LEFT_BOUNDARY + r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), 3),
+    ("jwt", _key("eyJ", r"[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), 3),
 ]
 
 # scheme://user:PASSWORD@host -- password replaced, scheme and user kept.
@@ -33,8 +55,12 @@ _RULES = [
 # standard passwordless-username form. Every run is length-bounded --
 # unbounded, this sub scans from each of a long line's positions looking for
 # '://', which is quadratic and took a minute on a 200k-char file.
+# A JSON writer may put a backslash before each slash, and a string inside a
+# string doubles it. Both slashes have the same: `:/\/` starts a regex in code.
+# The rules above run first, so where a key stands in place of the scheme, the
+# scheme starts with the marker they left.
 _URL_CRED_RE = re.compile(
-    r"(?P<scheme>[a-zA-Z][\w+.\-]{0,31}://[^\s:/@]{0,255}:)"
+    r"(?P<scheme>(?:[a-zA-Z]|\[REDACTED:[a-z-]{1,20}\])[\w+.\-]{0,31}:(?P<esc>\\{0,4})/(?P=esc)/[^\s:/@]{0,255}:)"
     r"(?P<pw>[^\s@/]{1,255})(?=@)")
 
 # The generic blob: a QUOTED run of >=32 base64/hex chars, redacted only when

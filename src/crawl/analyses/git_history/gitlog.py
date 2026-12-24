@@ -425,9 +425,9 @@ def redact_diff(diff_text):
     left, headers and message included. They are not enough on their own
     (agent-projects-k6hz):
 
-      - They refuse a match right after a `-`, which is what a removed line
-        starts with. So the markers come off a hunk's lines, the content is
-        redacted, and the markers go back.
+      - Some of them read from line to line, and need the lines as the file has
+        them. So the markers come off a hunk's lines, the content is redacted,
+        and the markers go back.
       - git cuts two texts itself, and a key cut short matches no rule: the
         line it copies after `@@` (`_context`) and a long name in `--stat`.
       - A password under a credential's key name in a config file has no shape.
