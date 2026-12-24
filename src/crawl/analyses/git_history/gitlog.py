@@ -426,8 +426,9 @@ def redact_diff(diff_text):
     (agent-projects-k6hz):
 
       - Some of them read from line to line, and need the lines as the file has
-        them. So the markers come off a hunk's lines, the content is redacted,
-        and the markers go back.
+        them. A removed line that starts with `--` would have three hyphens
+        before its key. So the markers come off a hunk's lines, the content is
+        redacted, and the markers go back.
       - git cuts two texts itself, and a key cut short matches no rule: the
         line it copies after `@@` (`_context`) and a long name in `--stat`.
       - A password under a credential's key name in a config file has no shape.
@@ -540,14 +541,15 @@ def _side_by_side(markers, lines, clean):
 
     A hunk mixes the lines of two versions of a file, or of one more than a
     merge has parents. `clean` gets each version by itself, afresh in every
-    hunk, and a line changed in any of them is changed."""
+    hunk. A line changed in any of them is changed, and one gone in any of them
+    is gone, whatever the others make of it."""
     # Split at every line break Python knows, as the shared passes split a file.
     pieces = [(i, piece) for i, line in enumerate(lines) for piece in line.splitlines(keepends=True)]
     result = [piece for _, piece in pieces]
     for parent in (*range(len(markers[0])), None):
         mine = [k for k, (i, _) in enumerate(pieces) if _is_in(markers[i].ljust(len(markers[0])), parent)]
         for k, new in zip(mine, clean([pieces[k][1] for k in mine])):
-            if new != pieces[k][1]:
+            if result[k] and new != pieces[k][1]:
                 result[k] = new
     contents = [[] for _ in lines]
     for (i, _), piece in zip(pieces, result):

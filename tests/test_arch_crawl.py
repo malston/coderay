@@ -1562,6 +1562,21 @@ def test_build_bundle_counts_credential_key_once(tmp_path):
     assert stats["redactions"].total() == 1
 
 
+def test_build_bundle_blanks_a_default_in_a_reference_and_padded_base64_under_a_key(tmp_path):
+    default, padded = "hunter2" + "zz", "c2VjcmV0" + "MQ=="
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": ("services:\n  api:\n    environment:\n"
+                               f"      DB_PASSWORD: ${{DB_PASSWORD:-{default}}}\n"
+                               "      API_TOKEN: ${API_TOKEN}\n"
+                               f"    tokens:\n      - {padded}\n    image: nginx\n"),
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert default not in bundle and padded not in bundle
+    assert ("      DB_PASSWORD: [REDACTED]\n      API_TOKEN: ${API_TOKEN}\n"
+            "    tokens: [REDACTED]\n    image: nginx\n") in bundle
+    assert stats["redactions"].total() == 2
+
+
 # --- coderay-q2r.10: infrastructure written in a general-purpose language ---
 
 CDK_REPO = {

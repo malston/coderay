@@ -947,3 +947,172 @@ def test_a_nested_kind_does_not_say_what_a_window_shows(nested):
     """Only the top-level `kind:` says that `data:` is not a Secret's."""
     lines = f"  ownerReferences:\n{nested}\ndata:\n  plain: aHVudGVy\n".splitlines(keepends=True)
     assert redact_config_lines(lines, partial=True)[0] == [*lines[:-1], "  plain: [REDACTED]\n"]
+
+
+# --- Which references stay under a credential key (agent-projects-h4ns) ---
+
+_LITERAL = "hunter2" + "zz"
+_places = pytest.mark.parametrize("place", [
+    "DB_PASSWORD: {}\n", "      - DB_PASSWORD={}\n", "- name: DB_PASSWORD\n  value: {}\n",
+], ids=["key", "list item", "name and value"])
+
+
+@_places
+@pytest.mark.parametrize("quotes", ["{}", '"{}"', "'{}'"], ids=["plain", "double", "single"])
+@pytest.mark.parametrize("reference", [
+    "$DB_PASSWORD", "$_DB2", "$(DB_PASSWORD)", "$(db_password)",
+    "${DB_PASSWORD}", "${db_password}", "${var.db_password}", "${random_password.db.result}", "${env:DB_PASSWORD}",
+    "${DB_PASSWORD:-}", "${DB_PASSWORD-}", "${env:DB_PASSWORD:-}",
+    "${DB_PASSWORD:-$OTHER}", "${DB_PASSWORD-$OTHER_2}",
+    "${DB_PASSWORD:?set the password}", "${DB_PASSWORD?set it}", "${DB_PASSWORD:?}",
+    """${DB_PASSWORD:?a: 'b' - see "c", or 9}""",
+    "{{ .Values.db.password }}", "{{.Values.p}}", "{{ .Values.p | quote }}", "{{- .Values.p -}}",
+    "{{ .Values.p | default .Values.q }}", "{{ (index .Values.x $i).p | b64enc }}", "{{ $.Values.oauth2.p1 }}",
+    "{{ db_password | default(other, true) }}", "{{ _x }}",
+])
+def test_a_reference_with_no_value_of_its_own_stays(reference, quotes, place):
+    text = place.format(quotes.format(reference))
+    out, counts = redact_config(text)
+    assert out == text
+    assert counts.total() == 0
+
+
+def test_a_reference_stays_in_an_item_that_is_quoted_whole():
+    text = '- "DB_PASSWORD=${DB_PASSWORD}"\n- "API_TOKEN=${API_TOKEN:-@}"\n'.replace("@", _LITERAL)
+    out, counts = redact_config(text)
+    assert out == '- "DB_PASSWORD=${DB_PASSWORD}"\n- "API_TOKEN=[REDACTED]"\n'
+    assert counts.total() == 1
+
+
+# `@` stands for the made-up value.
+@_places
+@pytest.mark.parametrize("value", [
+    "${X:-@}", '"${X:-@}"', "'${X:-@}'", "${X-@}", "${X:=@}", "${X=@}", "${X:+@}", "${X+@}", "${X:@}", "${x.y:@}",
+    '${X:-"@"}', "\"${X:-'@'}\"", "${X:-`@`}", r'"${X:-\"@\"}"', "${X:- @}", "${X:-90210}", "${X:-$@}", "${X:-$1@}",
+    "${A:-${B:-@}}", "${A:-${B:-${C:-@}}}", "${A:-${B}@}", "${env:X:-@}", "${env:X, '@'}", "${ssm:/a/b, env:X, '@'}",
+    "${self:x.y, '@'}", "${file(./s.json):x, '@'}", "${ssm:@}", '"${coalesce(var.p, "@")}"', '"${var.p != "" ? var.p : "@"}"',
+    "${X//a/@}", "${X[@]}", "$(echo @)", "$(X @)", "$@", "@$X",
+    "${X}@", "@${X}", "${A}@${B}", "$A@", "${X} # was: @", "{{ .p }} # was: @", "$(X) # was: @", "$X # was: @",
+    '{{ .p | default "@" }}', "{{ .p | default '@' }}", "{{ .p | default `@` }}", r'"{{ .p | default \"@\" }}"',
+    "'{{ .p | default ''@'' }}'", '{{ default "@" .p | quote }}', '{{- default "@" .p -}}', "{{ .p | default 90210 }}",
+    "{{ if .x }}@{{ end }}", "{{ .a }}@{{ .b }}", '{{ required "@" .p }}', '{{ include "@" . }}', "{{/* @ */}}",
+    "{{ p or '@' }}", "{{ p | default('@') }}",
+])
+def test_a_value_written_inside_or_beside_a_reference_is_blanked_once(value, place):
+    out, counts = redact_config(place.format(value.replace("@", _LITERAL)))
+    assert out == place.format("[REDACTED]")
+    assert counts.describe() == "1 config"
+
+
+@_places
+@pytest.mark.parametrize("value", [
+    "$lower", "$Mixed", "$1", "$$", "$A.b", "${}", "${ X }", "${X-Y}", "${X:}", "${X/Y}", "${X[0]}", "${X:=}", "${X:+}", "${X:=$OTHER}", "${X:+$OTHER}",
+    "${X:-$lower}", "${X:-$1}", "${X:-${Y}}", '${X:-""}', "${X} # a note", "${X}${Y}", "${X} ${Y}", "$X$Y", "${X}/y",
+    "${ssm:X}", "${self:x.y}", "${env:X:Y}", "${ENV:X}", "${file(x)}", "$(A-B)", "$(A B)", "$(cat /run/x)", "$()",
+    "{{ x[y] }}", "{{ .p | default 9 }}", "{{ .p | default 9a }}", '{{ .p | default "" }}', "{{ .a }}/{{ .b }}", "{{ .a }}{{ .b }}", "{{ .p }} # a note",
+    '{{ include "name" . }}', '{{ required "message" .p }}', "{{ a/b }}", "{{ a = b }}", "{{ a: b }}", "{{ a + b }}", "{{ x[ }}", "{{ x] }}", "{{ {a }}", "{{ a} }}", "{{ `a` }}", "{{ 'a' }}", "{{ a\\b }}", "{{ a#b }}",
+    *(f"{{{{ a{sign}b }}}}" for sign in "@!%&*?;<~^"),
+    "$aBC", "$A.B", "$(A.B)", "${env:env:X}", "${X:-$A$B}", "${X:-$A:-$B}", "${X:?m}${Y:-V}",
+    '${X}""', "${X},", "`${X}", r'\"${X}"',
+])
+def test_a_form_that_is_not_on_the_list_is_blanked_with_no_value_in_it_too(value, place):
+    out, counts = redact_config(place.format(value))
+    assert out == place.format("[REDACTED]")
+    assert counts.describe() == "1 config"
+
+
+def test_a_reference_under_a_secrets_data_is_blanked_like_every_value_there():
+    text = "kind: Secret\nstringData:\n  a: ${X}\n  b: '{{ .Values.p }}'\n  c: plain\ndata:\n  d: $(X)\n  e: ${X:-@}\n"
+    out, counts = redact_config(text.replace("@", _LITERAL))
+    assert out == ("kind: Secret\nstringData:\n  a: [REDACTED]\n  b: [REDACTED]\n  c: [REDACTED]\n"
+                   "data:\n  d: [REDACTED]\n  e: [REDACTED]\n")
+    assert counts.total() == 5
+
+
+def test_a_reference_in_a_name_and_value_pair_of_a_secrets_data_is_blanked():
+    out, counts = redact_config("kind: Secret\nstringData:\n  name: API_TOKEN\n  value: ${X}\n")
+    assert out == "kind: Secret\nstringData:\n  name: API_TOKEN\n  value: [REDACTED]\n"
+    assert counts.total() == 1
+
+
+# Base64 with no `=`, one and two at its end.
+_PADDED = ["c2Vjc" + "mV0MTIz", "c2VjcmV0" + "MTI=", "c2VjcmV0" + "MQ=="]
+
+
+@pytest.mark.parametrize("lines", [
+    form.replace("@", value) for value in _PADDED for form in (
+        "  - @\n", '  - "@"\n', "  - '@'\n", "  - @  # old\n", "  - @\n  - @\n", "  @\n", '  "@"\n', "  @ # old\n", "\n  - @\n")
+] + [f"  - alice:{_LITERAL}\n", f"  - alice={_LITERAL}\n", f"  alice:{_LITERAL}\n", f"  - alice = {_LITERAL}\n",
+     f'  - "alice:{_LITERAL}"\n', f"  - alice:{_LITERAL}\n  - bob: {_LITERAL}\n",
+     f"  - 9lives: {_LITERAL}\n", f"  - two words: {_LITERAL}\n", f"  - {'k' * 200}: {_LITERAL}\n"])
+@pytest.mark.parametrize("key", ["tokens", "password"])
+def test_a_value_on_the_lines_under_its_key_is_blanked_with_a_sign_in_it_too(key, lines):
+    out, counts = redact_config(f"{key}:\n{lines}image: x\n")
+    assert out == f"{key}: [REDACTED]\n" + "\n" * lines.startswith("\n") + "image: x\n"
+    assert counts.describe() == "1 config"
+
+
+@pytest.mark.parametrize("entries", [
+    "  db_password:\n    external: true\n", "  db_password:\n    file: ./x\n", "  db_password: \n    file: ./x\n",
+    "  - source: x\n    target: /y\n", '  "db":\n    external: true\n', '  - "source": x\n', "  db :\n    external: true\n",
+    "  db:\texternal\n", "  - db:\n      file: ./x\n", "\n  db.a-b:\n    external: true\n",
+    "  a_long_name_for_it:\n    external: true\n",
+])
+def test_a_mapping_under_a_credential_key_is_read_entry_by_entry(entries):
+    text = f"secrets:\n{entries}image: x\n"
+    out, counts = redact_config(text)
+    assert out == text
+    assert counts.total() == 0
+
+
+def test_the_entries_of_a_mapping_under_a_credential_key_still_lose_their_values():
+    out, counts = redact_config(f"auth:\n  api_token: {_PADDED[2]}\n  host: db\n  db_password: ${{X:-{_LITERAL}}}\n")
+    assert out == "auth:\n  api_token: [REDACTED]\n  host: db\n  db_password: [REDACTED]\n"
+    assert counts.total() == 2
+
+
+@pytest.mark.parametrize("before,piece,after", [
+    *(("{{ ", piece, '" }}') for piece in ("a", "a ", ".", "$A", "$(", "}} ", "a.", "-", " ")),
+    ("${", "A", ""), ("${", "A.", ""), ("${A:?", "a", ""), ("$", "A", "a"), ("$(", "A", ""),
+])
+def test_a_long_value_that_is_almost_a_reference_costs_no_time(before, piece, after):
+    value = before + piece * (500_000 // len(piece)) + after
+    started = time.perf_counter()
+    out, _ = redact_config(f"password: {value}\n")
+    assert time.perf_counter() - started < 5
+    assert out == "password: [REDACTED]\n"
+
+
+@pytest.mark.parametrize("lead", ["", "-", r"\n"], ids=["nothing", "a hyphen", "an escape"])
+def test_a_credential_word_at_the_end_of_a_key_still_marks_the_quoted_value_behind_it(lead):
+    key, value = "ghp_" + "aB3dE5gH7j" * 3 + "_token", "Zq4" * 14
+    out, counts = redact_secrets(f'{lead}{key}="{value}"')
+    assert out == f'{lead}ghp_[REDACTED:github-token]="[REDACTED:secret]"'
+    assert counts.describe() == "1 github-token, 1 secret"
+
+
+# Line ends for `splitlines`, and not for git or an editor.
+_odd_ends = pytest.mark.parametrize("end", ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+_LONG = "Zq4" * 14
+
+
+@_odd_ends
+@pytest.mark.parametrize("text,left", [
+    ('tokens:\n  password="x"@note: "V"\nimage: x\n', 'tokens: [REDACTED]\nnote: "[REDACTED:secret]"\nimage: x\n'),
+    ('  secrets:\n    ghp_K_token="V"@- "V"\nimage: x\n', '  secrets: [REDACTED]\n- "[REDACTED:secret]"\nimage: x\n'),
+    ('  tokens:\n    password="x"@    y@note: "V"\n', '  tokens: [REDACTED]\nnote: "[REDACTED:secret]"\n'),
+    ('tokens:\n  a=b\n  password: |@    x\nnote: "V"\n', 'tokens: [REDACTED]\nnote: "[REDACTED:secret]"\n'),
+], ids=["a word", "a word at the end of a key", "one more piece", "a block value"])
+def test_a_piece_that_goes_with_the_key_above_still_marks_a_quoted_value_on_its_line(text, left, end):
+    text = text.replace("K", "aB3dE5gH7j" * 3).replace("V", _LONG).replace("@", end)
+    assert redact_config_and_secrets(text)[0] == left
+
+
+@pytest.mark.parametrize("text,left", [
+    ('tokens:\n  password="x"\nnote: "V"\n', 'tokens: [REDACTED]\nnote: "V"\n'),
+    ('tokens:\n  password="x"\rnote: "V"\n', 'tokens: [REDACTED]\nnote: "V"\n'),
+    ('tokens:\n  password="x"\r\nnote: "V"\n', 'tokens: [REDACTED]\nnote: "V"\n'),
+    ('"a_secret_with_a_name_of_forty_characters": "token=abc"\n', '"a_secret_with_a_name_of_forty_characters": [REDACTED]\n'),
+], ids=["newline", "carriage return", "both", "a long name"])
+def test_a_word_in_a_value_that_goes_marks_nothing_past_an_ordinary_line_end(text, left):
+    assert redact_config_and_secrets(text.replace("V", _LONG))[0] == left.replace("V", _LONG)
