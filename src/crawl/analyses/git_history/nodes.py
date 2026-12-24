@@ -19,6 +19,7 @@ from pocketflow import Node
 
 from crawl.core import (call_llm, DEFAULT_SKIP_DIR, prompt_label, read_prompt, fill,
                         json_call, untrusted)
+from crawl.core.redact import Counts
 from crawl.core.text import printable
 from . import gitlog as gl
 
@@ -127,12 +128,14 @@ class FetchHistory(Node):
     and deletions (gitlog); exec() is the whole crawl, so preview and prompt_plan
     reuse it. Stops the run before any paid call when there are no commits, and
     warns on a shallow or partial clone. Writes `commits`, `commits_asc`,
-    `bulk_adds`, `bulk_dels`, `shallow` and `partial`."""
+    `bulk_adds`, `bulk_dels`, `shallow` and `partial`, and adds what gitlog
+    blanked in the log to the run's `redactions`."""
     def prep(self, shared):
         return shared["repo_path"]
 
     def exec(self, repo_path):
-        commits = gl.git_log_commits(repo_path)
+        redactions = Counts()
+        commits = gl.git_log_commits(repo_path, tally=redactions)
         return {
             "commits": commits,
             "commits_asc": gl.commits_ascending(commits),
@@ -140,6 +143,7 @@ class FetchHistory(Node):
             "bulk_dels": gl.bulk_changes(repo_path, "D", min_files=BULK_DEL_FLOOR),
             "shallow": gl.is_shallow(repo_path),
             "partial": gl.is_partial_clone(repo_path),
+            "redactions": redactions,
         }
 
     def post(self, shared, prep_res, exec_res):
@@ -150,7 +154,9 @@ class FetchHistory(Node):
             # empty log reached NameEras, which built a full prompt out of
             # "(none)" and invented eras from it.
             raise SystemExit(NO_COMMITS)
-        shared.update(exec_res)
+        # Merged, not updated: the run's Counts is the one report_redactions prints.
+        shared.setdefault("redactions", Counts()).merge(exec_res["redactions"])
+        shared.update({k: v for k, v in exec_res.items() if k != "redactions"})
         span = f"{exec_res['commits_asc'][0]['period']}..{exec_res['commits_asc'][-1]['period']}" if c else "empty"
         print(f"  Crawled {len(c):,} commits ({span}), "
               f"{len(exec_res['bulk_adds'])} bulk adds, {len(exec_res['bulk_dels'])} bulk deletions")
@@ -243,6 +249,24 @@ class NameEras(Node):
         print(f"  Named {len(exec_res)} eras: " + " -> ".join(printable(e["name"], 60) for e in exec_res))
 
 
+def _diff_tally(shared):
+    """The run's Counts and the hashes of the commits whose diffs are in it."""
+    return shared.setdefault("redactions", Counts()), shared.setdefault("diffs_counted", set())
+
+
+def _show_diff(ctx, commit, max_chars):
+    """gl.show_diff, counting what it blanked once per commit and run: one
+    commit can fill several landmark slots, be a grave as well, and be read
+    again when a node retries (agent-projects-k6hz)."""
+    redactions, counted = ctx["diff_tally"]
+    tally = Counts()
+    diff = gl.show_diff(ctx["repo_path"], commit["hash"], max_chars=max_chars, tally=tally)
+    if commit["hash"] not in counted:
+        counted.add(commit["hash"])
+        redactions.merge(tally)
+    return diff
+
+
 # Step 3. Profile each era's cast and mood, one era at a time.
 class ProfileEras(Node):
     """A plain Node, not a BatchNode: each era's prompt carries the previous
@@ -265,6 +289,7 @@ class ProfileEras(Node):
             "diff_chars": shared.get("profile_diff_chars", PROFILE_DIFF_CHARS),
             "template": load_prompt("profile-era.md"),
             "profiles": shared["profiles"],
+            "diff_tally": _diff_tally(shared),
         }
 
     def exec(self, ctx):
@@ -298,8 +323,7 @@ class ProfileEras(Node):
                 slot[f"{label}_date"] = c["date"] if c else ""
                 slot[f"{label}_subject"] = untrusted(c["subject"], "subject") if c else ""
                 slot[f"{label}_diff"] = (
-                    untrusted(gl.show_diff(ctx["repo_path"], c["hash"],
-                                           max_chars=ctx["diff_chars"]), "diff")
+                    untrusted(_show_diff(ctx, c, ctx["diff_chars"]), "diff")
                     if c else "(no commit)"
                 )
             prompt = fill(
@@ -398,6 +422,7 @@ class Graveyard(Node):
             "graves": graves,
             "template": load_prompt("graveyard-entry.md"),
             "entries": shared["graves"],
+            "diff_tally": _diff_tally(shared),
         }
 
     def exec(self, ctx):
@@ -415,8 +440,7 @@ class Graveyard(Node):
                 era_name=era.get("name", "unknown"),
                 era_start=era.get("start", ""), era_end=era.get("end", ""),
                 era_description=era.get("description", ""),
-                diff=untrusted(gl.show_diff(ctx["repo_path"], c["hash"],
-                                            max_chars=GRAVE_DIFF_CHARS, stat=True), "diff"),
+                diff=untrusted(_show_diff(ctx, c, GRAVE_DIFF_CHARS), "diff"),
             )
             with prompt_label("graveyard-entry"):
                 entry_md = call_llm(prompt).strip()
