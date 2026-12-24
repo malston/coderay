@@ -44,11 +44,11 @@ def keeping_results(step, shared, out_dir, dump_state, log=None):
     say where they landed on stderr beside the traceback, and re-raise (an
     interrupt keeps its exit status). A dump that fails is
     reported the same way, and when the response cache is on the report adds
-    that a rerun does not pay again (agent-projects-8c3n); the step's own error
-    is still the one that propagates. A dump that returns None had nothing to
-    write and says nothing. Covers the report write as well as the flow: once the flow has
-    returned, `shared` holds every paid result, and a renderer error loses
-    them just as a failed node would (coderay-5wu.4)."""
+    that a rerun can reuse the replies saved there (agent-projects-8c3n). The
+    step's own error is still the one that propagates. A dump that returns None
+    had nothing to write and says nothing. Covers the report write as well as
+    the flow: once the flow has returned, `shared` holds every paid result, and
+    a renderer error loses them just as a failed node would (coderay-5wu.4)."""
     try:
         step()
     except (Exception, SystemExit, KeyboardInterrupt) as why:
@@ -59,8 +59,8 @@ def keeping_results(step, shared, out_dir, dump_state, log=None):
             print(f"\n{what}, and the partial run state could not be written to {out_dir}: {type(e).__name__}: {e}",
                   file=sys.stderr)
             if cache_enabled():
-                print("The replies received so far are in the response cache: the same command with "
-                      "--out naming another folder does not pay for them again.", file=sys.stderr)
+                print("Replies saved in the response cache can be reused: run the same command with "
+                      "--out naming another folder.", file=sys.stderr)
         else:
             if state_path:
                 print(f"\n{what}. Wrote partial run state to {state_path}", file=sys.stderr)

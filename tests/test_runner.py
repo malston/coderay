@@ -1086,8 +1086,8 @@ def test_an_estimate_does_not_need_a_folder_it_can_write_to(in_a_repo, monkeypat
     assert (reached, os.listdir(repo / "output")) == ([], [])
 
 
-CACHED = ("The replies received so far are in the response cache: the same command with --out "
-          "naming another folder does not pay for them again.\n")
+CACHED = ("Replies saved in the response cache can be reused: run the same command with --out "
+          "naming another folder.\n")
 
 
 def _analysis_that_loses_its_folder(out, step=lambda: None):
@@ -1104,8 +1104,8 @@ def _analysis_that_loses_its_folder(out, step=lambda: None):
 
 
 @needs_permissions
-@pytest.mark.parametrize("cache, said", [("1", True), (None, True), ("0", False)])
-def test_a_run_that_loses_its_folder_says_whether_a_rerun_pays_again(
+@pytest.mark.parametrize("cache, said", [("1", True), (None, True), ("", True), ("0", False)])
+def test_a_run_that_loses_its_folder_says_whether_saved_replies_can_be_reused(
         tmp_path, monkeypatch, capsys, cache, said):
     if cache is None:
         monkeypatch.delenv("LLM_CACHE", raising=False)

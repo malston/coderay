@@ -458,7 +458,7 @@ def test_a_second_run_into_the_default_folder_replaces_what_the_first_left(tmp_p
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
 @pytest.mark.parametrize("cache, said", [("1", 1), ("0", 0)])
-def test_a_tour_that_loses_its_folder_says_whether_a_rerun_pays_again(
+def test_a_tour_that_loses_its_folder_says_whether_saved_replies_can_be_reused(
         tmp_path, monkeypatch, capsys, cache, said):
     import crawl.analyses.tour as tour
     from crawl.core.files import write_text_atomic
@@ -478,5 +478,26 @@ def test_a_tour_that_loses_its_folder_says_whether_a_rerun_pays_again(
 
     err = capsys.readouterr().err
     assert "the partial run state could not be written" in err
-    assert err.count("The replies received so far are in the response cache: the same command with "
-                     "--out naming another folder does not pay for them again.\n") == said
+    assert err.count("Replies saved in the response cache can be reused: run the same command with "
+                     "--out naming another folder.\n") == said
+
+
+def test_run_asks_for_an_unpriced_models_price_before_the_flow(tmp_path, monkeypatch):
+    import crawl.analyses.tour as tour
+    from crawl.core import pricing
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "no-such-model-x1")
+    asked = []
+    monkeypatch.setattr(pricing, "prompt_for_pricing", lambda *pair: asked.append(pair))
+
+    class Stop(Exception):
+        pass
+
+    def fake_run_flow(*args):
+        assert asked == [("anthropic", "no-such-model-x1")]
+        raise Stop
+
+    monkeypatch.setattr(tour, "run_flow", fake_run_flow)
+    with pytest.raises(Stop):
+        run(argparse.Namespace(repo_path=str(tmp_path), out=str(tmp_path / "o"),
+                               instructions="beginner-tutorial", codebase_budget=1_000_000))
