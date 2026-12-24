@@ -9,9 +9,10 @@ import re
 # blocks it -- otherwise "xAKIA..." or "fooghp_..." would match mid-identifier.
 _LEFT_BOUNDARY = r"(?<![A-Za-z0-9_-])"
 
+# The BEGIN line of a private key is not here: `redact_lines` blanks it after
+# the pass for the key's body, which has to see it.
 _RULES = [
     ("aws-key", re.compile(_LEFT_BOUNDARY + r"AKIA[0-9A-Z]{16}"), 4),
-    ("private-key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"), 11),
     ("github-token", re.compile(_LEFT_BOUNDARY + r"gh[posur]_[A-Za-z0-9_]{20,}"), 4),
     ("github-token", re.compile(_LEFT_BOUNDARY + r"github_pat_[A-Za-z0-9_]{20,}"), 11),
     ("slack-token", re.compile(_LEFT_BOUNDARY + r"xox[baprs]-[A-Za-z0-9-]{10,}"), 5),
@@ -73,34 +74,280 @@ class Counts:
     def __bool__(self):
         return self.total() > 0
 
+# The body of a private key, which is blanked in every analysis (Mark's ruling
+# of 2026-12-23). Between a BEGIN and an END line that are both there it may be
+# laid out in any way (`_blank_between_ends`). With one of them out of view, as
+# in a diff, it is lines of base64 and nothing else (`blank_key_bodies`).
+_KEY_BEGIN_RE = re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")
+_KEY_END_RE = re.compile(r"-----END (?:[A-Z]+ )*PRIVATE KEY-----")
+_KEY_ENDS_RE = re.compile(f"(?P<begin>{_KEY_BEGIN_RE.pattern})|{_KEY_END_RE.pattern}")
+# More than the longest key takes, and little enough that two lines of code
+# far apart, one naming each end, are not taken for a key's.
+_KEY_MAX_BODY = 16 * 1024
+# Shorter than any key file's first line and longer than a line of code that
+# happens to be all letters, such as `pass` after a test for the BEGIN line.
+_KEY_FIRST_LINE = 40
+# What an encrypted key has between its BEGIN line and its body.
+_KEY_HEADER_RE = re.compile(r"\W*(?:Proc-Type|DEK-Info): ")
+# A run of base64, with the escapes JSON may use for its `/` and `+`.
+_KEY_ESCAPED = r"\\/|\\u00[0-9A-Fa-f]{2}"
+_KEY_CHUNK_RE = re.compile(rf"(?:[A-Za-z0-9+/]|{_KEY_ESCAPED})++={{0,2}}")
+# One long enough to be told from the words of the code around it. A line-break
+# escape is matched by itself, since its letter would pass for base64.
+_KEY_PIECE = 16
+_KEY_PIECE_RE = re.compile(rf"\\[nrt]|(?P<piece>(?:[A-Za-z0-9+/]|{_KEY_ESCAPED}){{{_KEY_PIECE},}}+={{0,2}})")
+# What source code puts around one: quotes and their prefix, commas, comment
+# marks, line-break escapes. A `+` or `/` is base64 unless something else follows.
+_KEY_EDGE_RE = re.compile(r"""(?:\\{1,4}[nrt]|\\(?=["'`\s\\]|$)|[^A-Za-z0-9+/\\]"""
+                          r"""|[+/]++(?![A-Za-z0-9])|[bru]{1,2}(?=["']))*+""")
+
+
+def _key_chunks(line, gap, start=0):
+    """The spans of base64 in line[start:], and whether there is nothing else
+    there but edges. Two spans need a match of `gap` between them."""
+    spans = []
+    while True:
+        edge = _KEY_EDGE_RE.match(line, start)
+        chunk = _KEY_CHUNK_RE.match(line, edge.end())
+        if not chunk or spans and not re.search(gap, edge[0]):
+            return spans, edge.end() == len(line)
+        spans.append(chunk.span())
+        start = chunk.end()
+
+
+def is_key_line(line):
+    """True for a full line of a private key's body: base64 and nothing else."""
+    spans, only_key = _key_chunks(line, r"\\[nrt]")
+    return only_key and any(b - a >= _KEY_FIRST_LINE for a, b in spans)
+
+
+KEY_BLANK = "[REDACTED:private-key]"
+
+
+def _blank_spans(line, spans):
+    out, done = [], 0
+    for a, b in spans:
+        out += [line[done:a], KEY_BLANK]
+        done = b
+    return "".join(out) + line[done:]
+
+
+def _is_key_body(text):
+    """True if the text between a BEGIN and an END line is a key's body rather
+    than code that names both: at least half of it is long runs of base64, or
+    two or more pieces of it are _KEY_FIRST_LINE characters or longer."""
+    plain = re.sub(_KEY_ESCAPED, "/", re.sub(r"\\[nrt]", " ", text))
+    sizes = [len(run) for run in re.findall(rf"[A-Za-z0-9+/]{{{_KEY_PIECE},}}", plain)]
+    return (sum(size >= _KEY_FIRST_LINE for size in sizes) >= 2
+            or sum(sizes) >= _KEY_FIRST_LINE and 2 * sum(sizes) >= len("".join(plain.split())))
+
+
+def _blank_between_ends(text):
+    """Blank the body of every key whose BEGIN and END lines are both in
+    `text`, each BEGIN line going with the END line right after it. A line of
+    base64 goes whatever its length; of a line that holds anything else, as in
+    `add("...")`, the long pieces go."""
+    out, done, begin = [], 0, None
+    for end in _KEY_ENDS_RE.finditer(text):
+        if end["begin"]:
+            begin = end
+            continue
+        if begin and end.start() - begin.end() <= _KEY_MAX_BODY:
+            body = text[begin.end():end.start()]
+            if _is_key_body(body):
+                out.append(text[done:begin.end()])
+                for line in body.splitlines(keepends=True):
+                    spans, only_key = _key_chunks(line, r"\\[nrt]|\s")
+                    out.append(_blank_spans(line, spans) if only_key else
+                               _KEY_PIECE_RE.sub(lambda m: KEY_BLANK if m["piece"] else m[0], line))
+                done = end.start()
+        begin = None
+    return "".join(out) + text[done:]
+
+
+def names_a_key(text):
+    """True if the BEGIN line of a private key is in `text`."""
+    return bool(_KEY_BEGIN_RE.search(text))
+
+
+def ends_a_key(text):
+    """True if the END line of a private key is in `text`."""
+    return bool(_KEY_END_RE.search(text))
+
+
+def blank_key_bodies(text):
+    """Blank the body of every private key in `text`, which keeps its line
+    breaks. The BEGIN line stays, for `redact_lines` to blank and count.
+
+    With no END line there, a body starts with a line of _KEY_FIRST_LINE
+    characters or more and ends with the first one shorter than that line, or
+    before anything that is not base64. An END line whose BEGIN line is not in
+    `text`, as in a diff that starts inside a key, has its body above it."""
+    if "PRIVATE KEY-----" not in text:
+        return text
+    text = _blank_between_ends(text)
+    # A BEGIN line starts a line of its own here: code may stand before it.
+    lines = [part for line in text.splitlines(keepends=True)
+             for part in re.split(f"(?={_KEY_BEGIN_RE.pattern})", line)]
+    size = None     # None outside a key, 0 before its body, then its first line's length
+    for i, line in enumerate(lines):
+        begin = _KEY_BEGIN_RE.match(line)
+        end = _KEY_END_RE.search(line)
+        if begin:
+            size = 0
+        elif size is None:
+            if end:
+                _blank_key_above(lines, i)
+            continue
+        spans, only_key = _key_chunks(line, r"\\[nrt]|\s" if begin else r"\\[nrt]",
+                                      begin.end() if begin else 0)
+        body, over = [], bool(end)
+        if begin or only_key:
+            for a, b in spans:
+                full = b - a >= (size or _KEY_FIRST_LINE)
+                if full or size:
+                    body.append((a, b))
+                if not full:    # the key's last line, or no key: the rest of a BEGIN line may be code
+                    over = over or size > 0 or not begin
+                    break
+                size = size or b - a
+            over = over or size > 0 and not (only_key and spans)
+        else:
+            over = over or size > 0 or not _KEY_HEADER_RE.match(line)
+        lines[i] = _blank_spans(line, body)
+        if over:
+            size = None
+    return "".join(lines)
+
+
+def _blank_key_above(lines, i):
+    """Blank the lines of base64 right above lines[i], an END line: the key's
+    last line, which may be short, and full ones above it."""
+    above = {}
+    longest = 0
+    for j in range(i - 1, -1, -1):
+        spans, only_key = _key_chunks(lines[j], r"\\[nrt]")
+        size = max((b - a for a, b in spans), default=0)
+        if not (spans and only_key) or above and size < _KEY_FIRST_LINE:
+            break
+        above[j] = spans
+        longest = max(longest, size)
+    if longest >= _KEY_FIRST_LINE:
+        for j, spans in above.items():
+            lines[j] = _blank_spans(lines[j], spans)
+
+
 def _mark(kind, keep, match):
     return match[:keep] + f"[REDACTED:{kind}]"
 
-def redact_secrets(text):
-    """Blank credential shapes anywhere in `text`. Returns (redacted, Counts)."""
-    counts = Counts()
-
+def _redact_shapes(line, counts, keyword=False):
+    """One line after the rules for the shape of a credential. `keyword` says that
+    a line above names a credential field, with every line end up to here gone."""
     def sub_url(m):
         counts.bump("url-cred")
         return m.group("scheme") + "[REDACTED:url-cred]"
 
-    out_lines = []
-    for line in text.splitlines(keepends=True):
-        for kind, rx, keep in _RULES:
-            def repl(m, kind=kind, keep=keep):
-                counts.bump(kind)
-                return _mark(kind, keep, m.group(0))
-            line = rx.sub(repl, line)
-        line = _URL_CRED_RE.sub(sub_url, line)
-        if _KEYWORD_RE.search(line):
-            def blob_repl(m):
-                if _IDENTIFIER_RE.fullmatch(m.group("blob")):
-                    return m.group(0)
-                counts.bump("secret")
-                return m.group("q") + "[REDACTED:secret]" + m.group("q")
-            line = _BLOB_RE.sub(blob_repl, line)
-        out_lines.append(line)
-    return "".join(out_lines), counts
+    for kind, rx, keep in _RULES:
+        def repl(m, kind=kind, keep=keep):
+            counts.bump(kind)
+            return _mark(kind, keep, m.group(0))
+        line = rx.sub(repl, line)
+    line = _URL_CRED_RE.sub(sub_url, line)
+    if keyword or _KEYWORD_RE.search(line):
+        def blob_repl(m):
+            if _IDENTIFIER_RE.fullmatch(m.group("blob")):
+                return m.group(0)
+            counts.bump("secret")
+            return m.group("q") + "[REDACTED:secret]" + m.group("q")
+        line = _BLOB_RE.sub(blob_repl, line)
+    return line
+
+
+# A marker, with the letters of a token left before it, a line-break escape, or
+# a run of base64 of any length.
+_MARK_OR_CHUNK_RE = re.compile(r"(?:AKIA|AIza|eyJ)?\[REDACTED(?::[a-z-]+)?\]|\\[nrt]"
+                               rf"|(?P<chunk>{_KEY_CHUNK_RE.pattern})")
+# Every line break `splitlines` knows, at the end of a line.
+_LINE_END_RE = re.compile(r"(?:\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])?\Z")
+
+
+def blank_key_lines(lines):
+    """`blank_key_bodies` over a list of lines that keep their line ends,
+    returning one item per line. A line that is "" is gone and is not read."""
+    if not any("PRIVATE KEY-----" in line for line in lines):
+        return lines
+    left = [i for i, line in enumerate(lines) if line]
+    ends = [_LINE_END_RE.search(lines[i][-2:])[0] for i in left]
+    # Joined with one kind of line end, since a lone `\r` and a `\n` that meet
+    # where a line is gone would be read as one.
+    bare = "\n".join(lines[i].removesuffix(end) for i, end in zip(left, ends))
+    out = list(lines)
+    for i, end, new in zip(left, ends, blank_key_bodies(bare).split("\n")):
+        out[i] = new + end
+    return out
+
+
+def _blank_begin(line):
+    return _KEY_BEGIN_RE.subn("-----BEGIN " + KEY_BLANK, line)
+
+
+def redact_lines(lines, named, counts, blank_keys=blank_key_lines):
+    """The text of `lines` with every recognized credential blanked. `named` is
+    the same lines after the pass for key names, "" for one that is gone, or
+    `lines` where that pass does not apply. `blank_keys` is the pass for private
+    keys, which takes a list of lines and returns one item for each.
+
+    The other passes read each line before the one for private keys changes it,
+    and a line loses what any of them blanked, so no pass hides a credential from
+    another. The shape rules can read `named`, because the pass for key names
+    takes a value to the end of its line. The one for private keys reads `lines`
+    and `named`, since a BEGIN or END line that goes as part of a value leaves
+    others to pair up."""
+    passes = [(lines, blank_keys(lines))]
+    if named != lines:
+        passes.append((named, blank_keys(named)))
+    out, begun, keyword = [], 0, False
+    for i, (line, name) in enumerate(zip(lines, named)):
+        if not name:
+            continue
+        found = Counts()
+        if name != line:
+            found.bump("config")
+        name, n = _blank_begin(name)
+        begun += n
+        new, all_key = _redact_shapes(name, found, keyword), False
+        # Where a line end went with a value, the next line is read as part of this one.
+        keyword = not _LINE_END_RE.search(name[-2:])[0] and (keyword or bool(_KEYWORD_RE.search(name)))
+        for before, after in ((_blank_begin(was[i])[0], _blank_begin(now[i])[0]) for was, now in passes):
+            if after in (before, new):
+                continue
+            only_key = not re.search("[A-Za-z0-9]", after.replace(KEY_BLANK, ""))
+            all_key = all_key or only_key
+            if new == before:
+                new = after
+            elif only_key:
+                new = line[:_indent(line)] + KEY_BLANK + _LINE_END_RE.search(line[-2:])[0]
+            else:   # both changed it: what the pass for private keys took goes too
+                kept = {m["chunk"] for m in _MARK_OR_CHUNK_RE.finditer(after)} | {None}
+                new = _MARK_OR_CHUNK_RE.sub(lambda m: m[0] if m["chunk"] in kept else KEY_BLANK, new)
+        if not all_key:
+            counts.merge(found)
+        out.append(new)
+    text = "".join(out)
+    # A body is counted with its BEGIN line, or by itself where there is none.
+    came = "".join(lines)
+    if not names_a_key(came) and text.count(KEY_BLANK) > came.count(KEY_BLANK):
+        begun = 1
+    for _ in range(begun):
+        counts.bump("private-key")
+    return text
+
+
+def redact_secrets(text):
+    """Blank credential shapes anywhere in `text`. Returns (redacted, Counts)."""
+    counts = Counts()
+    lines = text.splitlines(keepends=True)
+    return redact_lines(lines, lines, counts), counts
 
 
 REDACTED = '[REDACTED]'
@@ -113,12 +360,14 @@ SECRET_KEY_RE = re.compile(
 
 # key: value / key = value / key=value, keeping the indent and the separator so
 # the redacted line still reads as the format it came from. The key length is
-# bounded to keep the pattern's cost linear on a long line.
-_ASSIGN_RE = re.compile(r'^(?P<head>\s*-?\s*"?(?P<key>[A-Za-z_][\w.\-]{0,127})"?\s*[:=]\s*)'
+# bounded to keep the pattern's cost linear on a long line, and the dash of a
+# list item is grouped with the spaces after it for the same reason: in
+# `\s*-?\s*` two runs share out a line of spaces in every way there is.
+_ASSIGN_RE = re.compile(r'^(?P<head>\s*(?:-\s*)?"?(?P<key>[A-Za-z_][\w.\-]{0,127})"?\s*[:=]\s*)'
                         r'(?P<value>\S.*)$')
 
 # `key:` with nothing after it, which introduces a nested block or sequence.
-_BARE_KEY_RE = re.compile(r'^(?P<head>\s*-?\s*"?(?P<key>[A-Za-z_][\w.\-]{0,127})"?\s*:)\s*$')
+_BARE_KEY_RE = re.compile(r'^(?P<head>\s*(?:-\s*)?"?(?P<key>[A-Za-z_][\w.\-]{0,127})"?\s*:)\s*$')
 
 
 def _placeholder(head, value):
@@ -140,8 +389,8 @@ def _nested_is_mapping(lines, i, indent):
     `tokens:` followed by `- ghp_...` holds the secret in its items, but a
     compose `secrets:` block holds named entries whose own values are read
     line by line. Only the first deeper line decides which."""
-    for line in lines[i + 1:]:
-        stripped = line.rstrip('\n\r')
+    for j in range(i + 1, len(lines)):
+        stripped = lines[j].rstrip('\n\r')
         if not stripped.strip():
             continue
         if _indent(stripped) <= indent:
@@ -166,15 +415,15 @@ _REFERENCE_VALUE_RE = re.compile(
 # because YAML does not order mapping keys and a serializer that sorts them
 # emits data: before kind:.
 _SECRET_KIND_RE = re.compile(r'^\s*kind:\s*["\']?Secret\b', re.I)
-_SECRET_DATA_RE = re.compile(r'^\s*(data|stringData):\s*$')
+_SECRET_DATA_RE = re.compile(r'^\s*(data|stringData):(?:\s+#.*)?\s*$')
 
 # Kubernetes writes a container env var as two sibling lines:
 #     - name: API_TOKEN
 #       value: sk-live-...
 # The sensitive word is on the `name` line, so matching key names line by line
 # never sees it and `value` matches nothing (coderay-q2r.30).
-_ENV_NAME_RE = re.compile(r'^\s*-?\s*name:\s*["\']?(?P<name>[A-Za-z_][\w.\-]*)["\']?\s*$')
-_ENV_VALUE_RE = re.compile(r'^(?P<head>\s*-?\s*value:\s*)(?P<value>\S.*)$')
+_ENV_NAME_RE = re.compile(r'^\s*(?:-\s*)?name:\s*["\']?(?P<name>[A-Za-z_][\w.\-]*)["\']?\s*$')
+_ENV_VALUE_RE = re.compile(r'^(?P<head>\s*(?:-\s*)?value:\s*)(?P<value>\S.*)$')
 _DOC_BREAK_RE = re.compile(r'^(---|\.\.\.)\s*$')
 
 
@@ -197,13 +446,17 @@ def _documents(lines):
         yield current
 
 
-def _redact_document(lines, counts):
+def _redact_document(lines, counts, partial=False):
     # Whole-document scan first: `kind: Secret` may appear after `data:`.
     in_secret_doc = any(_SECRET_KIND_RE.match(l.rstrip('\n\r')) for l in lines)
+    if partial and not in_secret_doc and not any(l.startswith('kind:') for l in lines):
+        in_secret_doc = any(_SECRET_DATA_RE.match(l) and not _indent(l) for l in lines)
     out = []
     data_indent = None      # indent of a Secret's `data:` key while inside it
     swallow_indent = None   # indent of a redacted key whose value runs on below
-    env_secret = None       # a k8s `name: SECRET_ISH` awaiting its `value:`
+    # A k8s `name: SECRET_ISH` awaiting its `value:`. In a window, the first
+    # `value:` may have its name just above, so it counts as one with such a name.
+    env_secret = -1 if partial else None
 
     for i, line in enumerate(lines):
         stripped = line.rstrip('\n\r')
@@ -216,6 +469,7 @@ def _redact_document(lines, counts):
         # Lines deeper than a key we already redacted ARE that key's value.
         if swallow_indent is not None:
             if indent > swallow_indent:
+                out.append("")
                 continue
             swallow_indent = None
 
@@ -278,6 +532,24 @@ def _redact_document(lines, counts):
     return out
 
 
+def redact_config_lines(lines, partial=False):
+    """`redact_config` over a list of lines that keep their line ends, returning
+    one item per line: "" for a line that goes because it is part of the value
+    of a key above it. For a caller that has to line the result up with
+    something, as git-history does with a diff's markers.
+
+    `partial` says the lines are a window onto a file, as a diff hunk is. A
+    top-level `data:` or `stringData:` with no top-level `kind:` in view is then
+    taken for a Secret's, and a `value:` with no `name:` above it in view for a
+    credential's. That blanks a ConfigMap's values and an ordinary variable's
+    too when the line that would tell is out of view."""
+    counts = Counts()
+    out = []
+    for doc in _documents(lines):
+        out.extend(_redact_document(doc, counts, partial))
+    return out, counts
+
+
 def redact_config(text):
     """Strip credential values out of a config file, keeping its shape.
 
@@ -293,14 +565,14 @@ def redact_config(text):
 
     The redaction seam is coderay's, not the port source's (coderay-q2r.14):
     a Counts to tally what was stripped, an unbounded read of the config file,
-    a redact_config call followed by a redact_secrets call (config values that
-    aren't behind a credential-looking key still need the vendor-shape and
-    URL-credential checks), merging both calls' Counts, truncating to the
+    the vendor-shape and URL-credential checks beside this pass (config values
+    that aren't behind a credential-looking key still need them:
+    `redact_config_and_secrets`), one Counts for them all, truncating to the
     manifest's char budget only after redaction, and a "redactions" stats key
     reporting the total.
 
     ponytail: key-name patterns plus Secret-block tracking, not a secret
-    scanner. redact_secrets runs right after this on the same text, so a
+    scanner. The shape rules run on what this leaves of each line, so a
     vendor-shaped credential (AKIA, ghp_, a URL password, a Stripe key) under
     any key name still gets caught; a credential with none of those shapes,
     under a key name this module's patterns don't recognize, still gets
@@ -308,10 +580,7 @@ def redact_config(text):
     line keeps its quoting but not its structure: the value match runs to end
     of line, so an inline map or a trailing comment goes with it.
     """
-    counts = Counts()
-    out = []
-    for doc in _documents(text.splitlines(keepends=True)):
-        out.extend(_redact_document(doc, counts))
+    out, counts = redact_config_lines(text.splitlines(keepends=True))
     return "".join(out), counts
 
 
@@ -368,14 +637,13 @@ def is_structural_config(path):
 
 
 def redact_config_and_secrets(text):
-    """Run the structural pass then the shape pass over `text`, merging both
-    counts. The one pipeline for a config file's body: structural first so a
-    value under a credential-named key is claimed once, and the shape pass then
-    catches a vendor-shaped literal sitting under an ordinary key."""
-    cleaned, counts = redact_config(text)
-    cleaned, shape_counts = redact_secrets(cleaned)
-    counts.merge(shape_counts)
-    return cleaned, counts
+    """Run the structural pass, the shape pass and the one for private keys over
+    `text` (`redact_lines`). The one pipeline for a config file's body. A value
+    under a credential-named key is claimed once, by the structural pass, and
+    the shape pass catches a vendor-shaped literal under an ordinary key."""
+    counts = Counts()
+    lines = text.splitlines(keepends=True)
+    return redact_lines(lines, redact_config_lines(lines)[0], counts), counts
 
 
 def redact_for_path(path, text, repo=None):

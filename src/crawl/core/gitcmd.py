@@ -16,6 +16,15 @@ hook path, and `false` would be looked up as a program. Lazy fetching has no
 config key that stops it on every transport, so GIT_NO_LAZY_FETCH (git 2.45
 and later) goes in the environment.
 
+The other overrides pin parts of what `git log` and `git show` print: a setting
+of the target's or of the reader's own can change the encoding, the commit
+header, the lines around a change, the path prefixes, the form of a submodule's
+change, the order of the files or whether the first commit is shown, and gitlog
+reads the default form. They are -c options rather than flags of the two
+commands, so every call has them, and a git too old to know one ignores it.
+GIT_DIFF_OPTS outranks them all for the lines around a change, so it is taken
+out of the environment.
+
 textconv is turned off where a diff is read, in gitlog.show_diff, since it is
 a flag of the diff commands rather than a config key.
 
@@ -24,7 +33,21 @@ tests/test_gitcmd.py fails on a git argv built by hand anywhere else.
 import os
 import subprocess
 
-_OVERRIDES = ("-c", "core.fsmonitor=", "-c", "log.showSignature=false")
+_OVERRIDES = tuple(arg for setting in (
+    "core.fsmonitor=",
+    "log.showSignature=false",
+    "core.quotePath=false",
+    "i18n.logOutputEncoding=UTF-8",
+    "format.pretty=medium",
+    "diff.context=3",
+    "diff.noprefix=false",
+    "diff.mnemonicPrefix=false",
+    "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/",
+    "diff.submodule=short",
+    "diff.orderFile=/dev/null",
+    "log.showRoot=true",
+) for arg in ("-c", setting))
 
 
 def _argv(repo, args):
@@ -32,7 +55,9 @@ def _argv(repo, args):
 
 
 def _env():
-    return {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    env.pop("GIT_DIFF_OPTS", None)
+    return env
 
 
 def run(repo, *args, **kwargs):

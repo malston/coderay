@@ -9,6 +9,7 @@ from crawl.core import OverviewNode
 from crawl.core.runner import repo_name_of, require_directory, run_analysis
 from crawl.core.preview import Preview, aborts
 from crawl.core.estimate import Prompt, shell_chars
+from crawl.core.redact import Counts
 from .nodes import (BULK_ADD_FLOOR, BULK_DEL_FLOOR, GRAVE_MIN_FILES, MAX_GRAVES,
                     NO_COMMITS, PARTIAL_WARNING, PROFILE_DIFF_CHARS, PROFILE_MAX_COMMITS,
                     SHALLOW_WARNING, FetchHistory, NameEras, ProfileEras, Graveyard)
@@ -101,12 +102,16 @@ def sent(shared):
 
 
 def init_shared(args):
+    # Both tallies start here, not in a node, so that they stay out of
+    # run_state.json, which holds what the flow added to shared.
     return {
         "repo_path": args.repo_path,
         "max_graves": getattr(args, "max_graves", MAX_GRAVES),
         "grave_min_files": getattr(args, "grave_min_files", GRAVE_MIN_FILES),
         "profile_max_commits": getattr(args, "profile_max_commits", PROFILE_MAX_COMMITS),
         "profile_diff_chars": getattr(args, "profile_diff_chars", PROFILE_DIFF_CHARS),
+        "redactions": Counts(),
+        "diffs_counted": set(),
     }
 
 def build_flow():

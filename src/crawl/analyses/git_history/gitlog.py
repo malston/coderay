@@ -22,6 +22,8 @@ from datetime import date, datetime, timezone
 
 from crawl.core import credential_named
 from crawl.core import gitcmd
+from crawl.core.redact import (Counts, blank_key_lines, ends_a_key, is_key_line, is_structural_config,
+                               redact_config_lines, redact_lines, redact_secrets)
 
 # coderay-q2r.35. The record separator is NUL: git refuses it in a commit
 # message and no filesystem stores it in a path, so a hostile subject cannot
@@ -43,15 +45,36 @@ _RECORD_HEAD = re.compile(r"([0-9a-f]{40}(?:[0-9a-f]{24})?)\|(\d{1,12})\|([^|]*)
 _HUNK_HEADER = re.compile(r"(?m)^(diff --(?:git|cc|combined) )")
 
 
-def _records(raw):
-    """(hash, timestamp, author, subject, files) per validated record."""
+def _log(repo_path, *args):
+    """`git log` of records for `_records`. Bytes, not text=True, which turns a
+    lone carriage return in a subject into a line break, and what follows it
+    into a file name."""
+    raw = gitcmd.output(repo_path, "log", *args, "--name-only", "--pretty=format:%x00%H|%at|%an|%s")
+    return raw.decode("utf-8", errors="replace")
+
+
+def _records(raw, tally=None):
+    """(hash, timestamp, author, subject, files) per validated record.
+
+    Recognized credentials are blanked here, where the text enters, so every
+    prompt, report and console line built from a record is covered. Field by
+    field and after the head has validated: the URL password rule can match
+    across the `|` between author and subject, and a head that lost its `|`
+    is a commit dropped from the history (agent-projects-k6hz). `tally`, if
+    given, collects the counts."""
+    def clean(text):
+        text, counts = redact_secrets(text)
+        if tally is not None:
+            tally.merge(counts)
+        return text.replace("\r", " ")    # a record is one line wherever it is printed
+
     for entry in raw.split(SEP)[1:]:
         head, *files = entry.strip("\n").split("\n")
         m = _RECORD_HEAD.fullmatch(head)
         if not m:
             continue
         h, ts, author, subject = m.groups()
-        yield h, int(ts), author, subject, [f for f in files if f]
+        yield h, int(ts), clean(author), clean(subject), [clean(f) for f in files if f]
 
 
 # `git rev-parse --verify --quiet HEAD` exits 1 for an unborn HEAD and 128 for
@@ -105,20 +128,17 @@ def within(value, start, end):
     return start <= value[:len(start)] <= end
 
 
-def git_log_commits(repo_path):
-    """One dict per commit: hash, date, period, author, subject, files.
+def git_log_commits(repo_path, tally=None):
+    """One dict per commit: hash, date, period, author, subject, files, with
+    recognized credentials blanked and counted in `tally` if given.
 
     Rename detection compares blob contents, so a partial clone's log runs
     with `--no-renames`: a moved file lists its old path as well as its new."""
     if not has_commits(repo_path):
         return []
     renames = ["--no-renames"] if is_partial_clone(repo_path) else []
-    raw = gitcmd.output(
-        repo_path, "log", *renames, "--pretty=format:%x00%H|%at|%an|%s", "--name-only",
-        text=True, errors="replace",
-    )
     commits = []
-    for h, ts, author, subject, files in _records(raw):
+    for h, ts, author, subject, files in _records(_log(repo_path, *renames), tally):
         dt = datetime.fromtimestamp(ts, timezone.utc)
         commits.append({
             "hash": h, "date": dt.strftime("%Y-%m-%d"),
@@ -165,16 +185,14 @@ def bulk_changes(repo_path, status, min_files=10):
     the old paths did stop existing under this history, whatever renamed them
     in. `show_diff` (used on the commit afterward) keeps rename detection on,
     so the model still sees `rename from/to` and can tell a move from a kill.
+
+    These are commits `git_log_commits` has read and counted, so credentials
+    are blanked here and not counted again.
     """
     if not has_commits(repo_path):
         return []
-    raw = gitcmd.output(
-        repo_path, "log", "--no-renames", f"--diff-filter={status}",
-        "--name-only", "--pretty=format:%x00%H|%at|%an|%s",
-        text=True, errors="replace",
-    )
     out = []
-    for h, ts, author, subject, files in _records(raw):
+    for h, ts, author, subject, files in _records(_log(repo_path, "--no-renames", f"--diff-filter={status}")):
         if len(files) < min_files:
             continue
         dt = datetime.fromtimestamp(ts, timezone.utc)
@@ -367,6 +385,8 @@ def _hunk_paths(header, hunk):
     else:
         paths.add(_unquote(first))
     paths.update(_unquote(p) for p in first.split() if p)
+    # A quoted path keeps its spaces too, and only one side may be quoted.
+    paths.update(_unquote(p) for p in re.split(r'(?<=") | (?=")', first))
     return {p for p in paths if p}
 
 
@@ -376,19 +396,195 @@ def _unquote(token):
     return token.strip('"').removeprefix("a/").removeprefix("b/")
 
 
-def show_diff(repo_path, commit_hash, max_chars=4000, stat=True):
+# One hunk of a diff. `at` is the run of @ signs, one more than the hunk has
+# marker columns: two in a plain diff, one per parent plus one in a merge's
+# combined diff. `context` is the line of the file git copies after them. Every
+# line of `body` starts with a marker, but for a blank one under
+# diff.suppressBlankEmpty, so no line of the file can end the hunk.
+_HUNK = re.compile(r"(?m)^(?P<at>@@+) (?:-\d+(?:,\d+)? )+\+\d+(?:,\d+)? (?P=at)(?P<context>.*)"
+                   r"(?P<body>(?:\n(?:[ +\-\\].*)?)*)")
+
+# git cuts the line it copies after `@@` at 80 bytes, and git 2.56 then goes
+# back to the end of the last whole character, which is up to 3 bytes shorter.
+# A text this long may be a cut one.
+_CUT_CONTEXT_BYTES = 80 - 3
+
+# A URL with a password and no `@host` behind it, which no shape rule knows.
+_CUT_URL = re.compile(r"://[^\s:/@]*:[^\s/@]+$")
+
+# A `--stat` name git shortened to `...` from inside a file or folder name. It
+# starts again at a `/` where there is one, and what follows that is whole.
+_CUT_STAT_NAME = re.compile(r"(?m)^ \.\.\.(?!/).*( \| )")
+
+
+def redact_diff(diff_text):
+    """`git show` output with recognized credentials blanked, and their Counts.
+
+    `redact_secret_files` goes first, so a file named like a credential still
+    loses its whole body. Then the shared shape rules run on everything that is
+    left, headers and message included. They are not enough on their own
+    (agent-projects-k6hz):
+
+      - They refuse a match right after a `-`, which is what a removed line
+        starts with. So the markers come off a hunk's lines, the content is
+        redacted, and the markers go back.
+      - git cuts two texts itself, and a key cut short matches no rule: the
+        line it copies after `@@` (`_context`) and a long name in `--stat`.
+      - A password under a credential's key name in a config file has no shape.
+        A config file's hunks get the structural pass as well, as in
+        `redact_for_path`.
+      - That pass and the one for a private key's body read from line to line,
+        and a hunk mixes the lines of several versions of the file. They read
+        each version by itself (`_side_by_side`), and the one for a key's body
+        then reads the hunk as it stands too.
+
+    The other passes read each line before the one for private keys changes it,
+    and a line loses what any of them blanked (`redact_lines`).
+
+    Known limits: a hunk that starts inside a block value (`password: |` with
+    the value on the lines under it) shows no key name, so the structural pass
+    cannot tell what it is, unless git copied that key's line after the `@@`.
+    Lines from the middle of a private key, with neither its BEGIN nor its END
+    line in the hunk or after the `@@`, are not recognized either. Nor is a very
+    short key, or one in pieces of under 40 characters, with more other text
+    than key between its BEGIN and END lines. A Secret nested in a list is
+    recognized only where its `kind:` and `data:` lines are both in view.
+
+    Pass the text with its carriage returns, decoded from git's bytes: a lone
+    one read as a line break leaves the rest of its line without a marker, or
+    lets a credential file's body pass for the start of another file. Each
+    piece between two becomes a line with the same marker here.
+    """
+    counts = Counts()
+    parts = _HUNK_HEADER.split(redact_secret_files(diff_text.replace("\r\n", "\n")))
+    out = [_redact_section(parts[0], counts)]
+    for header, section in zip(parts[1::2], parts[2::2]):
+        config = any(is_structural_config(p) for p in _hunk_paths(header, section))
+        out.append(_redact_section(header + section, counts, config))
+    return "".join(out), counts
+
+
+def _redact_shapes(text, counts):
+    text, found = redact_secrets(text)
+    counts.merge(found)
+    return text
+
+
+def _redact_section(text, counts, config=False):
+    """One file's part of a diff, or the commit header, message and stat."""
+    def outside(lines):
+        return _redact_shapes(_CUT_STAT_NAME.sub(r" ...\1", lines).replace("\r", "\n"), counts)
+
+    out, end = [], 0
+    for hunk in _HUNK.finditer(text):
+        out += [outside(text[end:hunk.start()]), _redact_hunk(hunk, counts, config)]
+        end = hunk.end()
+    return "".join(out) + outside(text[end:])
+
+
+def _context(hunk):
+    """The text after a hunk's second `@@`, or "" where git may have cut it.
+
+    A combined diff cuts it at 39 bytes and leaves the last character out
+    whatever the length, so there it always goes. So does a line of a private
+    key's body, which git copies with nothing around it to say what it is: a
+    full line, or any text where the hunk opens with a key's END line, since it
+    may be the short one above that. And so does a text that ends in a URL
+    whose password has no `@` after it."""
+    text = hunk["context"]
+    first = hunk["body"].removeprefix("\n").partition("\n")[0]
+    if (len(hunk["at"]) > 2 or len(text.removeprefix(" ").encode("utf-8")) >= _CUT_CONTEXT_BYTES
+            or is_key_line(text) or ends_a_key(first) or _CUT_URL.search(text)):
+        return ""
+    return text
+
+
+def _redact_hunk(hunk, counts, config):
+    width = len(hunk["at"]) - 1
+    rows = [(line[:width], piece) for line in hunk["body"].split("\n")[1:]
+            for piece in line[width:].split("\r")]
+    context = _context(hunk)
+    # The line after `@@` is the nearest one above the hunk that starts in the
+    # first column, so what the hunk opens with is nested under it. The passes
+    # read it as one more line, in every version, also where it is not shown.
+    markers = [" " * width, *(marker for marker, _ in rows)]
+    lines = [context + "\n", *(content + "\n" for _, content in rows)]
+    named = lines
+    if config:
+        above = hunk["context"].strip()
+        if width > 1:   # its last character is missing: `data:` reads `data`
+            above = above.split(" #")[0].rstrip().removesuffix(":")
+            above = "" if ":" in above else above + ":"
+        cleaned, *named = _side_by_side(markers, [above + "\n", *lines[1:]],
+                                        lambda version: redact_config_lines(version, partial=True)[0])
+        named = [" " + cleaned if context and cleaned != above + "\n" else lines[0], *named]
+
+    def blank_keys(lines):
+        """Each version of the file by itself, then the hunk as it stands."""
+        if "PRIVATE KEY-----" not in hunk[0]:
+            return lines
+        above = lines[0] if context else hunk["context"] + "\n"
+        first, *rest = blank_key_lines(_side_by_side(markers, [above, *lines[1:]], blank_key_lines))
+        return [first if context else lines[0], *rest]
+
+    context, *contents = redact_lines(lines, named, counts, blank_keys).split("\n")[:-1]
+    markers = [marker for marker, line in zip(markers[1:], named[1:]) if line]
+    head = hunk[0][:hunk.start("context") - hunk.start()] + context
+    return "\n".join([head, *(marker + content for marker, content in zip(markers, contents))])
+
+
+def _side_by_side(markers, lines, clean):
+    """A hunk's lines, each with its marker, after `clean`, which takes a list
+    of lines that keep their line ends and returns one item for each. A line
+    that is "" is gone and is not read.
+
+    A hunk mixes the lines of two versions of a file, or of one more than a
+    merge has parents. `clean` gets each version by itself, afresh in every
+    hunk, and a line changed in any of them is changed."""
+    # Split at every line break Python knows, as the shared passes split a file.
+    pieces = [(i, piece) for i, line in enumerate(lines) for piece in line.splitlines(keepends=True)]
+    result = [piece for _, piece in pieces]
+    for parent in (*range(len(markers[0])), None):
+        mine = [k for k, (i, _) in enumerate(pieces) if _is_in(markers[i].ljust(len(markers[0])), parent)]
+        for k, new in zip(mine, clean([pieces[k][1] for k in mine])):
+            if new != pieces[k][1]:
+                result[k] = new
+    contents = [[] for _ in lines]
+    for (i, _), piece in zip(pieces, result):
+        contents[i].append(piece)
+    # A line whose last piece is gone still ends.
+    return [line and line.removesuffix("\n") + "\n" for line in map("".join, contents)]
+
+
+def _is_in(marker, parent):
+    """True when a hunk line with this marker is in the given parent's version
+    of the file, or in the commit's own when `parent` is None. git's note about
+    a missing newline (`\\ No newline at end of file`) is in neither."""
+    if marker.startswith("\\"):
+        return False
+    if parent is None:
+        return "-" not in marker
+    return marker[parent] == ("-" if "-" in marker else " ")
+
+
+def show_diff(repo_path, commit_hash, max_chars=4000, stat=True, tally=None):
     """`git show` for one commit, truncated. `stat=True` prepends the file summary.
 
-    The patch body is filtered before truncation, so a credential-bearing file
-    never reaches the caller regardless of where the cut lands.
+    The text is redacted before truncation (`redact_diff`), so neither a
+    credential-bearing file nor part of a recognized key reaches the caller
+    wherever the cut lands: a key cut in half no longer matches any rule.
+    `tally`, if given, collects the counts, which are of the whole diff.
     """
     # --no-textconv: a .gitattributes driver whose command the target's own
     # .git/config names would otherwise run for every diff read (agent-projects-eae7).
     if is_partial_clone(repo_path):
         return PARTIAL_CLONE_DIFF
-    raw = redact_secret_files(gitcmd.output(
+    # Bytes, not text=True, which turns a lone carriage return into a line break.
+    raw, counts = redact_diff(gitcmd.output(
         repo_path, "show", "-p", "--no-color", "--no-textconv", *(["--stat"] if stat else []),
-        "--end-of-options", f"{commit_hash}^{{commit}}", text=True, errors="replace"))
+        "--end-of-options", f"{commit_hash}^{{commit}}").decode("utf-8", errors="replace"))
+    if tally is not None:
+        tally.merge(counts)
     if len(raw) > max_chars:
         raw = raw[:max_chars] + "\n... [diff truncated]"
     return raw

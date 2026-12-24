@@ -76,9 +76,11 @@ def test_init_shared_carries_the_repo_path_and_the_flags():
     args = argparse.Namespace(repo_path="/tmp/toy_repo", out=None,
                               max_graves=3, grave_min_files=20,
                               profile_max_commits=100, profile_diff_chars=500)
-    assert git_history.init_shared(args) == {
+    shared = git_history.init_shared(args)
+    assert shared.pop("redactions").total() == 0
+    assert shared == {
         "repo_path": "/tmp/toy_repo", "max_graves": 3, "grave_min_files": 20,
-        "profile_max_commits": 100, "profile_diff_chars": 500}
+        "profile_max_commits": 100, "profile_diff_chars": 500, "diffs_counted": set()}
 
 
 def test_init_shared_tolerates_an_args_without_the_flags():
