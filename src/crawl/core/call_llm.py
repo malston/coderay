@@ -12,7 +12,8 @@ Caching:
   Responses are cached on disk under ~/.cache/crawl/ (or $XDG_CACHE_HOME/crawl
   if set) keyed by sha256 of (provider + model + prompt). The cache survives
   across runs so iterating on downstream code (UI, post processing, README
-  copy) costs nothing.
+  copy) costs nothing. A reply that cannot be saved is used anyway, with one
+  warning per run.
 
   Disable with LLM_CACHE=0.
   Clear with: rm -rf ~/.cache/crawl
@@ -34,8 +35,9 @@ import sys
 import time
 
 from .files import append_log, write_text_atomic
+from .preview import PATH_LIMIT
 from .pricing import input_ceiling
-from .text import positive_int
+from .text import positive_int, printable
 
 CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "crawl")
 
@@ -79,18 +81,23 @@ _usage_log = []
 # keeps the usage log for an embedder but not this (coderay-6dl).
 _unguarded_reported = set()
 
+# Whether this run has said that a reply could not be saved in the response
+# cache. Every run starts it False, the same way (agent-projects-undd).
+_unsaved_reported = {"v": False}
 
-def forget_unguarded_reports():
-    """Let the next call to an unguarded model warn again. Called at the start
-    of every run, so a long-lived process warns once per run rather than once
-    for its whole life."""
+
+def forget_run_warnings():
+    """Let the next call to an unguarded model, and the next reply that cannot
+    be saved, warn again. Called at the start of every run, so a long-lived
+    process warns once per run rather than once for its whole life."""
     _unguarded_reported.clear()
+    _unsaved_reported["v"] = False
 
 
 def reset_usage():
     """Clear accumulated usage records. Call once before a pipeline run."""
     _usage_log.clear()
-    forget_unguarded_reports()
+    forget_run_warnings()
 
 
 def get_usage():
@@ -327,12 +334,24 @@ def _cache_get(provider, model, max_out, prompt):
 
 
 def _cache_put(provider, model, max_out, prompt, response):
+    """Save a reply, or warn once per run when it cannot be saved. The reply is
+    paid for by now, and an error from here would lose it and have the node pay
+    for the same prompt again (agent-projects-undd)."""
     if not cache_enabled():
         return
-    os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
-    os.chmod(CACHE_DIR, 0o700)
-    write_text_atomic(_cache_path(provider, model, max_out, prompt),
-                      json.dumps({"provider": provider, "model": model, "response": response}), mode=0o600)
+    try:
+        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
+        # Before the write: a folder that cannot be made owner-only gets no reply.
+        os.chmod(CACHE_DIR, 0o700)
+        write_text_atomic(_cache_path(provider, model, max_out, prompt),
+                          json.dumps({"provider": provider, "model": model, "response": response}), mode=0o600)
+    except OSError as e:
+        if not _unsaved_reported["v"]:
+            _unsaved_reported["v"] = True
+            # Not str(e): it can hold the temporary file's random name.
+            print(f"Warning: could not save a reply in the response cache {printable(CACHE_DIR, PATH_LIMIT)}: "
+                  f"{e.strerror or type(e).__name__}. The run goes on with the reply, but a rerun pays "
+                  "again for any reply that is not saved.", file=sys.stderr)
 
 
 def call_llm(prompt: str) -> str:
