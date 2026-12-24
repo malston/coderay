@@ -287,6 +287,60 @@ def test_smart_crawl_post_redacts_a_secret_before_it_reaches_the_codebase(tmp_pa
     assert shared["redactions"].total() == 2
 
 
+def test_smart_crawl_sends_no_part_of_a_key_that_lies_across_a_previews_cut(tmp_path):
+    secret = "ghp_" + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3g"
+    for i in range(45):     # the key starts 41 characters before the cut to 3 after it
+        head = nodes_module.PREVIEW_CHARS_PER_FILE - 41 + i - len('\nK = "')
+        (tmp_path / f"file_{i:02d}.py").write_text("#" * head + f'\nK = "{secret}"\n' + "#" * 900)
+    prompt, files, _root = SmartCrawl().prep({"repo_path": str(tmp_path)})
+    assert len(files) == 45
+    assert "ghp_[REDACTED:github-token]" in prompt
+    assert "ghp_a" not in prompt
+    assert not [secret[i:i + 5] for i in range(4, len(secret) - 4) if secret[i:i + 5] in prompt]
+
+
+def test_smart_crawl_blanks_a_kubernetes_secret_by_its_place_in_the_repo(tmp_path):
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / "app.yaml").write_text(
+        "data:\n" + "".join(f"  item{i}: zW6qJ8vXk3Hn\n" for i in range(60)) + "kind: Secret\n")
+    prompt, _files, _root = SmartCrawl().prep({"repo_path": str(tmp_path)})
+    assert "item0: [REDACTED]" in prompt and "zW6qJ" not in prompt
+
+
+def test_smart_crawl_manifest_holds_the_first_characters_of_each_file(tmp_path):
+    texts = {"a.py": "x = 1\n" * 400, "b.py": "y = 2\n", "c.py": "é漢😀\n" * 400}
+    for name, text in texts.items():
+        (tmp_path / name).write_text(text)
+    shared = {"repo_path": str(tmp_path)}
+    prompt, _files, _root = SmartCrawl().prep(shared)
+    manifest = "\n".join(f"  [{i}] {name}\n{text[:800]}\n" for i, (name, text) in enumerate(texts.items()))
+    assert manifest in prompt
+    assert shared["preview_manifest_chars"] == len(manifest)
+    assert shared["redactions"].total() == 0
+
+
+def test_a_tour_counts_a_file_once_for_its_preview_and_once_for_each_full_read(tmp_path):
+    key = 'K = "AKIA' + 'Q7RZT4WNB2XK9LMD"\n'
+    (tmp_path / "app.py").write_text(key + "x = 1\n")
+    # Only a full read reaches this one's key.
+    (tmp_path / "deep.py").write_text("x = 1\n" * 900 + key)
+    shared = {"repo_path": str(tmp_path)}
+    SmartCrawl().prep(shared)
+    assert shared["redactions"].total() == 1
+    SmartCrawl().post(shared, None, ([tmp_path / "app.py"], "because"))
+    graph = ExtractGraph()
+    graph.exec(graph.prep(shared))
+    assert shared["redactions"].total() == 3
+
+
+def test_smart_crawl_lists_a_file_that_stops_being_utf_8_without_a_preview(tmp_path):
+    (tmp_path / "app.py").write_text("x = 1\n")
+    (tmp_path / "legacy.py").write_bytes(b"y = 2\n" * 5000 + b"\xff\n")
+    prompt, files, _root = SmartCrawl().prep({"repo_path": str(tmp_path)})
+    assert len(files) == 2
+    assert "  [1] legacy.py\n\n" in prompt and "y = 2" not in prompt
+
+
 def test_analyze_rejects_duplicate_abstraction_names(monkeypatch):
     yaml_text = (
         "```yaml\n"

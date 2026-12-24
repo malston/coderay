@@ -151,17 +151,16 @@ def prompt_plan(args, crawled):
     # estimated_codebase_chars models that (coderay-3le): `likely` prices the
     # run and `most` is the ceiling no run can exceed.
     #
-    # This opens every previewed file again, and that is not a repeat of the
-    # crawl's read. What it keeps is each file's character count and whether the
-    # file decodes at all; reading is how it learns both, and it discards the
-    # text. The crawl's safe_read(path, max_chars=PREVIEW_CHARS_PER_FILE) calls
-    # f.read(n), which stops early, so it never had a length to hand over.
+    # This reads every previewed file again. What it keeps is each file's
+    # character count and whether the file decodes at all, and it discards the
+    # text. The crawl's safe_read(path, max_chars=PREVIEW_CHARS_PER_FILE) reads
+    # whole files too, but the crawl keeps only the cut text: no length, and an
+    # empty preview for a file that does not decode.
     #
     # os.path.getsize is not the shortcut it looks like. Measured on 1,250 files
     # from a real repository: the byte size differs from the character count for
     # 761 of them, worst gap 1,054 characters, and a stat cannot tell you a file
-    # fails to decode -- which the note below reports on purpose. The read it
-    # would replace costs 2.4 ms more than the crawl's own read over those files.
+    # fails to decode -- which the note below reports on purpose.
     paths = [os.path.join(args.repo_path, f)
              for f in crawled.get("previewed_files", [])]
     bundle = estimated_codebase_chars(paths, args.repo_path, args.codebase_budget)
