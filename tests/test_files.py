@@ -1,4 +1,6 @@
 import pytest
+import base64
+import hashlib
 import os
 import sys
 
@@ -242,6 +244,205 @@ def test_safe_read_clean_file_unchanged(tmp_path):
     p = tmp_path / "app.py"
     p.write_text("def f():\n    return 1\n")
     assert safe_read(str(p)) == "def f():\n    return 1\n"
+
+
+# Where a preview ends in the tests below, and a comment line that fills a file
+# up to there. No letter or digit of a made-up credential is in the filler.
+CUT = 800
+
+
+def _filler(n):
+    """A comment line of exactly `n` characters, or nothing."""
+    return "" if n == 0 else "#" * (n - 1) + "\n"
+
+
+# What each rule leaves of a credential, and the credential.
+MADE_UP = {
+    "aws": (4, "AKIA" + "Q7RZT4WNB2XK9LMD"),
+    "github": (4, "ghp_" + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3g"),
+    "anthropic": (7, "sk-ant-" + "api03-" + "bH4kW9xQ2mZ7vL5n" * 3),
+    "openai": (3, "sk-" + "Jq8Wz3Xv6Bn1Mk4Lp7Hd" + "T3Blbk" + "FJ" + "Yt5Rc2Gf9Sw6Vh3Nj8Kb"),
+    "url password": (0, "zW6qJ" + "8vXk3Hn"),
+    # Longer than any margin past the cut that a reader might add.
+    "long jwt": (3, "eyJ" + "hb4GcQ9z" * 40 + "." + "pZ7wK2vJ" * 40 + "." + "xM5nB8qH" * 6),
+}
+
+
+def _line_with(name):
+    quoted = MADE_UP[name][1]
+    if name == "url password":
+        quoted = "postgres://app:" + quoted + "@db.example.com/app"
+    return f'K = "{quoted}"\n'
+
+
+def _pieces_left(secret, text):
+    """The runs of five characters of `secret` that are in `text`."""
+    return [secret[i:i + 5] for i in range(len(secret) - 4) if secret[i:i + 5] in text]
+
+
+def _part_left(secret, keep, text):
+    """The part of `secret` that is in `text`, past the prefix its rule keeps."""
+    return secret[:keep + 1] in text or _pieces_left(secret[keep:], text)
+
+
+@pytest.mark.parametrize("name", MADE_UP)
+def test_a_preview_holds_no_part_of_a_key_that_lies_across_its_cut(tmp_path, name):
+    keep, secret = MADE_UP[name]
+    line = _line_with(name)
+    path = tmp_path / "settings.py"
+    for start in range(CUT - len(line) - 2, CUT + 3):
+        path.write_text(_filler(start) + line + _filler(900))
+        preview = safe_read(str(path), max_chars=CUT)
+        assert not _part_left(secret, keep, preview), f"line starts at {start}"
+        assert len(preview) == CUT, f"line starts at {start}"
+
+
+def _private_key():
+    """A made-up private key, one item per line."""
+    body = [base64.b64encode(hashlib.sha384(b"made up %d" % i).digest()).decode() for i in range(24)]
+    return ["-----BEGIN RSA " + "PRIVATE KEY-----", *body, body[0][:20] + "==",
+            "-----END RSA " + "PRIVATE KEY-----"]
+
+
+@pytest.mark.parametrize("at", [0, 1, 12, 25, 26], ids=["begin", "first", "middle", "last", "end"])
+def test_a_preview_holds_no_body_text_of_a_private_key_that_lies_across_its_cut(tmp_path, at):
+    key = _private_key()
+    above = sum(len(line) + 1 for line in key[:at])
+    path = tmp_path / "deploy.py"
+    # The whole key is about twice as long as a preview, so what stands above
+    # its later lines is the key itself.
+    for cut in range(max(1, above - 1), above + len(key[at]) + 2):
+        path.write_text("\n".join(key) + "\n" + _filler(2000))
+        preview = safe_read(str(path), max_chars=cut)
+        assert not [body for body in key[1:-1] if _pieces_left(body, preview)], f"cut at {cut}"
+        assert len(preview) == cut
+
+
+def test_a_preview_holds_no_part_of_a_compose_password_that_lies_across_its_cut(tmp_path):
+    head = "services:\n  db:\n    environment:\n"
+    line = "      POSTGRES_PASSWORD: " + "zW6qJ" + "8vXk3Hn\n"
+    path = tmp_path / "docker-compose.yml"
+    for start in range(CUT - len(line) - 2, CUT + 3):
+        path.write_text(_filler(start - len(head)) + head + line + _filler(900))
+        preview = safe_read(str(path), max_chars=CUT, repo=str(tmp_path))
+        assert not _part_left("zW6qJ" + "8vXk3Hn", 0, preview), f"line starts at {start}"
+        assert len(preview) == CUT
+
+
+def _k8s_secret(tmp_path, *lines):
+    path = tmp_path / "deploy" / "secret.yaml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    return str(path)
+
+
+def test_a_preview_blanks_a_kubernetes_secret_whose_kind_comes_after_the_cut(tmp_path):
+    """Nothing before the cut says that these are a Secret's values. They are not
+    counted, which the docstring of safe_read gives as a known limit."""
+    values = [f"zW6qJ{i:03d}8vXk3Hn" for i in range(60)]
+    path = _k8s_secret(tmp_path, "data:", *(f"  item{i}: {v}" for i, v in enumerate(values)),
+                       "kind: Secret")
+    tally = Counts()
+    preview = safe_read(path, max_chars=CUT, tally=tally, repo=str(tmp_path))
+    assert "zW6qJ" not in preview
+    assert "item0: [REDACTED]" in preview and len(preview) == CUT
+    assert tally.total() == 0
+
+
+@pytest.mark.parametrize("size", [CUT - 1, CUT, CUT + 1])
+@pytest.mark.parametrize("text", ["x = 1\n" * 200, "x = 1\r\n" * 200, "x" * 1000, "é漢😀\n" * 300],
+                         ids=["lf", "crlf", "no line end", "multi-byte"])
+def test_a_preview_of_a_file_with_nothing_to_blank_is_its_first_characters(tmp_path, text, size):
+    path = tmp_path / "app.py"
+    read = text.replace("\r\n", "\n")[:size]
+    path.write_bytes(read.replace("\n", "\r\n" if "\r" in text else "\n").encode())
+    tally = Counts()
+    assert safe_read(str(path), max_chars=CUT, tally=tally) == read[:CUT]
+    assert tally.total() == 0
+
+
+def _previewed(path, repo=None):
+    """What a preview of the file at `path` shows, and what it counts."""
+    tally = Counts()
+    return safe_read(str(path), max_chars=CUT, tally=tally, repo=repo), tally.describe()
+
+
+@pytest.mark.parametrize("start, counted", [
+    (0, "1 aws-key"),
+    (CUT - 30, "1 aws-key"),    # all but the end of its line
+    (CUT - 12, "1 aws-key"),    # the cut falls in the key
+    (CUT - 2, "1 aws-key"),     # the cut falls in the line, before the key
+    (CUT - 1, "1 aws-key"),     # the cut falls after the first character of the line
+    (CUT, ""),                  # the line after the one the cut falls in
+    (CUT + 900, ""),
+])
+def test_a_preview_counts_the_keys_in_the_lines_it_reaches(tmp_path, start, counted):
+    path = tmp_path / "settings.py"
+    path.write_text(_filler(start) + _line_with("aws") + _filler(900) + _line_with("github"))
+    assert _previewed(path)[1] == counted
+
+
+def test_a_preview_counts_a_key_that_it_reaches_only_because_a_longer_one_is_blanked(tmp_path):
+    """The marker is shorter than the key, so the preview goes on past the
+    first 800 characters of the file."""
+    path = tmp_path / "settings.py"
+    path.write_text(_line_with("long jwt") + _filler(200) + _line_with("aws")
+                    + _filler(900) + _line_with("github"))
+    preview, counted = _previewed(path)
+    assert "AKIA[REDACTED:aws-key]" in preview
+    assert counted == "1 aws-key, 1 jwt"
+
+
+def test_a_preview_does_not_count_what_longer_markers_push_out_of_it(tmp_path):
+    path = tmp_path / "settings.py"
+    path.write_text("".join(f"u{i:02d} = 'db://a:q@h'\n" for i in range(40)))
+    preview, counted = _previewed(path)
+    assert counted == f"{len(preview.splitlines())} url-cred"
+    assert len(preview.splitlines()) < 40
+
+
+def test_a_preview_counts_every_place_in_a_long_line_that_its_cut_falls_in(tmp_path):
+    path = tmp_path / "bundle.min.js"
+    path.write_text((" " * 500).join([MADE_UP["aws"][1]] * 5) + "\n" + _line_with("aws"))
+    assert _previewed(path)[1] == "5 aws-key"
+
+
+def test_a_preview_counts_what_stands_below_a_value_of_many_lines(tmp_path):
+    """The lines of the value go with its key, so the preview has fewer lines
+    than the part of the file it reaches."""
+    path = _k8s_secret(tmp_path, "kind: Secret", "data:", "  cert: |", *["    zW6qJ8vXk3Hn"] * 100,
+                       *(f"  item{i:02d}: zW6qJ8vXk3Hn" for i in range(90)))
+    preview, counted = _previewed(path, repo=str(tmp_path))
+    assert "zW6qJ" not in preview and "  item00: [REDACTED]\n" in preview
+    assert "item89" not in preview
+    # Every line of the preview but the first two, the one it is cut in included.
+    assert counted == f"{len(preview.splitlines()) - 2} config"
+
+
+def test_a_preview_matches_lines_one_to_one_outside_a_config_file(tmp_path):
+    """In a config file the lines under `tokens:` would go with it."""
+    path = tmp_path / "notes.md"
+    path.write_text(_line_with("aws") + "tokens:\n" + "  - one of the words\n" * 60 + _line_with("github"))
+    assert _previewed(path)[1] == "1 aws-key"
+
+
+def test_a_preview_that_blanks_nothing_counts_nothing(tmp_path):
+    """Cut off after its `secrets:` line, this file reads as one whose secret
+    stands under that key. The whole file shows that the key holds names."""
+    path = tmp_path / "docker-compose.yml"
+    tail = "secrets:\n"
+    path.write_text(_filler(CUT - len(tail)) + tail + "  db:\n    external: true\n")
+    preview, counted = _previewed(path, repo=str(tmp_path))
+    assert preview.endswith("\nsecrets:\n") and counted == ""
+
+
+def test_a_preview_of_a_file_that_stops_being_utf_8_further_down_is_none(tmp_path):
+    path = tmp_path / "legacy.py"
+    path.write_bytes(b"x = 1\n" * 5000 + b"\xff\n")
+    tally = Counts()
+    assert safe_read(str(path), max_chars=CUT, tally=tally) is None
+    assert safe_read(str(path)) is None
+    assert tally.total() == 0
 
 
 def test_write_text_atomic_names_its_temporary_after_the_target(tmp_path, monkeypatch):

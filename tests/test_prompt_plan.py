@@ -273,8 +273,8 @@ def test_git_history_reads_the_repository_once(repo, monkeypatch):
     safe_read` bind the name at import and never look at the module again.
 
     tour is deliberately not covered here. Its prompt_plan reads every previewed
-    file a second time and that read stays: the preview reads 800 characters per
-    file and never learns a file's full length or whether it decodes whole.
+    file a second time and that read stays: the preview keeps the first 800
+    characters of each file and not the file's full length or whether it decodes.
     """
     from crawl.analyses.git_history import gitlog as gl
     analysis = ANALYSES["git-history"]

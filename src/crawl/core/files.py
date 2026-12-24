@@ -33,7 +33,7 @@ from typing import NamedTuple
 import pathspec
 
 from crawl.core import gitcmd
-from crawl.core.redact import redact_for_path
+from crawl.core.redact import redact_config_lines, redact_for_path
 
 
 # Source extensions across the common stacks.
@@ -459,27 +459,59 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     return out
 
 
+def _reached(text, redacted, max_chars):
+    """The part of `text` that the first `max_chars` characters of `redacted`
+    come from, up to the end of the line that the cut falls in.
+
+    Lines are matched, not characters, since a marker is not as long as what it
+    stands for. Both texts have the same lines, except in a config file. There
+    the lines of a long value go with the key above them, which is allowed for,
+    and a rare line break right after a blanked value (a form feed, U+2028) goes
+    with it, which is not: two lines become one, and the count can be low."""
+    lines = text.splitlines(keepends=True)
+    shown = len(redacted[:max_chars].splitlines())
+    if len(redacted.splitlines()) < len(lines):
+        kept = (n for n, line in enumerate(redact_config_lines(lines)[0], 1) if line)
+        shown = [0, *kept][shown]
+    return "".join(lines[:shown])
+
+
 def safe_read(path, max_chars=None, *, tally=None, repo=None):
     """Read a file, skip per-file decode and OS errors (permission denied,
     broken symlink, vanished file).
 
     One bad file should not kill a walk over 10,000 files.
 
-    max_chars, if given, reads only that many characters instead of the whole
-    file -- use this when the caller only needs a preview.
-
     The text is redacted (crawl.core.redact.redact_for_path) before it is
     returned: a config file gets the structural pass then the shape pass, any
     other file gets the shape pass. Pass a Counts as `tally` to collect what
     was redacted. Pass `repo` so a k8s/compose config file is recognized by its
     place in the repo rather than the absolute checkout path.
+
+    max_chars, if given, returns only that many characters, the first ones of
+    the redacted text -- use this when the caller only needs a preview. The
+    whole file is still read and redacted before the cut: a key cut in half
+    matches no rule, and the line that marks a value as a secret can stand any
+    distance below it. So a file that is not UTF-8 further down is None here too,
+    as it is for a full read.
+
+    A preview counts what was blanked in the lines it reaches, up to the end of
+    the line that the cut falls in. Known limit: a value blanked only because of
+    a line further down is not counted, as in a Kubernetes file whose
+    `kind: Secret` comes after the cut. A full read counts it. And a
+    `secrets:` line that is the last one reached, but for blank ones, can count
+    as one, since the line below it is what says that it only heads a list of names.
     """
     try:
         with open(path, encoding='utf-8') as f:
-            text = f.read(max_chars) if max_chars is not None else f.read()
+            text = f.read()
     except (UnicodeDecodeError, OSError):
         return None
     redacted, counts = redact_for_path(path, text, repo=repo)
+    if max_chars is not None:
+        if counts:
+            _, counts = redact_for_path(path, _reached(text, redacted, max_chars), repo=repo)
+        redacted = redacted[:max_chars]
     if tally is not None:
         tally.merge(counts)
     return redacted
