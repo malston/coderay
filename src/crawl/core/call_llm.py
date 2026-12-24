@@ -294,11 +294,12 @@ def _model_for(provider):
     # reproduce. Bump to the pro/opus tier if you want the best
     # answers and don't mind the cost.
     #
-    # Override per call with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL.
+    # Override per call with ANTHROPIC_MODEL / OPENAI_MODEL / GEMINI_MODEL. An
+    # empty one means unset, since .env.example ships all three blank.
     models = {
-        "anthropic": os.environ.get("ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL),
-        "openai":    os.environ.get("OPENAI_MODEL", "gpt-5.6-terra"),
-        "gemini":    os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+        "anthropic": os.environ.get("ANTHROPIC_MODEL") or DEFAULT_ANTHROPIC_MODEL,
+        "openai":    os.environ.get("OPENAI_MODEL") or "gpt-5.6-terra",
+        "gemini":    os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash",
     }
     if provider not in models:
         raise RuntimeError(f"Unknown LLM_PROVIDER={provider!r}")

@@ -3,7 +3,10 @@ import os
 import pytest
 
 from crawl.core import env_defaults, load_dotenv
+from crawl.core.call_llm import (_prompt_log, cache_enabled, max_output_tokens,
+                                 open_prompt_log, resolve_provider_and_model)
 from crawl.core.env import DOTENV_SETTINGS
+from crawl.core.text import codebase_budget_argument
 
 
 @pytest.fixture(autouse=True)
@@ -174,6 +177,42 @@ def _load(tmp_path, monkeypatch, text, unset=()):
     (tmp_path / ".env").write_text(text, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     load_dotenv()
+
+
+def _settings_from(tmp_path, monkeypatch, text):
+    """What crawl makes of a `.env` holding `text` when the shell sets none of
+    the listed settings. os.environ.pop, not `unset=`: on a second load
+    monkeypatch.delenv would record the first load's value as the one to
+    restore."""
+    for name in DOTENV_SETTINGS:
+        os.environ.pop(name, None)
+    _load(tmp_path, monkeypatch, text)
+    provider, model = resolve_provider_and_model()
+    open_prompt_log(str(tmp_path))
+    logging = _prompt_log["path"] is not None
+    open_prompt_log(None)
+    return {"provider": provider, "model": model, "max output tokens": max_output_tokens(),
+            "cache": cache_enabled(), "prompt log": logging,
+            "codebase budget": codebase_budget_argument(1000)["default"]}
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openai", "gemini"])
+def test_a_copy_of_env_example_with_one_key_means_the_same_as_the_key_alone(
+        tmp_path, monkeypatch, provider):
+    """The README's setup: `cp .env.example .env`, then fill in one key. Every
+    other line is blank, and a blank has to mean unset (agent-projects-pju5)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, ".env.example"), encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    blank = f"{provider.upper()}_API_KEY="
+    filled = blank + "fake-key"
+    assert lines.count(blank) == 1
+    copy = "\n".join(filled if line == blank else line for line in lines) + "\n"
+
+    alone = _settings_from(tmp_path, monkeypatch, filled + "\n")
+
+    assert alone["provider"] == provider
+    assert _settings_from(tmp_path, monkeypatch, copy) == alone
 
 
 def test_dotenv_settings_are_the_names_in_env_example():

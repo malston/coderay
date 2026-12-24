@@ -1759,12 +1759,24 @@ def test_a_model_name_with_an_unprintable_character_is_refused(monkeypatch, prov
         "set it to a model name")
 
 
-@pytest.mark.parametrize("name", ["claude-sonnet-5-5", "ft:gpt-5.6-terra:team:name:id", ""])
+@pytest.mark.parametrize("name", ["claude-sonnet-5-5", "ft:gpt-5.6-terra:team:name:id"])
 @pytest.mark.parametrize("provider", list(MODEL_VARIABLES))
-def test_a_printable_or_blank_model_name_is_taken_as_given(monkeypatch, provider, name):
+def test_a_printable_model_name_is_taken_as_given(monkeypatch, provider, name):
     monkeypatch.setenv("LLM_PROVIDER", provider)
     monkeypatch.setenv(MODEL_VARIABLES[provider], name)
     assert call_llm_module.resolve_provider_and_model() == (provider, name)
+
+
+@pytest.mark.parametrize("provider", list(MODEL_VARIABLES))
+def test_a_blank_model_variable_gives_the_same_model_as_an_unset_one(monkeypatch, provider):
+    """.env.example ships all three blank (agent-projects-pju5)."""
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    unset = call_llm_module.resolve_provider_and_model()
+
+    monkeypatch.setenv(MODEL_VARIABLES[provider], "")
+
+    assert call_llm_module.resolve_provider_and_model() == unset
+    assert unset[1]
 
 
 def test_the_model_name_of_a_provider_not_in_use_is_not_checked(monkeypatch):
