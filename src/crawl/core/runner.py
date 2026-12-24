@@ -2,11 +2,12 @@
 import json
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
-from .call_llm import (forget_unguarded_reports, get_usage, open_prompt_log,
-                       resolve_provider_and_model)
+from .call_llm import (cache_enabled, forget_unguarded_reports, get_usage,
+                       open_prompt_log, resolve_provider_and_model)
 from .env import env_defaults
 from .files import append_log, start_log, write_text_atomic
 from .preview import PATH_LIMIT
@@ -42,11 +43,12 @@ def keeping_results(step, shared, out_dir, dump_state, log=None):
     `dump_state(shared, out_dir)` to write whatever results `shared` holds,
     say where they landed on stderr beside the traceback, and re-raise (an
     interrupt keeps its exit status). A dump that fails is
-    reported the same way and the step's own error is still the one that
-    propagates; a dump that returns None had nothing to write and says
-    nothing. Covers the report write as well as the flow: once the flow has
-    returned, `shared` holds every paid result, and a renderer error loses
-    them just as a failed node would (coderay-5wu.4)."""
+    reported the same way, and when the response cache is on the report adds
+    that a rerun can reuse the replies saved there (agent-projects-8c3n). The
+    step's own error is still the one that propagates. A dump that returns None
+    had nothing to write and says nothing. Covers the report write as well as
+    the flow: once the flow has returned, `shared` holds every paid result, and
+    a renderer error loses them just as a failed node would (coderay-5wu.4)."""
     try:
         step()
     except (Exception, SystemExit, KeyboardInterrupt) as why:
@@ -56,6 +58,9 @@ def keeping_results(step, shared, out_dir, dump_state, log=None):
         except Exception as e:  # the dump's own error is printed here; the step's is what propagates
             print(f"\n{what}, and the partial run state could not be written to {out_dir}: {type(e).__name__}: {e}",
                   file=sys.stderr)
+            if cache_enabled():
+                print("Replies saved in the response cache can be reused: run the same command with "
+                      "--out naming another folder.", file=sys.stderr)
         else:
             if state_path:
                 print(f"\n{what}. Wrote partial run state to {state_path}", file=sys.stderr)
@@ -127,6 +132,10 @@ def make_output_dir(named, default):
     stops the run before anything under it is created, removed or written:
     --out is how the user says a linked folder is the one they mean.
 
+    Then it tries a write in the folder, which leaves nothing there, and stops
+    the run when that fails, so callers call this before the first model call
+    (agent-projects-8c3n).
+
     This checks what is there when the run starts (agent-projects-fqos)."""
     if not named:
         for folder in (os.path.dirname(default), default):
@@ -136,7 +145,18 @@ def make_output_dir(named, default):
                     "follow one to its default output folder. If you made it, name the folder "
                     "with --out.")
     out_dir = named or default
-    os.makedirs(out_dir, exist_ok=True)
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        # A write, since os.access reads the mode bits and misses a full disk;
+        # a byte, since a full disk can still create an empty file.
+        with tempfile.TemporaryFile(dir=out_dir) as probe:
+            probe.write(b"x")
+    except OSError as e:
+        # Not str(e): it can hold the probe's random name.
+        raise SystemExit(
+            f"crawl: cannot write to the output folder {printable(out_dir, PATH_LIMIT)}: "
+            f"{e.strerror or type(e).__name__}. No model was called. Name another folder "
+            "with --out.") from None
     return out_dir
 
 
@@ -347,10 +367,12 @@ def run_analysis(analysis, args):
     may write extra files into it during the run. If the flow or the report
     write raises, whatever the flow added to `shared` is written to
     run_state.json there and the exception propagates (run_state_writer)."""
-    # Before any call, as tour does, so the Session summary prints a cost
-    # rather than `unknown` and the run does not stop mid-flight to ask.
-    ensure_priced(*resolve_provider_and_model())
+    provider, model = resolve_provider_and_model()
     out_dir = make_output_dir(args.out, default_output_dir(args.repo_path, analysis.NAME))
+    # Before any call, as tour does, so the Session summary prints a cost
+    # rather than `unknown` and the run does not stop mid-flight to ask. After
+    # the folder, so nobody types prices for a run that cannot start.
+    ensure_priced(provider, model)
     open_prompt_log(out_dir)
 
     name = repo_name_of(args.repo_path)

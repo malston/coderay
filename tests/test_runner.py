@@ -1,3 +1,6 @@
+import contextlib
+import errno
+import io
 import json
 import os
 import stat
@@ -857,3 +860,322 @@ def test_the_report_and_its_records_replace_a_link_and_leave_its_target_alone(ou
     for name in ("index.md", "index.html", "manifest.stopped.json", "run_state.json"):
         assert (out / name).is_file() and not (out / name).is_symlink(), name
     assert _tree(keep.parent) == {"keep.txt": "keep"}
+
+
+# ---- agent-projects-8c3n: the output folder is tried before the first model call
+
+needs_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
+
+
+@contextlib.contextmanager
+def _read_only(folder):
+    folder.chmod(0o500)
+    try:
+        yield
+    finally:
+        folder.chmod(0o700)
+
+
+def _refusal(folder, reason):
+    return (f"crawl: cannot write to the output folder {folder}: {reason}. "
+            "No model was called. Name another folder with --out.")
+
+
+@pytest.fixture
+def pricing_questions(monkeypatch):
+    """A model crawl has no price for, and the (provider, model) pairs it asks
+    the user to price."""
+    from crawl.core import pricing
+    monkeypatch.setenv("ANTHROPIC_MODEL", "no-such-model-x1")
+    asked = []
+    monkeypatch.setattr(pricing, "prompt_for_pricing", lambda *pair: asked.append(pair))
+    return asked
+
+
+@needs_permissions
+@pytest.mark.parametrize("named", [False, True], ids=["default", "--out"])
+@pytest.mark.parametrize("analysis", ["backend", "tour"])
+def test_a_run_stops_before_it_asks_or_calls_when_its_folder_is_read_only(
+        in_a_repo, tmp_path, monkeypatch, pricing_questions, analysis, named):
+    repo, reached = in_a_repo
+    if named:
+        folder, flags = tmp_path / "reports", ["--out", str(tmp_path / "reports")]
+    else:
+        folder, flags = repo / "output" / _default_folder_name(analysis), []
+    folder.mkdir(parents=True)
+    # Files a run removes or replaces when it starts.
+    for name in ("index.html", "manifest.json", "run_state.json", "run.log"):
+        (folder / name).write_text("an earlier run", encoding="utf-8")
+    before = _tree(folder)
+
+    with _read_only(folder), pytest.raises(SystemExit) as stop:
+        _crawl(monkeypatch, analysis, ".", *flags)
+
+    shown = folder if named else os.path.join(os.getcwd(), folder.relative_to(repo))
+    assert str(stop.value) == _refusal(shown, "Permission denied")
+    assert (reached, pricing_questions) == ([], [])
+    assert _tree(folder) == before
+
+
+@needs_permissions
+@pytest.mark.parametrize("analysis", ["backend", "tour"])
+def test_a_run_stops_when_its_default_folder_cannot_be_created(
+        in_a_repo, monkeypatch, pricing_questions, analysis):
+    repo, reached = in_a_repo
+    (repo / "output").mkdir()
+
+    with _read_only(repo / "output"), pytest.raises(SystemExit) as stop:
+        _crawl(monkeypatch, analysis, ".")
+
+    folder = os.path.join(os.getcwd(), "output", _default_folder_name(analysis))
+    assert str(stop.value) == _refusal(folder, "Permission denied")
+    assert (reached, pricing_questions) == ([], [])
+
+
+@pytest.mark.parametrize("out, reason", [
+    ("a-file", "File exists"),
+    ("a-file/report", "Not a directory"),
+    ("dangling", "File exists"),
+    ("n" * 300, "File name too long"),
+], ids=["a file", "below a file", "a dangling link", "a name too long"])
+@pytest.mark.parametrize("analysis", ["backend", "tour"])
+def test_an_out_that_cannot_be_a_folder_stops_the_run_with_the_reason(
+        in_a_repo, tmp_path, monkeypatch, pricing_questions, analysis, out, reason):
+    _, reached = in_a_repo
+    (tmp_path / "a-file").write_text("keep", encoding="utf-8")
+    (tmp_path / "dangling").symlink_to(tmp_path / "nowhere")
+    before = sorted(os.listdir(tmp_path))
+
+    with pytest.raises(SystemExit) as stop:
+        _crawl(monkeypatch, analysis, ".", "--out", str(tmp_path / out))
+
+    assert str(stop.value) == _refusal(tmp_path / out, reason)
+    assert (reached, pricing_questions) == ([], [])
+    assert sorted(os.listdir(tmp_path)) == before
+    assert (tmp_path / "a-file").read_text(encoding="utf-8") == "keep"
+
+
+@needs_permissions
+def test_an_out_link_to_a_folder_that_cannot_be_written_stops_the_run(tmp_path):
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "named").symlink_to(tmp_path / "disk")
+    out = str(tmp_path / "named")
+
+    with _read_only(tmp_path / "disk"), pytest.raises(SystemExit) as stop:
+        run_analysis(_fake_analysis(), _Args(str(tmp_path), out=out))
+
+    assert str(stop.value) == _refusal(out, "Permission denied")
+
+
+@pytest.mark.parametrize("error, reason", [
+    (OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)), "No space left on device"),
+    (OSError(), "OSError"),
+], ids=["a full disk", "an error with no reason"])
+def test_a_write_that_fails_stops_the_run(tmp_path, monkeypatch, error, reason):
+    """A full disk can still create an empty file, and its mode bits are fine.
+    The write fails when the buffer is flushed, as it does on a real one."""
+    import crawl.core.runner as runner
+
+    class FullDisk(io.RawIOBase):
+        def writable(self):
+            return True
+
+        def write(self, data):
+            raise error
+
+    monkeypatch.setattr(runner.tempfile, "TemporaryFile", lambda **kwargs: io.BufferedWriter(FullDisk()))
+    out = str(tmp_path / "out")
+
+    with pytest.raises(SystemExit) as stop:
+        run_analysis(_fake_analysis(), _Args(str(tmp_path), out=out))
+
+    assert str(stop.value) == _refusal(out, reason)
+
+
+def test_the_check_leaves_a_folder_as_it_found_it(out_and_keep):
+    from crawl.core.runner import make_output_dir
+    out, keep = out_and_keep
+    (out / "index.html").write_text("an earlier run", encoding="utf-8")
+    (out / "notes.txt").write_text("the user's own", encoding="utf-8")
+    (out / "linked.txt").symlink_to(keep)
+    before = _tree(out)
+
+    assert make_output_dir(str(out), "unused") == str(out)
+    new = make_output_dir(str(out.parent / "new" / "report"), "unused")
+
+    assert _tree(out) == before
+    assert (out / "linked.txt").is_symlink()
+    assert _tree(keep.parent) == {"keep.txt": "keep"}
+    assert os.listdir(new) == []
+
+
+def test_the_check_never_uses_the_same_file_name_twice(tmp_path):
+    """A fixed name could be one the user already has. In a process of its own,
+    because an audit hook cannot be removed."""
+    script = textwrap.dedent("""
+        import os, sys
+        from crawl.core.runner import make_output_dir
+        folder, opened = sys.argv[1], []
+        def hook(event, args):
+            if event == "open" and isinstance(args[0], str) and os.path.dirname(args[0]) == folder:
+                opened.append(args[0])
+        sys.addaudithook(hook)
+        make_output_dir(folder, "unused")
+        first = set(opened)
+        opened.clear()
+        make_output_dir(folder, "unused")
+        print(sorted(first & set(opened)))
+    """)
+    folder = tmp_path / "out"
+    folder.mkdir()
+    ran = subprocess.run([sys.executable, "-c", script, str(folder)],
+                         check=True, capture_output=True, text=True, timeout=30)
+    assert (ran.stdout, ran.stderr) == ("[]\n", "")
+
+
+def test_the_refusal_is_one_line_whatever_the_folder_is_called(tmp_path):
+    named = tmp_path / "re\nport\x1b[2J"
+    named.write_text("keep", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as stop:
+        run_analysis(_fake_analysis(), _Args(str(tmp_path), out=str(named)))
+
+    assert str(stop.value) == _refusal(tmp_path / "re port[2J", "File exists")
+    assert str(stop.value).isprintable()
+
+
+@needs_permissions
+@pytest.mark.parametrize("analysis", ["backend", "tour"])
+def test_the_symlink_stop_comes_before_the_check_and_the_pricing_question(
+        in_a_repo, tmp_path, monkeypatch, pricing_questions, analysis):
+    repo, reached = in_a_repo
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (repo / "output").mkdir()
+    (repo / "output" / _default_folder_name(analysis)).symlink_to(elsewhere)
+
+    with _read_only(elsewhere), pytest.raises(SystemExit, match="is a symlink, and crawl does not follow"):
+        _crawl(monkeypatch, analysis, ".")
+
+    assert (reached, pricing_questions) == ([], [])
+
+
+@pytest.mark.parametrize("analysis", ["backend", "tour"])
+def test_a_run_with_no_key_creates_no_folder(in_a_repo, monkeypatch, analysis):
+    repo, _ = in_a_repo
+    for name in ("LLM_PROVIDER", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises((SystemExit, RuntimeError), match="ANTHROPIC_API_KEY"):
+        _crawl(monkeypatch, analysis, ".")
+
+    assert not (repo / "output").exists()
+
+
+@needs_permissions
+@pytest.mark.parametrize("analysis", ["backend", "tour"])
+def test_an_estimate_does_not_need_a_folder_it_can_write_to(in_a_repo, monkeypatch, capsys, analysis):
+    repo, reached = in_a_repo
+    monkeypatch.delenv("CODEBASE_BUDGET", raising=False)
+    (repo / "output").mkdir()
+
+    with _read_only(repo / "output"):
+        _crawl(monkeypatch, "estimate-token-usage", analysis, ".")
+
+    assert capsys.readouterr().out.startswith(f"{analysis}: .\n")
+    assert (reached, os.listdir(repo / "output")) == ([], [])
+
+
+CACHED = ("Replies saved in the response cache can be reused: run the same command with --out "
+          "naming another folder.\n")
+
+
+def _analysis_that_loses_its_folder(out, step=lambda: None):
+    """The demo analysis, whose flow runs `step` and then makes `out` read-only."""
+    class Flow:
+        def run(self, shared):
+            step()
+            shared["body_md"] = "### A\ntext"
+            out.chmod(0o500)
+
+    analysis = _fake_analysis()
+    analysis.build_flow = staticmethod(Flow)
+    return analysis
+
+
+@needs_permissions
+@pytest.mark.parametrize("cache, said", [("1", True), (None, True), ("", True), ("0", False)])
+def test_a_run_that_loses_its_folder_says_whether_saved_replies_can_be_reused(
+        tmp_path, monkeypatch, capsys, cache, said):
+    if cache is None:
+        monkeypatch.delenv("LLM_CACHE", raising=False)
+    else:
+        monkeypatch.setenv("LLM_CACHE", cache)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    with _read_only(out):
+        out.chmod(0o700)
+        with pytest.raises(PermissionError, match="index.md"):
+            run_analysis(_analysis_that_loses_its_folder(out), _Args(str(tmp_path), out=str(out)))
+
+    err = capsys.readouterr().err
+    assert f"the partial run state could not be written to {out}: PermissionError" in err
+    assert err.endswith("\n" + CACHED) == said and err.count(CACHED) == said
+
+
+def test_a_failed_run_whose_results_were_kept_says_nothing_about_the_cache(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LLM_CACHE", "1")
+    with pytest.raises(RuntimeError, match="boom"):
+        run_analysis(_failing_analysis(), _Args(str(tmp_path), out=str(tmp_path / "out")))
+    err = capsys.readouterr().err
+    assert "Wrote partial run state" in err and "response cache" not in err
+
+
+@needs_permissions
+def test_the_rerun_that_sentence_offers_makes_no_new_call(tmp_path, monkeypatch, capsys):
+    llm = sys.modules["crawl.core.call_llm"]
+    monkeypatch.setattr(llm, "CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("LLM_CACHE", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    sent = []
+
+    class Anthropic:
+        def __init__(self):
+            self.messages = self
+
+        @contextlib.contextmanager
+        def stream(self, messages, **kwargs):
+            sent.append(messages[0]["content"])
+            reply = types.SimpleNamespace(
+                usage=types.SimpleNamespace(input_tokens=1, output_tokens=1), stop_reason="end_turn",
+                content=[types.SimpleNamespace(type="text", text="a reply")])
+            yield types.SimpleNamespace(get_final_message=lambda: reply)
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Anthropic))
+
+    def two_calls():
+        assert [llm.call_llm("one"), llm.call_llm("two")] == ["a reply", "a reply"]
+
+    lost, good = tmp_path / "lost", tmp_path / "good"
+    lost.mkdir()
+    good.mkdir()
+    with _read_only(lost):
+        lost.chmod(0o700)
+        with pytest.raises(PermissionError):
+            run_analysis(_analysis_that_loses_its_folder(lost, two_calls), _Args(str(tmp_path), out=str(lost)))
+    assert CACHED in capsys.readouterr().err
+    assert sent == ["one", "two"]
+
+    analysis = _fake_analysis()
+    inner = analysis.build_flow
+
+    class Flow:
+        def run(self, shared):
+            two_calls()
+            inner().run(shared)
+
+    analysis.build_flow = staticmethod(Flow)
+    run_analysis(analysis, _Args(str(tmp_path), out=str(good)))
+    assert sent == ["one", "two"]
+    assert (good / "index.html").is_file()

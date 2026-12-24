@@ -304,13 +304,17 @@ def _model_for(provider):
     return model
 
 
+def cache_enabled():
+    return os.environ.get("LLM_CACHE", "1") != "0"
+
+
 def _cache_path(provider, model, max_out, prompt):
     key = hashlib.sha256(f"{provider}|{model}|{max_out}|{prompt}".encode("utf-8")).hexdigest()
     return os.path.join(CACHE_DIR, f"{key}.json")
 
 
 def _cache_get(provider, model, max_out, prompt):
-    if os.environ.get("LLM_CACHE", "1") == "0":
+    if not cache_enabled():
         return None
     path = _cache_path(provider, model, max_out, prompt)
     if not os.path.exists(path):
@@ -323,7 +327,7 @@ def _cache_get(provider, model, max_out, prompt):
 
 
 def _cache_put(provider, model, max_out, prompt, response):
-    if os.environ.get("LLM_CACHE", "1") == "0":
+    if not cache_enabled():
         return
     os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
     os.chmod(CACHE_DIR, 0o700)

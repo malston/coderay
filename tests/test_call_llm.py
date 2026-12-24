@@ -1793,3 +1793,21 @@ def test_the_cli_stops_on_an_unprintable_model_name_before_it_writes_or_calls(
     printed = capsys.readouterr()
     assert printed.out == "" and "some-model" not in printed.err
     assert [p.name for p in repo.iterdir()] == ["server.py"]
+
+
+# ---- agent-projects-8c3n: one function says whether the response cache is on
+
+def test_llm_cache_0_neither_reads_nor_writes_a_saved_reply(monkeypatch, tmp_path):
+    monkeypatch.delenv("LLM_CACHE", raising=False)
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="a new reply"))
+    model, cap = call_llm_module.DEFAULT_ANTHROPIC_MODEL, call_llm_module.max_output_tokens()
+    _cache_put("anthropic", model, cap, "asked before", "a saved reply")
+    assert call_llm("asked before") == "a saved reply"
+    saved = sorted(os.listdir(tmp_path))
+
+    monkeypatch.setenv("LLM_CACHE", "0")
+
+    assert call_llm("asked before") == "a new reply"
+    assert call_llm("never asked") == "a new reply"
+    assert sorted(os.listdir(tmp_path)) == saved
+    assert json.loads((tmp_path / saved[0]).read_text(encoding="utf-8"))["response"] == "a saved reply"
