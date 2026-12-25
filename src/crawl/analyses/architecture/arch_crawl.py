@@ -24,7 +24,7 @@ import tomllib
 from crawl.core import DEFAULT_SKIP_DIR, readable, walk
 from crawl.core import gitcmd
 from crawl.core.gosrc import module_path
-from crawl.core.redact import Counts, redact_config_and_secrets
+from crawl.core.redact import Counts, redact_config_and_secrets, redact_secrets
 
 # The shared noise set, keeping docs/ and examples/ because a compose file
 # there is exactly the kind of process declaration this crawler is after.
@@ -743,6 +743,15 @@ MANIFEST_KINDS = {
 }
 
 
+def _manifest_cut(text):
+    """Where to cut a manifest longer than MANIFEST_READ_LIMIT: at the limit, or
+    before the line the limit falls in when that line holds a credential, since
+    the rules know a key only when it is whole."""
+    start = text.rfind("\n", 0, MANIFEST_READ_LIMIT) + 1
+    line = text[start:].partition("\n")[0]
+    return start if redact_secrets(line)[1] else MANIFEST_READ_LIMIT
+
+
 def _read_manifest(full, repo, kind):
     """Read and parse one dependency manifest. Returns (deps, unreadable, malformed, truncated).
 
@@ -769,17 +778,15 @@ def _read_manifest(full, repo, kind):
     tell a cut-and-still-parsed manifest from a cut-and-unparsable one by
     checking `found is None` alone (coderay-ziw.6).
     """
-    # Probe one char past the limit: len(text) == MANIFEST_READ_LIMIT is also
-    # what a file that just happens to be exactly that long reads back as, so
-    # comparing against the plain read can't tell that apart from a real cut
-    # (coderay-6ts.12 review). Trimmed back to the limit before parsing, so
-    # parsed content is unaffected.
-    text, ok = _read(full, MANIFEST_READ_LIMIT + 1, repo)
+    # Read whole, so a file that is exactly as long as the limit is no cut one
+    # (coderay-6ts.12 review) and _manifest_cut sees the line it cuts entire.
+    # _read holds the whole file in memory whatever limit it is given.
+    text, ok = _read(full, None, repo)
     if not ok:
         return None, True, False, False
     truncated = len(text) > MANIFEST_READ_LIMIT
     if truncated:
-        text = text[:MANIFEST_READ_LIMIT]
+        text = text[:_manifest_cut(text)]
     kind_info = MANIFEST_KINDS[kind]
     parser, errors = kind_info['parser'], kind_info['errors']
     try:
@@ -962,9 +969,12 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 if len(text) > ENV_READ_LIMIT:
                     text = text[:ENV_READ_LIMIT]
                     env_files_truncated += 1
-                names = _env_names(text)
+                # A name can itself be a recognized key. By shape only: a name
+                # such as DB_PASSWORD is what this section is for.
+                names, c = redact_secrets("\n".join(_env_names(text)))
                 if names:
-                    env_names.update(names)
+                    redactions.merge(c)
+                    env_names.update(names.split("\n"))
                     env_files.append(rel)
             elif kind in MANIFEST_KINDS:
                 found, unreadable, malformed, truncated = _read_manifest(full, repo, kind)
@@ -1048,8 +1058,12 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
     if env_part:
         parts.append(env_part)
     if deps:
-        parts.append((manifest_files, "===== DEPENDENCY MANIFESTS (name @ version) =====\n"
-                      + "\n".join(f"{k} @ {v}" for k, v in sorted(deps.items())) + "\n"))
+        # The list and not the manifests' text: in a package.json on one line the
+        # rule for a URL's password can match across two entries. By shape only:
+        # by key name, words in a name or a version would pass for a credential.
+        listed, c = redact_secrets("".join(f"{k} @ {v}\n" for k, v in sorted(deps.items())))
+        redactions.merge(c)
+        parts.append((manifest_files, "===== DEPENDENCY MANIFESTS (name @ version) =====\n" + listed))
 
     idir, isubs = _integration_dirs(repo)
     if isubs:
