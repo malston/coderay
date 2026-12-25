@@ -1577,6 +1577,24 @@ def test_build_bundle_blanks_a_default_in_a_reference_and_padded_base64_under_a_
     assert stats["redactions"].total() == 2
 
 
+def test_build_bundle_blanks_the_values_on_the_lines_below_a_credential_key(tmp_path):
+    values = [name + "zz" for name in ("hunter2", "Zebra7", "Quokka8", "Heron9")]
+    repo = _repo(tmp_path, {
+        "docker-compose.yml": ("services:\n  api:\n"
+                               f"    tokens:\n    - {values[0]}\n"
+                               f"    api_keys: [\n      {values[1]}\n    ]\n"
+                               f"    passwords: # a note\n      - {values[2]}\n"
+                               f"    env:\n    - name: DB_PASSWORD\n      value: |\n        {values[3]}\n"
+                               "    secrets:\n    - source: db\n    image: nginx\n"),
+    })
+    bundle, stats = ac.build_bundle(repo)
+    assert not [value for value in values if value in bundle]
+    assert ("services:\n  api:\n    tokens: [REDACTED]\n    api_keys: [REDACTED]\n    ]\n    passwords: [REDACTED]\n"
+            "    env:\n    - name: DB_PASSWORD\n      value: [REDACTED]\n"
+            "    secrets:\n    - source: db\n    image: nginx\n") in bundle
+    assert stats["redactions"].total() == 4
+
+
 # --- coderay-q2r.10: infrastructure written in a general-purpose language ---
 
 CDK_REPO = {

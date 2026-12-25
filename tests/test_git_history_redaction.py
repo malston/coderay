@@ -701,6 +701,106 @@ def test_a_top_level_block_value_is_blanked_when_git_names_its_key_after_the_hun
         "@@ -8,4 +8,4 @@ tlsKey: [REDACTED]", ""]
 
 
+# In the texts of the tests below `@` and `%` stand for made-up values, and `*`
+# for the marker (agent-projects-qdg3).
+def _filled(text):
+    return text.replace("@", PASSWORD).replace("%", "Zebra" + "Pw9").replace("*", "[REDACTED]")
+
+
+def _filled_hunk(repo, before, after):
+    """The rows of a changed compose file's one hunk, without its `@@` line."""
+    return _config_hunk(repo, "docker-compose.yml", _filled(before), _filled(after))[1:-1]
+
+
+@pytest.mark.parametrize("before,after,left", [
+    ("tokens:\n- @\nimage: x\n", "tokens:\n- @\n- %\nimage: x\n", [" tokens: *", " image: x"]),
+    ("tokens:\n- @\n- %\nimage: x\n", "tokens:\n- @\n- new%\nimage: x\n", [" tokens: *", " image: x"]),
+    ("tokens:\n  - @\n  - %\nimage: x\n", "tokens:\n- @\n- %\nimage: x\n", [" tokens: *", " image: x"]),
+    ("tokens: [@]\nimage: x\n", "tokens: [\n  @,\n  %\n]\nimage: x\n",
+     ["-tokens: *", "+tokens: *", "+]", " image: x"]),
+    ("tokens:\n  - @\nimage: x\n", "tokens: # a note\n  - @\nimage: x\n",
+     ["-tokens: *", "+tokens: *", " image: x"]),
+    ("- name: DB_PASSWORD\n  value: |\n    @\n- image: x\n", "- name: DB_PASSWORD\n  value: |\n    %\n- image: x\n",
+     [" - name: DB_PASSWORD", "   value: *", " - image: x"]),
+    ("- name: DB_PASSWORD\n  # 1\n  # 2\n  # 3\n  value: |\n    @\n- image: x\n",
+     "- name: DB_PASSWORD\n  # 1\n  # 2\n  # 3\n  value: |\n    @\n    %\n- image: x\n",
+     ["   # 3", "   value: *", " - image: x"]),
+], ids=["an item added", "an item changed", "a list moved to the indent of its key", "one line made several",
+        "a comment added to the key", "a block in a pair", "a block in a pair whose name is out of view"])
+def test_the_lines_below_a_credential_key_go_from_a_hunk_old_and_new(tmp_path, before, after, left):
+    assert _filled_hunk(_init(tmp_path), before, after) == [_filled(row) for row in left]
+
+
+@pytest.mark.parametrize("key,item,tail", [
+    ("tokens:", "- {}", "image: x"), ("tokens: [", "  {},", "]"), ("tokens: # a note", "  - {}", "image: x"),
+])
+def test_the_items_far_below_a_key_go_when_git_names_it_after_the_hunk_header(tmp_path, key, item, tail):
+    head = f"{key}\n" + "".join(item.format(f"{PASSWORD}{i}") + "\n" for i in range(9))
+    rows = _config_hunk(_init(tmp_path), "docker-compose.yml", f"{head}{tail}\n",
+                        head + item.format("Zebra" + "Pw9") + f"\n{tail}\n")
+    assert rows == ["@@ -8,4 +8,5 @@ tokens: [REDACTED]", f" {tail}", ""]
+
+
+def test_the_name_below_a_value_that_a_hunk_opens_on_stays(tmp_path):
+    text = "- name: MODE\n  value: fast\n- value: @\n  name: B\n  port: 1\n  size: {}\n"
+    assert _filled_hunk(_init(tmp_path), text.format(1), text.format(2)) == [
+        " - value: [REDACTED]", "   name: B", "   port: 1", "-  size: 1", "+  size: 2"]
+
+
+def test_the_name_of_a_pair_still_counts_when_its_row_goes_with_a_value(tmp_path):
+    """The hunk shows another pair first, so no `value:` is taken for one whose
+    name is out of view."""
+    text = "env:\n- name: MODE\n  value: fast\ntokens:\n- {}\n- name: API_TOKEN\nvalue: @\n"
+    repo = _init(tmp_path)
+    assert _filled_hunk(repo, text.format("a"), text.format("b")) == [
+        " - name: MODE", "   value: fast", " tokens: [REDACTED]", " value: [REDACTED]"]
+    assert gl.redact_diff(_raw(repo))[1].describe() == "2 config"
+
+
+@pytest.mark.parametrize("old,new,below,left", [
+    ("tokens:", "hosts:", "- @\n- %\nimage: x\n", ["-tokens: *", "+hosts:", " image: x"]),
+    ("hosts:", "tokens:", "- @\n- %\nimage: x\n", ["-hosts:", "+tokens: *", " image: x"]),
+    ("tokens: [", "hosts: [", "  @,\n  %\n]\n", ["-tokens: *", "+hosts: [", " ]"]),
+    ("hosts: [", "tokens: [", "  @,\n  %\n]\n", ["-hosts: [", "+tokens: *", " ]"]),
+    ("- name: DB_PASSWORD", "- name: PORT", "  value: |\n    @\n    %\n- image: x\n",
+     ["-- name: DB_PASSWORD", "+- name: PORT", "   value: *"]),
+    ("- name: PORT", "- name: DB_PASSWORD", "  value: |\n    @\n    %\n- image: x\n",
+     ["-- name: PORT", "+- name: DB_PASSWORD", "   value: *"]),
+], ids=["a list", "a list, the other way", "brackets", "brackets, the other way", "a pair", "a pair, the other way"])
+def test_a_value_below_a_renamed_key_goes_where_either_version_calls_it_a_secret(tmp_path, old, new, below, left):
+    assert _filled_hunk(_init(tmp_path), f"{old}\n{below}", f"{new}\n{below}") == [_filled(row) for row in left]
+
+
+@pytest.mark.parametrize("kept,left", [
+    ("tokens", [" -hosts:{}", " +tokens: [REDACTED]"]),
+    ("hosts", ["- tokens: [REDACTED]", "+ hosts:{}"]),
+])
+@pytest.mark.parametrize("bracket,item,tail", [("", "- {}\n", ""), (" [", "  {},\n", "]\n")], ids=["a list", "brackets"])
+def test_a_merge_loses_the_lines_below_a_key_that_only_one_parent_calls_a_secret(tmp_path, bracket, item, tail, kept, left):
+    """The merge adds an item of its own, under the key it keeps."""
+    repo = _init(tmp_path)
+    both, added = item.format(PASSWORD), item.format("Zebra" + "Pw9") if kept == "tokens" else ""
+    files = [f"{key}:{bracket}\n{both}{more}{tail}image: {image}\n" for key, more, image in (
+        ("about", "", "a"), ("tokens", "", "b"), ("hosts", "", "c"), (kept, added, "d"))]
+    _merge(repo, "docker-compose.yml", *files)
+    raw = _diff_lines(_raw(repo))
+    assert raw[0].startswith("@@@") and "  " + both.strip("\n") in raw and (not added or "++" + added.strip("\n") in raw)
+    assert _diff_lines(_show(repo))[1:] == [
+        *(row.format(bracket) for row in left), *["  ]"] * bool(tail), "- image: b", " -image: c", "++image: d", ""]
+
+
+@pytest.mark.parametrize("end", ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("rows,left", [
+    (['+db_token:@- data: "V"', "+image: x"], ['+db_token:@- data: "[REDACTED:secret]"', "+image: x", ""]),
+    (["+tokens: [@  V", "+]", "+image: x"], ["+tokens: [REDACTED]", "+]", "+image: x", ""]),
+    (["+tokens:@- V", "+image: x"], ["+tokens: [REDACTED]", "+image: x", ""]),
+], ids=["an entry", "brackets", "a list at the same indent"])
+def test_a_value_past_an_unusual_line_end_goes_with_the_key_on_its_row(rows, left, end):
+    rows = [row.replace("V", "Zq4" * 14).replace("@", end) for row in rows]
+    left = [row.replace("@", end) for row in left]
+    assert _diff_lines(gl.redact_diff(_hunk("docker-compose.yml", "", *rows))[0])[1:] == left
+
+
 def test_nothing_carries_from_one_hunk_to_the_next(tmp_path):
     """The first hunk ends inside a blanked block. The second starts deeper
     than that block's key, in another entry, and git names no line for it."""

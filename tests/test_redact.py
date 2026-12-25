@@ -1116,3 +1116,252 @@ def test_a_piece_that_goes_with_the_key_above_still_marks_a_quoted_value_on_its_
 ], ids=["newline", "carriage return", "both", "a long name"])
 def test_a_word_in_a_value_that_goes_marks_nothing_past_an_ordinary_line_end(text, left):
     assert redact_config_and_secrets(text.replace("V", _LONG))[0] == left.replace("V", _LONG)
+
+
+# --- A value on the lines below its key (agent-projects-qdg3) ---
+
+# In these texts `@` and `%` stand for made-up values, and `*` for the marker.
+_OTHER = "Zebra" + "Pw9"
+
+
+def _filled(text):
+    return text.replace("@", _LITERAL).replace("%", _OTHER).replace("*", "[REDACTED]")
+
+
+_line_ends = pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["lf", "crlf"])
+
+# What stands above the items, one item, what stands below them, and what is
+# left of the first of these.
+_LAYOUTS = {
+    "a list at the same indent": ("tokens:", "- {}", "image: x", "tokens: *"),
+    "a block in a name and value pair":
+        ("- name: DB_PASSWORD\n  value: |", "    {}", "- image: x", "- name: DB_PASSWORD\n  value: *"),
+    "brackets over several lines": ("tokens: [", "  {},", "]\nimage: x", "tokens: *"),
+    "a comment behind the key": ("tokens: # a note", "  - {}", "image: x", "tokens: *"),
+}
+
+
+@_line_ends
+@pytest.mark.parametrize("above", ["", "a:\n"], ids=["top level", "nested"])
+@pytest.mark.parametrize("quotes", ["{}", '"{}"', "'{}'"], ids=["plain", "double", "single"])
+@pytest.mark.parametrize("values", ["@", "@%"], ids=["one item", "two items"])
+@pytest.mark.parametrize("layout", _LAYOUTS.values(), ids=_LAYOUTS)
+def test_a_value_on_the_lines_below_its_key_goes_with_it(layout, values, quotes, above, end):
+    head, item, tail, head_left = layout
+
+    def text(*parts):
+        indent = "    " if above else ""
+        return _filled(above + "".join(f"{indent}{line}\n" for part in parts for line in part.split("\n"))).replace("\n", end)
+
+    out, counts = redact_config(text(head, *(item.format(quotes.format(value)) for value in values), tail))
+    assert out == text(head_left, tail)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("text,left", [
+    ("tokens:\n- @\n\n- %\nimage: x\n", "tokens: *\n\nimage: x\n"),
+    ("tokens:\n- @\n# new\n- %\nimage: x\n", "tokens: *\n# new\nimage: x\n"),
+    ("tokens:\n# old\n- @\nimage: x\n", "tokens: *\n# old\nimage: x\n"),
+    ("a:\n  tokens:\n  - @\n# new\n  - %\n  image: x\n", "a:\n  tokens: *\n# new\n  image: x\n"),
+    ("a:\n  tokens:\n    - @\n  # new\n    - %\n  image: x\n", "a:\n  tokens: *\n  # new\n  image: x\n"),
+    ("tokens:\n- @\n  %\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens:\n- |\n  @\n- %\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens:\n-\n  @\n-\n  %\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens:\n-\t@\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens:\n-   @\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens:\n- \n  @\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("- tokens:\n  - @\n  - %\n- image: x\n", "- tokens: *\n- image: x\n"),
+    ("- a: b\n  tokens:\n  - @\n  - %\n  image: x\n", "- a: b\n  tokens: *\n  image: x\n"),
+], ids=["a blank line", "a comment between", "a comment first", "a lower comment", "a lower comment, items deeper",
+        "an item on two lines", "a block item", "a dash alone", "a tab", "three spaces", "a dash and a space alone",
+        "the key in an item", "a later key of an item"])
+def test_a_list_at_the_indent_of_its_key_goes_to_its_last_item(text, left, end):
+    out, counts = redact_config(_filled(text).replace("\n", end))
+    assert out == _filled(left).replace("\n", end)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("header", ["|", ">-", "|-", "|2", "|2+", "|2-", "|+2", "|2+ # a note"])
+@pytest.mark.parametrize("block", [
+    "    @\n    %\n", "    @\n\n    %\n", '    {\n      "a": "@"\n    }\n', "    user: @\n    b: %\n", "    - a: @\n",
+], ids=["text", "a blank line", "json", "names", "a list of names"])
+def test_a_block_in_a_name_and_value_pair_goes_whatever_it_holds(block, header, end):
+    out, counts = redact_config(_filled(f"- name: DB_CONFIG_SECRET\n  value: {header}\n{block}- image: x\n").replace("\n", end))
+    blank = "\n" if "\n\n" in block else ""
+    assert out == f"- name: DB_CONFIG_SECRET\n  value: [REDACTED]\n{blank}- image: x\n".replace("\n", end)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("text,left", [
+    ('tokens = [\n  "@",\n  "%",\n]\nimage = "x"\n', 'tokens = *\n]\nimage = "x"\n'),
+    ('{\n  "tokens": [\n    "@",\n    "%"\n  ],\n  "image": "x"\n}\n', '{\n  "tokens": *\n  ],\n  "image": "x"\n}\n'),
+    ("tokens: [@,\n  %]\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens: [\n  @\n  ]\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens: [ # a note\n  @\n]\nimage: x\n", "tokens: *\n]\nimage: x\n"),
+    ("tokens: [\n  { a: @ },\n  { a: % }\n]\nimage: x\n", "tokens: *\n]\nimage: x\n"),
+    ('"tokens": [\n  {\n    "a": "@"\n  }\n],\n"image": "x"\n', '"tokens": *\n],\n"image": "x"\n'),
+    ("- tokens: [\n    @\n  ]\n- image: x\n", "- tokens: *\n- image: x\n"),
+], ids=["toml", "json", "an item on the first line", "the bracket deeper", "a comment", "braces", "braces on lines of their own",
+        "the key in an item"])
+def test_a_list_in_brackets_goes_to_its_last_line(text, left, end):
+    out, counts = redact_config(_filled(text).replace("\n", end))
+    assert out == _filled(left).replace("\n", end)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("text,left", [
+    ("tokens: # a note\n  - @\n  - %\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens: # a note\n- @\n- %\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("password: # a note\n  @\nimage: x\n", "password: *\nimage: x\n"),
+    ("tokens: # was @\n  - %\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens: &t\n  - @\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens: !!seq\n- @\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("password: @\n  %\nimage: x\n", "password: *\nimage: x\n"),
+    ('- name: DB_PASSWORD\n  value: "@\n    %"\n- image: x\n', "- name: DB_PASSWORD\n  value: *\n- image: x\n"),
+], ids=["deeper items", "items at the same indent", "a plain value", "a value in the comment", "an anchor", "a tag",
+        "a value on two lines", "a value on two lines in a pair"])
+def test_a_value_below_a_line_that_says_more_than_the_key_goes(text, left, end):
+    out, counts = redact_config(_filled(text).replace("\n", end))
+    assert out == _filled(left).replace("\n", end)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("text", [
+    "passwords:\n  # a note\n  alice: @\n", "passwords: # a note\n  # a note\n  alice: @\n",
+    "password: |\n  # @\n", "tokens:\n  - a\n  # - @\n  - %\n",
+], ids=["entries below a comment", "entries below two comments", "in a block", "between items"])
+def test_a_comment_deeper_than_its_key_goes_and_what_follows_it_too(text, end):
+    key = text.partition(":")[0]
+    out, counts = redact_config(_filled(f"{text}image: x\n").replace("\n", end))
+    assert out == f"{key}: [REDACTED]\nimage: x\n".replace("\n", end)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("text,left", [
+    ("tokens:\n - @\nimage: x\n", "tokens: *\nimage: x\n"),
+    ("tokens: [\n @\n]\nimage: x\n", "tokens: *\n]\nimage: x\n"),
+    ("password: |\n @\nimage: x\n", "password: *\nimage: x\n"),
+], ids=["a list", "brackets", "a block"])
+def test_a_line_one_space_deeper_than_its_key_goes_with_it(text, left, end):
+    out, counts = redact_config(_filled(text).replace("\n", end))
+    assert out == _filled(left).replace("\n", end)
+    assert counts.describe() == "1 config"
+
+
+@_line_ends
+@pytest.mark.parametrize("text,left", [
+    ("tokens:\n- a\n- name: API_TOKEN\nvalue: @\n", "tokens: *\nvalue: *\n"),
+    ("tokens:\n# a note\n- name: API_TOKEN\nvalue: @\n", "tokens: *\n# a note\nvalue: *\n"),
+    ("- x: 1\n  tokens:\n  - a\n  - name: API_TOKEN\n  value: @\n", "- x: 1\n  tokens: *\n  value: *\n"),
+    ("password: |\n- name: DB_PASSWORD\nvalue: @\n", "password: *\nvalue: *\n"),
+    ("- name: DB_PASSWORD\n  tokens:\n    - a\n    - name: API_TOKEN\n  value: @\n",
+     "- name: DB_PASSWORD\n  tokens: *\n  value: *\n"),
+    ("- name: DB_PASSWORD\n  tokens:\n    - a\n    - name: MODE\n  value: @\n",
+     "- name: DB_PASSWORD\n  tokens: *\n  value: *\n"),
+    ("tokens:\n- a\n- x:\n  - name: API_TOKEN\n- name: DB_PASSWORD\nvalue: @\n", "tokens: *\nvalue: *\n"),
+], ids=["below a list", "below a comment and a list", "in an item", "below a block", "an outer name above",
+        "an outer name above an ordinary one", "two names"])
+def test_the_name_of_a_pair_still_counts_when_its_line_goes_with_a_value(text, left, end):
+    out, counts = redact_config(_filled(f"{text}image: x\n").replace("\n", end))
+    assert out == _filled(f"{left}image: x\n").replace("\n", end)
+    assert counts.describe() == "2 config"
+
+
+def test_the_name_of_a_pair_that_goes_with_a_value_marks_no_later_value():
+    text = "tokens:\n- a\n- name: API_TOKEN\n  value: @\nimage: x\nvalue: fast\n"
+    assert redact_config(_filled(text))[0] == "tokens: [REDACTED]\nimage: x\nvalue: fast\n"
+    text = "tokens:\n- a\n- name: MODE\nvalue: fast\n"
+    assert redact_config(text)[0] == "tokens: [REDACTED]\nvalue: fast\n"
+
+
+@pytest.mark.parametrize("text", [
+    "secrets:\n  db_password:\n    external: true\nimage: x\n",
+    "imagePullSecrets:\n  - name: x\n  - name: y\nimage: x\n",
+    "imagePullSecrets:\n- name: x\n- name: y\nimage: x\n",
+    "ports:\n- 80:80\n- 81:81\nimage: x\n",
+    "ports: [\n  80,\n  81\n]\nimage: x\n",
+    "ports: # a note\n  - 80\nimage: x\n",
+    "- name: MOTD\n  value: |\n    hello\n- image: x\n",
+    "- name: DB_PASSWORD\n  valueFrom:\n    secretKeyRef:\n      name: db\n- image: x\n",
+    "password: ${DB_PASSWORD}\nimage: x\n",
+    "- name: DB_PASSWORD\n  value: ${DB_PASSWORD}\n- image: x\n",
+], ids=["names", "items with names", "items with names at the same indent", "another list", "another list in brackets",
+        "another list below a comment", "another block", "valueFrom", "a reference", "a reference in a pair"])
+def test_what_is_no_value_of_a_credential_key_stays(text):
+    out, counts = redact_config(text)
+    assert out == text
+    assert counts.total() == 0
+
+
+@pytest.mark.parametrize("text,left", [
+    ("secrets: # a note\n  db:\n    external: true\nimage: x\n", "secrets: *\n  db:\n    external: true\nimage: x\n"),
+    ('"secrets": {\n  "db": 1\n},\n"image": "x"\n', '"secrets": *\n  "db": 1\n},\n"image": "x"\n'),
+    ("secrets: &s\n  db:\n    file: a\nimage: x\n", "secrets: *\n  db:\n    file: a\nimage: x\n"),
+    ("secrets: # a note\n- name: a\n- name: b\nimage: x\n", "secrets: *\n- name: a\n- name: b\nimage: x\n"),
+    ("- password: @\n- image: x\n", "- password: *\n- image: x\n"),
+    ("- password:\n- plain\n", "- password: *\n- plain\n"),
+    ("- password: @\n  image: x\n", "- password: *\n  image: x\n"),
+    ("password: @\nimage: x\n", "password: *\nimage: x\n"),
+    ("password: @\n# a note\nimage: x\n", "password: *\n# a note\nimage: x\n"),
+    ("password: @\n-----x\nimage: x\n", "password: *\n-----x\nimage: x\n"),
+    ("password:\nimage: x\n", "password: *\nimage: x\n"),
+    ("a:\n  password:\nimage: x\n", "a:\n  password: *\nimage: x\n"),
+    ("password:\n\n", "password: *\n\n"),
+], ids=["names below a comment", "names in braces", "names behind an anchor", "items with names below a comment",
+        "the next item", "a plain next item", "the next key of an item", "the next key", "a comment after the value",
+        "a line of dashes", "nothing below", "a lower key below", "the end of the file"])
+def test_only_the_line_of_the_key_changes_where_no_value_stands_below_it(text, left):
+    out, counts = redact_config(_filled(text))
+    assert out == _filled(left)
+    assert counts.describe() == "1 config"
+
+
+def test_the_values_of_a_secret_go_key_by_key_as_the_lines_below_them_do():
+    out, counts = redact_config(_filled(
+        "kind: Secret\nstringData:\n  a: @\n  b: |\n    c: %\n  d:\n    @\n  e:\n    f: %\n  # a note\n  g: ${X}\ntype: Opaque\n"))
+    assert out == _filled("kind: Secret\nstringData:\n  a: *\n  b: *\n  d: *\n  e: *\n  # a note\n  g: *\ntype: Opaque\n")
+    assert counts.total() == 5
+
+
+@pytest.mark.parametrize("item", ["9lives: @", "two words: @", "alice:@", "alice=@", "k" * 200 + ": @"],
+                         ids=["a digit first", "two words", "no space", "an equals sign", "a very long name"])
+def test_an_item_that_only_looks_like_an_entry_goes_with_the_key_at_its_indent(item):
+    out, counts = redact_config(_filled(f"tokens:\n- {item}\n- %\nimage: x\n"))
+    assert out == "tokens: [REDACTED]\nimage: x\n"
+    assert counts.describe() == "1 config"
+
+
+@_odd_ends
+@pytest.mark.parametrize("text,left", [
+    ('db_token:@- data: "V"\nimage: x\n', 'db_token:@- data: "[REDACTED:secret]"\nimage: x\n'),
+    ('token = 1@x = "V"\nnote: "V"\n', 'token = [REDACTED]x = "[REDACTED:secret]"\nnote: "V"\n'),
+    ("tokens: [@  V\n]\nimage: x\n", "tokens: [REDACTED]]\nimage: x\n"),
+    ("tokens:@- V\nimage: x\n", "tokens: [REDACTED]image: x\n"),
+], ids=["an entry", "another key", "brackets", "a list at the same indent"])
+def test_a_value_past_an_unusual_line_end_goes_with_the_key_on_its_row(text, left, end):
+    text, left = (t.replace("@", end) for t in (text.replace("V", _LONG), left.replace('note: "V"', f'note: "{_LONG}"')))
+    assert redact_config_and_secrets(text)[0] == left
+
+
+@_odd_ends
+def test_a_keyword_marks_a_quoted_value_to_the_end_of_its_row_in_any_file(end):
+    for row_end in ("\n", "\r\n", "\r"):
+        out, counts = redact_secrets(f'token = 1{end}x = "{_LONG}"{row_end}y = "{_LONG}"\n')
+        assert out == f'token = 1{end}x = "[REDACTED:secret]"{row_end}y = "{_LONG}"\n'
+        assert counts.describe() == "1 secret"
+
+
+@pytest.mark.parametrize("above,below", [
+    *(("tokens:\n", line) for line in ("- a\n", "\n", "# c\n", "tokens:\n", "tokens: [\n")),
+    (" " * 100_000 + "tokens: a\n", "# c\n"),
+], ids=["items", "blank lines", "comments", "bare keys", "brackets", "comments below a very deep key"])
+def test_many_lines_below_a_credential_key_cost_no_time(above, below):
+    started = time.process_time()
+    redact_config(above + below * (500_000 // len(below)) + "image: x\n")
+    assert time.process_time() - started < 2
