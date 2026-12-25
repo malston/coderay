@@ -351,8 +351,9 @@ def redact_lines(lines, named, counts, blank_keys=blank_key_lines):
         name, n = _blank_begin(name)
         begun += n
         new, all_key = _redact_shapes(name, found, keyword), False
-        # Where a line end went with a value, the next line is read as part of this one.
-        keyword = not _LINE_END_RE.search(name[-2:])[0] and (keyword or bool(_KEYWORD_RE.search(name)))
+        # Where a line end went with a value, or is none for git or an editor, the
+        # next line is read as part of this one.
+        keyword = name[-1] not in "\r\n" and (keyword or bool(_KEYWORD_RE.search(name)))
         for before, after in ((_blank_begin(was[i])[0], _blank_begin(now[i])[0]) for was, now in passes):
             if after in (before, new):
                 continue
@@ -423,24 +424,47 @@ def _placeholder(head, value):
 _ENTRY_RE = re.compile(r'^\s*(?:-\s*)?"?[A-Za-z_][\w.\-]{0,127}"?\s*:(?:\s|$)')
 
 
-def _nested_is_mapping(lines, i, indent):
+# An item of a YAML list, which `-----END` is not: no space after its first `-`.
+_ITEM_RE = re.compile(r'^\s*-(?:\s|$)')
+
+
+def _place(key):
+    """Where the line of a key stands: its indent, and whether it is a list item."""
+    return _indent(key), bool(_ITEM_RE.match(key))
+
+
+def _is_below(line, place):
+    """True if YAML reads `line` as part of the value of a key above it, which
+    stands at `place`: it is deeper, or it is a list item at the same indent."""
+    indent, in_item = place
+    deeper = _indent(line) - indent
+    return deeper > 0 or deeper == 0 and not in_item and bool(_ITEM_RE.match(line))
+
+
+def _nested_is_mapping(lines, i):
     """True if the block under lines[i] is a mapping rather than the key's value.
 
     `tokens:` followed by `- ghp_...` holds the secret in its items, whatever
     signs they have in them, but a compose `secrets:` block holds named entries
-    (`_ENTRY_RE`) whose own values are read line by line. Only the first deeper
-    line decides which."""
+    (`_ENTRY_RE`) whose own values are read line by line. Only the first line
+    below the key decides which."""
     for j in range(i + 1, len(lines)):
         stripped = lines[j].rstrip('\n\r')
         if not stripped.strip():
             continue
-        if _indent(stripped) <= indent:
-            return False
-        return bool(_ENTRY_RE.match(stripped))
+        return _is_below(stripped, _place(lines[i])) and bool(_ENTRY_RE.match(stripped))
     return False
 
 # A YAML block or folded scalar: the value is on the following, deeper lines.
-_BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*\s*(#.*)?$')
+# The sign and the digit may come in either order.
+_BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*[+-]?\s*(#.*)?$')
+
+
+def _runs_on(lines, i, value):
+    """True if what stands below lines[i], a key with this value, is more of the
+    value and not entries with names of their own."""
+    return bool(_BLOCK_SCALAR_RE.match(value)) or not _nested_is_mapping(lines, i)
+
 
 # A reference with no value of its own, optionally quoted. `password: ${DB_PASSWORD}`
 # names where the value comes from; blanking it loses the wiring and hides no
@@ -502,7 +526,7 @@ def _redact_document(lines, counts, partial=False):
         in_secret_doc = any(_SECRET_DATA_RE.match(l) and not _indent(l) for l in lines)
     out = []
     data_indent = None      # indent of a Secret's `data:` key while inside it
-    swallow_indent = None   # indent of a redacted key whose value runs on below
+    redacted_key = None     # place of a redacted key whose value may run on below
     # A k8s `name: SECRET_ISH` awaiting its `value:`. In a window, the first
     # `value:` may have its name just above, so it counts as one with such a name.
     env_secret = -1 if partial else None
@@ -515,12 +539,22 @@ def _redact_document(lines, counts, partial=False):
             continue
         indent = _indent(stripped)
 
-        # Lines deeper than a key we already redacted ARE that key's value.
-        if swallow_indent is not None:
-            if indent > swallow_indent:
+        # A k8s env entry names the variable on one line and gives its value on
+        # the next, so the decision has to carry across the pair.
+        env_name = _ENV_NAME_RE.match(stripped)
+        names_secret = bool(env_name and SECRET_KEY_RE.search(env_name.group('name')))
+
+        # Lines below a key we already redacted ARE that key's value. A comment
+        # does not end it. A name among them still marks a `value:` after them, and
+        # takes nothing from a name above them.
+        if redacted_key is not None:
+            if _is_below(stripped, redacted_key):
+                if names_secret:
+                    env_secret = indent if env_secret is None else min(env_secret, indent)
                 out.append("")
                 continue
-            swallow_indent = None
+            if not stripped.lstrip().startswith('#'):
+                redacted_key = None
 
         # Leaving the Secret's data: block, so stop redacting everything.
         if data_indent is not None and indent <= data_indent:
@@ -533,11 +567,8 @@ def _redact_document(lines, counts, partial=False):
 
         under_secret_data = data_indent is not None
 
-        # A k8s env entry names the variable on one line and gives its value on
-        # the next, so the decision has to carry across the pair.
-        env_name = _ENV_NAME_RE.match(stripped)
         if env_name:
-            env_secret = indent if SECRET_KEY_RE.search(env_name.group('name')) else None
+            env_secret = indent if names_secret else None
             out.append(line)
             continue
         env_value = _ENV_VALUE_RE.match(stripped)
@@ -546,6 +577,8 @@ def _redact_document(lines, counts, partial=False):
             if not under_secret_data and _REFERENCE_VALUE_RE.match(env_value.group('value')):
                 out.append(line)          # `value: ${FOO}` -- a reference, not a secret
                 continue
+            if _runs_on(lines, i, env_value.group('value')):
+                redacted_key = _place(stripped)
             counts.bump("config")
             out.append(env_value.group('head')
                        + _placeholder(env_value.group('head'), env_value.group('value')) + eol)
@@ -561,18 +594,18 @@ def _redact_document(lines, counts, partial=False):
             if not under_secret_data and _REFERENCE_VALUE_RE.match(m.group('value')):
                 out.append(line)
                 continue
-            if _BLOCK_SCALAR_RE.match(m.group('value')):
-                swallow_indent = indent   # `key: |` -- the secret is below
+            if _runs_on(lines, i, m.group('value')):
+                redacted_key = _place(stripped)
             counts.bump("config")
             out.append(m.group('head') + _placeholder(m.group('head'), m.group('value')) + eol)
             continue
 
         bare = _BARE_KEY_RE.match(stripped)
         if bare and (under_secret_data or SECRET_KEY_RE.search(bare.group('key'))):
-            if not under_secret_data and _nested_is_mapping(lines, i, indent):
+            if not under_secret_data and _nested_is_mapping(lines, i):
                 out.append(line)          # compose `secrets:` -- the names are topology
             else:
-                swallow_indent = indent   # `tokens:` with the secrets nested below
+                redacted_key = _place(stripped)   # `tokens:` with the secrets nested below
                 counts.bump("config")
                 out.append(bare.group('head') + ' ' + REDACTED + eol)
             continue

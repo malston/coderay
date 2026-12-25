@@ -443,8 +443,9 @@ def redact_diff(diff_text):
     and a line loses what any of them blanked (`redact_lines`).
 
     Known limits: a hunk that starts inside a block value (`password: |` with
-    the value on the lines under it) shows no key name, so the structural pass
-    cannot tell what it is, unless git copied that key's line after the `@@`.
+    the value on the lines under it) or inside a list (`tokens:` with its items
+    under it) shows no key name, so the structural pass cannot tell what it is,
+    unless git copied that key's line after the `@@`.
     Lines from the middle of a private key, with neither its BEGIN nor its END
     line in the hunk or after the `@@`, are not recognized either. Nor is a very
     short key, or one in pieces of under 40 characters, with more other text
