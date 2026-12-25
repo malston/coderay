@@ -24,7 +24,11 @@ So: to learn how a service is put together inside, run the tour with the style t
 | What problem the product solves, for whom, and against what                          | `crawl product-intent`                          |
 | Which business rules the code enforces, cited to the lines that implement them       | `crawl rules`                                   |
 
-The tour styles all read the same selected source files; they differ in who the chapters are written for. The seven dedicated analyses each read a different part of the repository, and most stop before spending an LLM call when that part is not there.
+The tour styles all read the same selected source files; they differ in who the chapters are written for. The seven dedicated analyses each read a different part of the repository. Every analysis, the tour included, stops before spending an LLM call when it finds nothing to read. With `--propose-patterns`, `backend`, `interfaces` and `schema` make one call first, to ask the model where to look.
+
+### Pointing an analysis at a subdirectory
+
+You can point any analysis but `git-history` at a subdirectory of a larger repository. It then reads only that directory. Both the estimate and the run print a note naming the Python, JavaScript, TypeScript and Go imports there that reach sibling code the analysis will not see. A Go import that reaches a sibling module only through a `replace` directive is not named. `git-history` stops and asks for the repository root.
 
 ## Tour
 
@@ -32,7 +36,7 @@ A five-stage pipeline ([SmartCrawl](../src/crawl/analyses/tour/nodes.py), [Extra
 
 - [`src/crawl/analyses/tour/`](../src/crawl/analyses/tour/) -- the multi-chapter analysis. SmartCrawl, Analyze, and Relate parse structured YAML output and retry on a bad response (`crawl.core.yaml_call`); WriteChapters calls the LLM directly and retries via PocketFlow's own `Node(max_retries=3)`.
 - [`src/crawl/analyses/tour/prompts/`](../src/crawl/analyses/tour/prompts/) -- the prompt template each stage sends to the LLM, one file per stage.
-- [`src/crawl/analyses/tour/instructions/`](../src/crawl/analyses/tour/instructions/) -- four swappable output styles (see [Swap the output style](../README.md#swap-the-output-style) in the README). Same pipeline, different framing for the same chapters.
+- [`src/crawl/analyses/tour/instructions/`](../src/crawl/analyses/tour/instructions/) -- the four output [styles](#styles), one file each.
 - [`skill/CODEBASE-TOUR.md`](../skill/CODEBASE-TOUR.md) -- the analysis packaged as an agent skill.
 
 ### How the tour runs
@@ -49,6 +53,25 @@ Purple boxes call the model once each, WriteChapters once per chapter; the dashe
 
 WriteChapters runs sequentially on purpose: running it in parallel would lose the cross-chapter context that keeps the tour coherent.
 
+### Styles
+
+`--instructions` picks who the chapters are written for:
+
+```bash
+crawl tour path/to/repo --instructions architecture-review
+crawl tour path/to/repo --instructions security-audit
+crawl tour path/to/repo --instructions onboarding-guide
+```
+
+| Style                         | What you get                                                                     |
+| ----------------------------- | -------------------------------------------------------------------------------- |
+| `beginner-tutorial` (default) | Analogies, code blocks under 10 lines, plain explanations of what each part does |
+| `architecture-review`         | Design decisions, alternatives considered, failure modes, technical debt         |
+| `security-audit`              | Trust boundaries, input validation gaps, blast radius of a compromise            |
+| `onboarding-guide`            | A first-week checklist: what to touch, what to avoid, real shell commands        |
+
+Each style is one file in `src/crawl/analyses/tour/instructions/`. It names a reader, then gives rules for what to look for in the code on that reader's behalf and how to write it back to them. Its text fills the `{instructions}` slot at the end of every chapter prompt, after the abstraction, the recent chapters, the chapter list and the codebase. It never reaches SmartCrawl, Analyze or Relate, so the abstractions, order and relationships are identical across styles and only the chapter text changes.
+
 ### Terms
 
 The tour has a vocabulary of its own, and the code and prompts use these words in these senses.
@@ -57,7 +80,7 @@ The tour has a vocabulary of its own, and the code and prompts use these words i
 - **Order**: the sequence the abstractions are taught in. Analyze returns it as `learning_order` beside the abstractions themselves; Relate does not change it. Chapters are written and numbered in this sequence.
 - **Relationship**: a directed edge between two abstractions (`from`, `to`, `label`), found by Relate and tagged `EXTRACTED` or `INFERRED`. Rendered as the tour's architecture diagram.
 - **Chapter**: the file written for one abstraction: `{name, filename, content}`. Exactly one per abstraction, placed in order. Not "section", "page" or "tutorial": only the `beginner-tutorial` style produces a tutorial, and the other three produce a review, an audit and an onboarding guide.
-- **Style** (`--instructions`): one of the four files in `src/crawl/analyses/tour/instructions/`. Its text fills the `{instructions}` slot at the end of every chapter prompt, after the abstraction, the recent chapters, the chapter list and the codebase. It never reaches SmartCrawl, Analyze or Relate, so the abstractions, order and relationships are identical across styles; only the chapter text changes. Each style names a reader, then gives rules for what to look for in the code on that reader's behalf and how to write it back to them.
+- **Style** (`--instructions`): the reader a tour's chapters are written for, one of the four under [Styles](#styles).
 - **Manifest**: the preview SmartCrawl shows the model for file selection: every candidate file's path with its first 800 characters, each with an index. When candidates exceed `preview_budget`, the manifest is cut to the first N in directory-walk order, a plain prefix cut rather than a relevance ranking, so a file past the cutoff is never selected however important it is. `estimate-token-usage` reports how many fell past it.
 - **Narrative continuity**: a property of how a chapter was written rather than of the chapter itself: whether its prompt carried the prose of the chapters before it, so it can refer back to them. WriteChapters gives every chapter the three most recent. A chapter written without it is still a chapter; it just cannot reference what came before.
 - **Tour**: the full output for one repository and one style: an index page (summary, architecture diagram, chapter list) plus one chapter per abstraction. Two tours of the same repository under different styles are independent, with separate output directories and no shared state.
@@ -78,12 +101,12 @@ A five-stage pipeline ([BuildBundle](../src/crawl/analyses/backend/nodes.py), [P
 
 A five-stage pipeline ([BuildBundle](../src/crawl/analyses/architecture/nodes.py#L36-L41), [Inventory](../src/crawl/analyses/architecture/nodes.py), [TechStack](../src/crawl/analyses/architecture/nodes.py), [TraceRequest](../src/crawl/analyses/architecture/nodes.py), [OverviewNode](../src/crawl/core/nodes.py)) that maps a multi-service system: the programs it runs, the services it rents, and the wires between them; each node's prompt is measured in [docs/prompt-anatomy.md](prompt-anatomy.md#architecture):
 
-- Overlays four sources that no single file holds together: process declarations (compose, Kubernetes manifests, `Procfile`, platform config), environment variable names from `.env` files, the union of dependencies declared across `package.json`, `go.mod`, `pyproject.toml`, and `requirements.txt`, and infrastructure-as-code in six formats: Terraform, AWS CDK, Pulumi, AWS SAM, CloudFormation and the Serverless Framework. The report names which of them it found, and when it found none it names the ones it looked for, because a repository with no infrastructure-as-code reads as one that deploys to a managed platform outside its own control. `git grep` reports which files import which SDK, as proof a connection is live rather than merely configured. It records the file and the SDK name only, never the source line, since a matched constructor can hold a hardcoded token. Credential values are stripped before the bundle leaves the machine, including Kubernetes `name`/`value` env pairs, and a bundle that hit its size cap says so rather than stopping mid-file.
+- Overlays four sources that no single file holds together: process declarations (compose, Kubernetes manifests, `Procfile`, platform config), environment variable names from `.env` files, the union of dependencies declared across `package.json`, `go.mod`, `pyproject.toml`, and `requirements.txt`, and infrastructure-as-code in six formats: Terraform, AWS CDK, Pulumi, AWS SAM, CloudFormation and the Serverless Framework. The report names which of them it found, and when it found none it names the ones it looked for, because a repository with no infrastructure-as-code reads as one that deploys to a managed platform outside its own control. `git grep` reports which files import which SDK, as proof a connection is live rather than merely configured. It records the file and the SDK name only, never the source line, since a matched constructor can hold a hardcoded token. A bundle that hit its size cap says so rather than stopping mid-file.
 - Renders three views: every node sorted into four bands (run, rent, call, client), the real technology behind each box's label, and one request traced hop by hop with its variants.
 - Expects a multi-service application. The run stops before it spends an LLM call only when the whole bundle is empty; a repo with no config files but some dependencies or SDK imports still proceeds.
 - Known limitations, worth reading before you spend a run:
   - A CDK or Pulumi PROGRAM is found by convention from its marker file's directory, because no rule over paths can tell a stack from any other `.ts` module: `bin/`, `lib/`, `stacks/` and `src/` under a `cdk.json`, and the entry point beside a `Pulumi.yaml`. A project laid out some other way contributes its marker file alone. At the repository root the search narrows further, since `src/` there is the application. The report always names which formats it found, so a partial match is legible rather than silent.
-  - Credential values are stripped from the bundle before it is sent, by key name (`password`, `token`, `secret`, and similar), by connection-string position (`postgres://user:pw@host`), and for every value under a Kubernetes `Secret`. Names, service topology, images, and ports survive. A plain reference such as `${DB_PASSWORD}` stays, and one with anything more in it, such as a default value, is blanked. This is a redactor, not a secret scanner: a credential under an unguessable key name in a file that is not a `Secret` can still get through, so treat the bundle as sensitive.
+  - Recognized credentials are blanked before the bundle is sent. Names, service topology, images and ports survive. Some credentials can still get through, so treat the bundle as sensitive. [What is blanked](#what-is-blanked) has the rules and their limits.
   - SDK import evidence comes from `git grep`, so it needs the target to be its own git checkout. Outside one (a tarball export, a directory inside some other repository, no git binary) the bundle, the run's stats line, and the report footer say the evidence was unavailable and that every connection is configured, not proven live.
 - [`skill/ARCHITECTURE.md`](../skill/ARCHITECTURE.md) -- the analysis packaged as an agent skill.
 
@@ -156,12 +179,39 @@ Three skills have no `crawl` subcommand. Each runs in conversation inside a codi
 
 ## A note on what leaves your machine
 
-Every analysis sends repository content to an LLM provider. Three rules hold across all of them:
+Every analysis sends repository content to the LLM provider you chose. `manifest.json` in the [report folder](output.md#the-files-in-the-report-folder) records which files or commits the prompts carried.
+
+### What is left out
 
 - Files discovered by the crawl are read only if they resolve inside the target repository, so a checked-in symlink pointing at `~/.aws/credentials` is refused rather than read.
-- `product-intent` sends whole source files to the model, up to a fixed budget, in directory order rather than by LLM selection as the tour does. The crawler's skip list applies, so credential-named files (`.env*`, `*.pem`, `secrets.yml`, and the rest) are never read; a key pasted inline in `config.py` still goes.
-- `git-history` sends the commit log and commit diffs to the model. Recognized keys, tokens and passwords are blanked first in commit messages, author names and emails, file paths and diffs, and the run prints how many. In the diff of a config file (compose, Kubernetes and Helm manifests, Terraform, gateway config), values are blanked by key name too, and so are the values in a Kubernetes `Secret` where the diff shows its `kind:` and `data:` lines. The body of a file named like a credential (`.env*`, `*.pem`, `terraform.tfvars`, and the rest of the crawler's skip list) is dropped whole, while its path and the `--stat` line stay, since a secret being deleted is itself worth reporting. The text `git` copies after a hunk's `@@` is left out where `git` may have cut it short. The body of a PEM private key pasted into another file is blanked too, as in every analysis; a PGP private key block is not recognized. This is a redactor, not a secret scanner: a change that starts in the middle of a multi-line value does not show the key name the value belongs to, and one in the middle of a private key can show neither its `BEGIN` nor its `END` line. A key with one of those two lines out of view that is also laid out in an unusual way is not recognized either. Nor is a very short key, or one in pieces of under 40 characters, with more other text than key between its `BEGIN` and `END` lines.
-- The `architecture` bundle strips credential values by key name, by position in a connection string, from Kubernetes `name`/`value` env pairs, and from every value in a Kubernetes `Secret`. It blanks dependency names and versions, and the names of variables in `.env` files, by the shape of a credential alone. This is a redactor, not a secret scanner: a credential under an unguessable key name in a file that is not a `Secret` can still get through.
+- In a git checkout, files that git ignores are left out.
+- Files named like credentials (`.env*`, `*.pem`, `secrets.yml`, and the rest of the crawler's skip list) are left out. The committed templates `.env.example` and `.env.sample` are the exception, and are read like any other file.
+- `architecture` reads two kinds of those files on purpose, whether or not git ignores them: `.env` files, templates included, for the names of the variables and never the values, and `.tfvars` files, with the secrets it recognizes blanked.
 - `crawl schema --schema <path>` is exempt from the containment rule, because that path is yours rather than the repository's.
+
+`product-intent` sends whole source files up to a fixed budget, in a set order rather than by LLM selection as the tour does: top-level files first, then code, then other files, then any single file over a tenth of the budget.
+
+### What is blanked
+
+Crawl blanks the credentials it recognizes before the text is sent, and a finished run prints how many. Two rules decide what it recognizes:
+
+- **By format, in every analysis.** Keys and tokens in a format crawl recognizes are blanked. A password inside a URL (`postgres://user:pw@host`) counts as one, and so does the body of a PEM private key pasted into another file. In `architecture` this covers the names and versions of dependencies and the names of variables in `.env` files too.
+- **By the name of the setting, in config files only.** Ordinary passwords are blanked where the setting is called `password`, `token`, `secret` or similar, Kubernetes `name`/`value` env pairs included, and so are the values in a Kubernetes `Secret`. A plain reference such as `${DB_PASSWORD}` stays, and one with anything more in it, such as a default value, is blanked. `architecture` does this in the config files it reads. The other analyses do it in Compose, Terraform and platform config files, and in YAML in folders such as `k8s/` or `charts/`, except in a `templates/` folder.
+
+This is a redactor, not a secret scanner. It will not catch every one, so treat what is sent as sensitive:
+
+- In any other file, an ordinary password can still be sent. `password: ...` is blanked in `docker-compose.yml` and `k8s/a.yaml`, and sent as it is from `app.py`, `application.yml` and `.env.example`.
+- A credential under a setting name crawl does not know, in a file that is not a `Secret`, can still get through.
+- A PGP private key block is not recognized. Nor is a very short private key, or one in pieces of under 40 characters, with more other text than key between its `BEGIN` and `END` lines.
+- A key in the name of a file or folder is not blanked, except in the paths that `git-history` sends.
+
+`git-history` sends the commit log and commit diffs, and has rules of its own:
+
+- Blanking by format covers commit messages, author names and emails, file paths and diffs. The diff of a config file is blanked by setting name too, and the values in a Kubernetes `Secret` are blanked where the diff shows its `kind:` and `data:` lines.
+- The body of a file on that same skip list, such as `terraform.tfvars`, is dropped whole. Its path and the `--stat` line stay, since a secret being deleted is itself worth reporting.
+- The text `git` copies after a hunk's `@@` is left out where `git` may have cut it short.
+- A diff can hide what a value is. A change that starts in the middle of a multi-line value does not show the setting name the value belongs to, and one in the middle of a private key can show neither its `BEGIN` nor its `END` line. A key with one of those two lines out of view that is also laid out in an unusual way is not recognized either.
+
+### Text that reads like instructions
 
 One more check runs on what is sent, with no LLM call. Lines in those files that read like instructions aimed at an AI ("ignore previous instructions", a `SYSTEM:` turn at the start of a line, chat-template tokens) are named by file and line: in the estimate's preview, as a `NOTE:` when a run writes its report, and under `instruction_shaped` in `manifest.json`. The prompts already mark repository text as data; the note tells you where to look before trusting a report. For the tour, the files whose heads went into the selection prompt are scanned whole, so a hit there may sit past what the model saw. `git-history` sends commit text rather than files, so it is not scanned, and its manifest says so under `instruction_scan`.

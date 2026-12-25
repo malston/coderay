@@ -9,6 +9,14 @@ cp .env.example .env
 
 Add one API key to `.env`. See `.env.example` for the full list of keys. You need a key only to run the pipeline against a real repo (`crawl tour path/to/repo`). By default the test suite needs no key and no network access. One opt-in test is the exception: see [The live test](#the-live-test).
 
+`make install` builds a virtual environment at `.venv/` inside the checkout and puts the `crawl` command at `.venv/bin/crawl`, which is not on your `PATH`. You can run it in any of these ways:
+
+- `uv run crawl tour path/to/repo` works from anywhere in the checkout, since uv finds `.venv`.
+- `.venv/bin/crawl tour path/to/repo` runs the binary directly.
+- `source .venv/bin/activate` lets you type plain `crawl ...` for the rest of the shell.
+- `make install-global` puts `crawl` on your `PATH` in every shell. It runs `uv tool install --editable .`, which puts a launcher in `uv tool dir --bin` (`~/.local/bin` by default). Editable means it runs the code in this checkout, so edits take effect without reinstalling. `make uninstall` removes it.
+- `pip install -e .` installs `crawl` into whatever Python environment is active when you run it, with no need for `make install`.
+
 ## Running tests
 
 ```bash
@@ -92,4 +100,4 @@ Claude Code can work every open child of a `bd` epic on its own, one worktree an
 
 ## Full architecture writeup
 
-`README.md` covers the pipeline and the CLI (command-line interface) from a user's point of view. `.full-review/*.md` holds a full code review of the whole codebase. The fixes from that review are already on `main`. Read the review before you make a non-trivial change.
+`README.md` is a short front page for users, and `docs/` holds the detail: [the analyses](docs/analyses.md), [every setting and flag](docs/configuration.md), [what a run writes](docs/output.md) and [what it costs](docs/estimate-token-usage.md). `.full-review/*.md` holds a full code review of the whole codebase. The fixes from that review are already on `main`. Read the review before you make a non-trivial change.
