@@ -182,8 +182,8 @@ class SmartCrawl(Node):
     path on top of its capped preview, so the manifest runs a little past the
     character figure the cap was derived from. prep reads both off `shared` so
     a test can drive the crawl at a small size, and nothing on the CLI path
-    writes either key, so a run gets the defaults (coderay-hr9). README.md and
-    docs/estimate-token-usage.md say the same, and tests/test_main.py pins the
+    writes either key, so a run gets the defaults (coderay-hr9).
+    docs/estimate-token-usage.md says the same, and tests/test_main.py pins the
     keys `shared` arrives with.
 
     The manifest budget stays off the command line because the whole manifest

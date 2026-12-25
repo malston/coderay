@@ -615,15 +615,15 @@ def test_the_two_manifest_knobs_are_reachable_only_from_code(tmp_path):
     """SmartCrawl.prep reads preview_budget and target_files off `shared`, with
     a default for each. The test above drives target_files that way and
     tests/test_nodes.py drives preview_budget, but nothing on the CLI path
-    writes either key, so a run gets the defaults. SmartCrawl's docstring,
-    README.md and docs/estimate-token-usage.md all say so (coderay-hr9).
+    writes either key, so a run gets the defaults. SmartCrawl's docstring
+    and docs/estimate-token-usage.md both say so (coderay-hr9).
 
     Pinned as the whole key set rather than as two absent names, because a flag
     only matters if its value reaches `shared`, and every CLI path builds
     `shared` here: a flag named anything at all, or one whose dest is
     preview_budget, shows up as a key (PR #153 review). A new key breaks this
     on purpose. If that is what happened, add it here; if a knob became
-    settable, those three documents say the wrong thing."""
+    settable, those two say the wrong thing."""
     import argparse
     from crawl.analyses import tour
 
