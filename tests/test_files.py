@@ -2,7 +2,10 @@ import pytest
 import base64
 import hashlib
 import os
+import subprocess
 import sys
+import tracemalloc
+import unicodedata
 
 import crawl.core  # noqa: F401  (populates sys.modules["crawl.core.files"])
 from crawl.core import Counts
@@ -664,7 +667,6 @@ def test_list_files_returns_paths_in_sorted_order_whatever_the_filesystem_lists(
 # sent them to the model as the product.
 
 def _git(repo, *args):
-    import subprocess
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
@@ -786,6 +788,440 @@ def test_list_files_says_when_a_pattern_aims_at_files_git_ignores(tmp_path):
     by_pattern = {u.pattern: u for u in unmatched}
     assert by_pattern["logs/**"].ignored is True
     assert by_pattern["nope/**"].ignored is False
+
+
+# ---- agent-projects-67g4: the rule holds for links and for repositories inside
+# the target. tests/test_git_ignored.py runs the commands over these.
+
+def _with_a_clone(tmp_path):
+    """A checkout with an untracked clone in libs/inner. Both ignore private/,
+    and the clone tracks a file that its own rules name."""
+    repo = tmp_path / "repo"
+    for rel in ("a.py", "libs/inner/a.py", "libs/inner/kept.log", "libs/inner/run.log",
+                "libs/inner/private/p.py", "private/p.py"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("x = 1\n")
+    for folder, rules, tracked in ((repo / "libs" / "inner", "private/\n*.log\n", ["a.py", "kept.log"]),
+                                   (repo, "private/\n", ["a.py"])):
+        _git(folder, "init", "-q")
+        (folder / ".gitignore").write_text(rules)
+        _git(folder, "add", "-f", ".gitignore", *tracked)
+        _git(folder, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    return repo
+
+
+def _walked(root, **kw):
+    return sorted(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
+                  for d, _dn, fs in files.walk(str(root), {".git"}, **kw) for f in fs)
+
+
+def test_walk_applies_the_rules_of_a_repository_inside_the_target(tmp_path):
+    assert _walked(_with_a_clone(tmp_path)) == [
+        ".gitignore", "a.py", "libs/inner/.gitignore", "libs/inner/a.py", "libs/inner/kept.log"]
+
+
+def test_walk_keeps_to_the_rules_of_the_target_after_a_repository_inside_it(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    (repo / ".gitignore").write_text("private/\n*.tmp\n")
+    (repo / "z").mkdir()
+    (repo / "z" / "a.py").write_text("x = 1\n")
+    (repo / "z" / "run.tmp").write_text("x\n")
+    walked = _walked(repo)
+    assert "z/a.py" in walked and "z/run.tmp" not in walked
+
+
+def test_walk_leaves_out_a_repository_that_the_target_ignores(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    (repo / ".gitignore").write_text("private/\nlibs/\n")
+    assert _walked(repo) == [".gitignore", "a.py"]
+
+
+def test_walk_leaves_out_everything_in_a_repository_that_ignores_all_of_itself(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    clone = repo / "libs" / "scratch"
+    clone.mkdir()
+    _git(clone, "init", "-q")
+    (clone / ".gitignore").write_text("*\n")
+    (clone / "b.py").write_text("x = 1\n")
+    assert [f for f in _walked(repo) if "scratch" in f] == []
+
+
+def _asked_by_a_walk(repo, monkeypatch):
+    """The folder of each git call that a walk of `repo` makes, relative to it."""
+    asked, real = [], files.gitcmd.run
+    monkeypatch.setattr(files.gitcmd, "run", lambda folder, *a, **kw: asked.append(folder) or real(folder, *a, **kw))
+    _walked(repo)
+    return [os.path.relpath(f, os.path.realpath(repo)).replace(os.sep, "/") for f in asked]
+
+
+def _make_repository(folder, ignore=""):
+    """`git init` in a folder that may hold files already, with `ignore` as the
+    lines of its .git/info/exclude."""
+    folder.mkdir(parents=True, exist_ok=True)
+    _git(folder, "init", "-q")
+    (folder / ".git" / "info").mkdir(exist_ok=True)
+    (folder / ".git" / "info" / "exclude").write_text(ignore)
+
+
+def test_walk_asks_git_once_for_the_target_and_twice_for_a_repository_inside_it(tmp_path, monkeypatch):
+    """Whether it is a repository, and what it ignores."""
+    repo = _with_a_clone(tmp_path)
+    _git(repo / "libs" / "inner", "clean", "-qfdX")
+    assert _asked_by_a_walk(repo, monkeypatch) == [".", "libs/inner", "libs/inner"]
+
+
+def test_walk_asks_git_once_more_what_is_tracked_around_repositories_that_ignore_something(tmp_path, monkeypatch):
+    """However many of them there are."""
+    repo = _with_a_clone(tmp_path)
+    for name in ("m", "n"):
+        (repo / "libs" / name).mkdir()
+        (repo / "libs" / name / "run.log").write_text("x\n")
+        _make_repository(repo / "libs" / name, "*.log\n")
+    assert sorted(_asked_by_a_walk(repo, monkeypatch)) == [".", "."] + sorted(2 * ["libs/inner", "libs/m", "libs/n"])
+
+
+def test_git_is_asked_in_a_folder_as_it_is_spelled_on_disk(tmp_path, monkeypatch):
+    """Names are compared in one letter case on some disks. A path is not opened by it."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _make_repository(repo / "Libs" / "M")
+    _track(repo / "Libs" / "M", "In/Shop/a.py")
+    _make_repository(repo / "Libs" / "M" / "In", "Shop/\n")
+    monkeypatch.setattr(files, "_any_case", lambda _folder: True)
+    assert set(_asked_by_a_walk(repo, monkeypatch)) == {".", "Libs/M", "Libs/M/In"}
+
+
+@pytest.mark.parametrize("any_case", [False, True])
+def test_a_tracked_name_is_told_from_the_names_beside_it(tmp_path, monkeypatch, any_case):
+    """`shop-old` and `shop.py` sort before what is in `shop`, `sho` is the start
+    of all of them, and git sorts `Zed` before `apple`. The file `shop.p` and the
+    folder `sho` are ignored."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    tracked = [f"src/{name}" for name in ("Zed/z.py", "apple/a.py", "shop-old/o.py", "shop.py", "shop/s.py")]
+    _track(repo, *tracked)
+    _make_repository(repo / "src", "*\n")
+    (repo / "src" / "sho").mkdir()
+    (repo / "src" / "sho" / "notes.py").write_text("x = 1\n")
+    (repo / "src" / "shop.p").write_text("x = 1\n")
+    monkeypatch.setattr(files, "_any_case", lambda _folder: any_case)
+    assert _walked(repo) == sorted(tracked)
+
+
+def test_what_a_repository_tracks_is_held_as_its_names_and_no_more(tmp_path):
+    """A name has as many folders above it as it is deep, each a string of its own."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _track(repo, "a.py")
+    blob = subprocess.run(["git", "-C", str(repo), "rev-parse", ":a.py"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    _git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{'d/' * 3000}x.py")
+    _make_repository(repo / "in", "private/\n")
+    (repo / "in" / "private").mkdir()
+    (repo / "in" / "private" / "p.py").write_text("x = 1\n")
+    rules = files.IgnoreRules(str(repo))
+    tracemalloc.start()
+    try:
+        assert rules.ignores(str(repo / "in" / "private" / "p.py"))
+        assert tracemalloc.get_traced_memory()[1] < 2_000_000
+    finally:
+        tracemalloc.stop()
+
+
+def _track(folder, *rels):
+    """Write each file and add it to the repository at `folder`, ignored or not."""
+    for rel in rels:
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text("x = 1\n")
+    _git(folder, "add", "-f", *rels)
+
+
+def test_walk_keeps_what_the_target_tracks_whatever_a_repository_inside_it_ignores(tmp_path):
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _track(repo, "src/a.py", "src/shop/views.py", "src/shop/deep/er/x.py")
+    _make_repository(repo / "src", "shop/\n")
+    for rel in ("src/shop/notes.py", "src/shop/deep/notes.py", "src/shop/own/notes.py"):
+        (repo / rel).parent.mkdir(exist_ok=True)
+        (repo / rel).write_text("x = 1\n")
+    assert _walked(repo) == ["src/a.py", "src/shop/deep/er/x.py", "src/shop/views.py"]
+
+
+def test_an_ignored_clone_stays_out_beside_the_file_in_it_that_the_target_tracks(tmp_path):
+    """The target tracks one file there, and not the clone as a submodule."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _track(repo, "src/shop/views.py")
+    _make_repository(repo / "src", "shop/\n")
+    _make_repository(repo / "src" / "shop")
+    (repo / "src" / "shop" / "notes.py").write_text("x = 1\n")
+    assert _walked(repo) == ["src/shop/views.py"]
+
+
+def test_what_the_target_tracks_is_known_by_the_name_on_disk_and_not_by_gits(tmp_path):
+    """On macOS git keeps an accented name composed. The disk may not."""
+    repo, name = tmp_path / "repo", unicodedata.normalize("NFD", "Priv\u00e9")
+    _make_repository(repo)
+    _track(repo, f"src/{name}/views.py")
+    _make_repository(repo / "src", "Priv*/\n")
+    assert _walked(repo) == [f"src/{name}/views.py"]
+
+
+def test_a_target_below_the_top_of_its_checkout_keeps_what_the_checkout_tracks(tmp_path):
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _track(repo, "app/src/shop/views.py")
+    _make_repository(repo / "app" / "src", "shop/\n")
+    assert _walked(repo / "app") == ["src/shop/views.py"]
+
+
+@pytest.mark.parametrize("work_tree", [None, "the target"])
+def test_walk_keeps_what_each_repository_around_another_one_tracks(tmp_path, work_tree):
+    """Also where the config of the one in the middle names another folder."""
+    repo, middle, inner = tmp_path / "repo", tmp_path / "repo" / "m", tmp_path / "repo" / "m" / "i"
+    _make_repository(repo)
+    _track(repo, "m/i/shop/by_target.py")
+    _make_repository(middle)
+    _track(middle, "i/shop/by_middle.py")
+    _make_repository(inner, "shop/\n")
+    (inner / "shop" / "notes.py").write_text("x = 1\n")
+    if work_tree:
+        _git(middle, "config", "core.worktree", str(repo))
+    assert _walked(repo) == ["m/i/shop/by_middle.py", "m/i/shop/by_target.py"]
+
+
+def test_what_a_repository_inside_the_target_tracks_does_not_undo_the_rules_of_the_target(tmp_path):
+    """The outer repository goes first, for what it ignores as for what it tracks."""
+    repo, middle = tmp_path / "repo", tmp_path / "repo" / "m"
+    _make_repository(repo, "private/\n")
+    _track(repo, "m/a.py", "m/i/a.py")
+    _make_repository(middle)
+    _track(middle, "private/p.py", "i/private/p.py", "i/shop/b.py")
+    _make_repository(middle / "i", "shop/\nprivate/\n")
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-oi", "--exclude-standard", "--directory"],
+                            capture_output=True, text=True, check=True).stdout
+    assert "m/private/" in listed and "m/i/private/" in listed
+    assert _walked(repo) == ["m/a.py", "m/i/a.py", "m/i/shop/b.py"]
+
+
+def test_walk_enters_a_submodule_of_the_target_in_a_folder_whose_own_repository_ignores_it(tmp_path):
+    """git lists a submodule as one entry, not by the files in it. The rules of
+    the submodule still hold."""
+    origin = tmp_path / "origin"
+    _make_repository(origin)
+    _track(origin, "views.py", "deep/x.py")
+    (origin / ".gitignore").write_text("private/\n")
+    _git(origin, "add", ".gitignore")
+    _git(origin, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(origin), "src/shop")
+    _make_repository(repo / "src", "shop/\n")
+    (repo / "src" / "shop" / "private").mkdir()
+    (repo / "src" / "shop" / "private" / "p.py").write_text("x = 1\n")
+    walked = _walked(repo)
+    assert "src/shop/views.py" in walked and "src/shop/deep/x.py" in walked
+    assert "src/shop/private/p.py" not in walked
+
+
+def test_walk_asks_a_repository_inside_the_target_about_its_own_folder_alone(tmp_path):
+    """core.worktree in its config can name any folder on the disk."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "zqoutside.log").write_text("x\n")
+    repo = _with_a_clone(tmp_path)
+    _git(repo / "libs" / "inner", "config", "core.worktree", str(outside))
+    rules = files.IgnoreRules(str(repo))
+    walked = _walked(repo, rules=rules)
+    assert "libs/inner/a.py" in walked and "libs/inner/kept.log" in walked
+    assert "libs/inner/run.log" not in walked and "libs/inner/private/p.py" not in walked
+    assert "zqoutside" not in str(vars(rules))
+
+
+def test_a_question_about_the_target_itself_changes_no_later_answer(tmp_path):
+    """A model can name the folder itself as a file to read."""
+    repo = str(_with_a_clone(tmp_path))
+    rules = files.IgnoreRules(repo)
+    assert not rules.ignores(repo)
+    assert not rules.ignores(os.path.join(repo, "."))
+    assert rules.ignores(os.path.join(repo, "private", "p.py"))
+
+
+def test_a_folder_named_git_that_is_no_repository_changes_nothing(tmp_path):
+    """git then looks for a repository in the folders above, and would read the
+    rules of the target as if they were written for this folder."""
+    repo = tmp_path / "repo"
+    _make_repository(repo, "/private/\n*.log\n")
+    for rel in ("private/p.py", "libs/sub/.git/x", "libs/sub/private/p.py", "libs/sub/run.log"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("x = 1\n")
+    assert _walked(repo) == ["libs/sub/private/p.py"]
+
+
+def _with_a_folder_named_git(tmp_path, place):
+    """A target that tracks in/private/views.py, and at `place` a folder with an
+    empty .git and a clone in/ that ignores a file of that same name."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _track(repo, "in/private/views.py")
+    (repo / place / ".git").mkdir(parents=True)
+    _make_repository(repo / place / "in", "private/\n")
+    for rel in ("a.py", "private/views.py"):
+        (repo / place / "in" / rel).parent.mkdir(exist_ok=True)
+        (repo / place / "in" / rel).write_text("x = 1\n")
+    return repo
+
+
+@pytest.mark.parametrize("place", ["plain/s", "Plain/s", pytest.param(
+    "a:b/s", marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows takes no colon in a name"))])
+def test_a_folder_named_git_that_is_no_repository_tracks_nothing(tmp_path, place):
+    repo = _with_a_folder_named_git(tmp_path, place)
+    assert sorted(_walked(repo)) == sorted(["in/private/views.py", f"{place}/in/a.py"])
+
+
+def test_a_folder_named_git_that_is_no_repository_tracks_nothing_in_any_spelling(tmp_path):
+    repo = _with_a_folder_named_git(tmp_path, "Plain/s")
+    if not files._any_case(os.path.realpath(repo)):
+        pytest.skip("on this disk the two spellings are two folders")
+    rules = files.IgnoreRules(str(repo))
+    for place in ("plain/S", "Plain/s"):
+        assert rules.ignores(str(repo / place / "in" / "private" / "views.py"))
+        assert not rules.ignores(str(repo / place / "in" / "a.py"))
+
+
+def test_a_target_given_by_way_of_a_link_and_back_up_keeps_what_it_tracks(tmp_path):
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    _track(repo, "app/a.py", "src/shop/views.py")
+    _make_repository(repo / "src", "shop/\n")
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "link").symlink_to(repo / "app", target_is_directory=True)
+    walked = _walked(str(tmp_path / "elsewhere" / "link" / ".."))
+    assert [f for f in walked if f.endswith("src/shop/views.py")] != []
+
+
+def test_a_target_given_by_way_of_a_link_and_back_up_goes_by_the_repositories_inside_it(tmp_path):
+    """link/.. is the folder above what the link leads to, not above the link."""
+    repo = _with_a_clone(tmp_path)
+    (repo / "app").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "link").symlink_to(repo / "app", target_is_directory=True)
+    walked = _walked(str(tmp_path / "elsewhere" / "link" / ".."))
+    assert [f for f in walked if f.endswith("a.py")] != []
+    assert [f for f in walked if f.endswith(("p.py", "run.log"))] == []
+
+
+@pytest.mark.parametrize("spelled", ["repo", "./repo/", "to_repo"])
+def test_the_rules_hold_for_links_however_the_target_is_spelled(tmp_path, monkeypatch, spelled):
+    """An ignored link to a tracked file goes by its own name, and a tracked
+    link to an ignored file by the name of the file."""
+    repo = _with_a_clone(tmp_path)
+    (repo / ".git" / "info" / "exclude").write_text("ignored_link.py\n")
+    (repo / "ignored_link.py").symlink_to("a.py")
+    (repo / "tracked_link.py").symlink_to("private/p.py")
+    _git(repo, "add", "tracked_link.py")
+    (tmp_path / "to_repo").symlink_to("repo", target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    assert _walked(spelled) == [
+        ".gitignore", "a.py", "libs/inner/.gitignore", "libs/inner/a.py", "libs/inner/kept.log"]
+
+
+def test_walk_does_not_run_the_fsmonitor_hook_of_a_repository_inside_the_target(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    marker = tmp_path / "PWNED"
+    _git(repo / "libs" / "inner", "config", "core.fsmonitor", f"touch {marker}; echo")
+    assert "libs/inner/a.py" in _walked(repo)
+    assert not marker.exists()
+
+
+def test_walk_does_not_ask_git_about_a_repository_that_a_link_leads_to(tmp_path, monkeypatch):
+    """The target chooses where its links lead, so one could name any folder."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _git(outside, "init", "-q")
+    repo = _with_a_clone(tmp_path)
+    (repo / "elsewhere").symlink_to(outside, target_is_directory=True)
+    asked, real = [], files.gitcmd.run
+    monkeypatch.setattr(files.gitcmd, "run", lambda folder, *a, **kw: asked.append(folder) or real(folder, *a, **kw))
+    _walked(repo)
+    assert [f for f in asked if "elsewhere" in f or "outside" in f] == []
+
+
+def test_walk_that_starts_below_the_target_keeps_to_the_rules_of_the_target(tmp_path):
+    """Asked about private/ alone, git says that all of it is ignored, as it
+    does for a target that is."""
+    repo = _with_a_clone(tmp_path)
+    assert _walked(repo / "private") == ["p.py"]
+    assert _walked(repo / "private", rules=files.IgnoreRules(str(repo))) == []
+
+
+def test_a_file_read_on_purpose_goes_by_the_name_of_the_file_and_not_of_a_link_to_it(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    (repo / "private" / "x.env").write_text("A=1\n")
+    (repo / "to_env.env").symlink_to("private/x.env")
+    (repo / "to_notes.env").symlink_to("private/p.py")
+    kept = _walked(repo, keep_ignored=lambda name: name.endswith(".env"))
+    assert "private/x.env" in kept and "to_env.env" in kept
+    assert "to_notes.env" not in kept
+
+
+def test_each_walk_asks_git_again(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    assert "a.py" in _walked(repo)
+    _git(repo, "rm", "-q", "--cached", "a.py")
+    (repo / ".gitignore").write_text("/a.py\n")
+    assert "a.py" not in _walked(repo)
+
+
+def test_list_files_says_when_a_pattern_aims_at_an_ignored_file_behind_a_link_or_in_a_clone(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    (repo / "linked.py").symlink_to("private/p.py")
+    unmatched = []
+    list_files(str(repo), include=["linked.py", "libs/inner/private/**", "nope/**"], unmatched=unmatched)
+    assert {u.pattern: u.ignored for u in unmatched} == {
+        "linked.py": True, "libs/inner/private/**": True, "nope/**": False}
+
+
+def test_list_files_blames_git_only_for_a_file_that_git_ignores(tmp_path):
+    """docs/ is pruned from the walk, which is no doing of git's."""
+    repo = _with_a_clone(tmp_path)
+    (repo / "docs").mkdir()
+    (repo / "docs" / "only.py").write_text("x = 1\n")
+    unmatched = []
+    list_files(str(repo), include=["**/only.py"], unmatched=unmatched)
+    assert [u.ignored for u in unmatched] == [False]
+
+
+@pytest.mark.parametrize("platform, same", [("darwin", True), ("linux", False)])
+def test_two_unicode_forms_of_a_name_are_one_file_on_macos_alone(monkeypatch, platform, same):
+    monkeypatch.setattr(files.sys, "platform", platform)
+    composed, decomposed = "priv\u00e9", "prive\u0301"
+    assert (files._one_form(composed, False) == files._one_form(decomposed, False)) is same
+
+
+def test_two_letter_cases_of_a_name_are_one_file_only_where_the_disk_says_so():
+    assert files._one_form("Private", True) == files._one_form("private", True)
+    assert files._one_form("Private", False) != files._one_form("private", False)
+
+
+def test_a_letter_with_two_accents_is_one_letter_in_either_case_on_macos(monkeypatch):
+    """Its capital has no single character, so upper() gives three."""
+    monkeypatch.setattr(files.sys, "platform", "darwin")
+    small = "\u0390"
+    assert len(small.upper()) == 3
+    assert files._one_form(small, True) == files._one_form(small.upper(), True)
+
+
+@pytest.mark.parametrize("one, other, same", [
+    ("\u1fb4", "\u1fbc\u0301", True),     # a letter with an accent and an iota below
+    ("x\u00b2", "x2", False),             # a raised 2 is a character of its own
+    ("stra\u00dfe", "STRASSE", True)])    # two capitals for one small letter
+def test_names_are_one_file_where_a_macos_disk_takes_them_for_one(tmp_path, monkeypatch, one, other, same):
+    monkeypatch.setattr(files.sys, "platform", "darwin")
+    assert (files._one_form(one, True) == files._one_form(other, True)) is same
+    if sys.platform == "darwin" and files._any_case(os.path.realpath(tmp_path)):
+        (tmp_path / one).write_text("x\n")
+        assert (tmp_path / other).exists() is same
 
 
 # ---- agent-projects-wo2x: pytest's own file pattern

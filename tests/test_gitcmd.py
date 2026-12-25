@@ -2,6 +2,7 @@
 crawl.core.gitcmd (agent-projects-eae7). The target's own .git/config can name
 commands git runs on read paths, and a call site that builds its own argv
 forgets the overrides that stop them."""
+import os
 import pathlib
 import re
 import subprocess
@@ -29,6 +30,16 @@ def test_run_and_output_carry_the_overrides_and_the_environment(monkeypatch):
             "diff.orderFile=/dev/null", "log.showRoot=true"}
         assert kw["env"]["GIT_NO_LAZY_FETCH"] == "1" and "GIT_DIFF_OPTS" not in kw["env"]
     assert seen[0][1]["capture_output"] is True and seen[1][1]["text"] is True
+
+
+def test_a_call_at_the_top_of_a_repository_keeps_gits_own_check_of_the_folder(tmp_path, monkeypatch):
+    """git makes it while it looks for the repository, and not where --git-dir names one."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert gitcmd.run(str(tmp_path), "ls-files", at_top=True, capture_output=True).returncode == 0
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    assert gitcmd.run(str(tmp_path), "ls-files", at_top=True, capture_output=True).returncode == 128
 
 
 def test_no_module_builds_a_git_command_by_hand():

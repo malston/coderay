@@ -259,13 +259,13 @@ def find_migrations(repo):
     each name, the `.up` file for a pair, so --verbose lists something a reader
     can open and its count still equals the names' (coderay-878.6)."""
     best = None  # (count, reldir, names, paths)
-    for dirpath, _dirnames, filenames in _walk(repo):
+    for dirpath, dirnames, filenames in _walk(repo):
         base = os.path.basename(dirpath)
         if base not in ("migrations", "migrate"):
             continue
         reldir = os.path.relpath(dirpath, repo)
         found = []      # (name, entry)
-        for entry in sorted(os.listdir(dirpath)):
+        for entry in sorted(dirnames + filenames):
             if not TIMESTAMP_RE.match(entry):
                 continue
             # Prisma: subdirs. Rails/Django: files. Strip a file extension for display.
