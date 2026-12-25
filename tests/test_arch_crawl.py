@@ -4,7 +4,7 @@ import json
 import pytest
 
 from crawl.analyses.architecture import arch_crawl as ac
-from crawl.core.redact import REDACTED, redact_config_and_secrets
+from crawl.core.redact import REDACTED, redact_config_and_secrets, redact_secrets
 
 
 def _redact(text):
@@ -2102,3 +2102,146 @@ def test_config_files_counts_only_the_sections_inside_the_budget(tmp_path):
     assert stats["config_files_found"] == 3
     assert stats["config_files"] == 2
     assert stats["config_files_cut"] == 1
+
+
+# --- agent-projects-u035: credentials in the dependency list and the .env names ---
+
+GITHUB = "ghp_" + "Qw7eRt5yUi3o" * 3
+GITHUB_LEFT = "ghp_[REDACTED:github-token]"
+WITH_PASSWORD = "https://bob:" + "hunter2" + "zz@h.example/x"
+WITH_PASSWORD_LEFT = "https://bob:[REDACTED:url-cred]@h.example/x"
+
+
+def _dependency_list(tmp_path, files):
+    """The lines of the bundle's dependency section, and what was blanked."""
+    bundle, stats = ac.build_bundle(_repo(tmp_path, files))
+    assert GITHUB not in bundle and "hunter2" not in bundle
+    listed = bundle.partition("===== DEPENDENCY MANIFESTS (name @ version) =====\n")[2]
+    return listed.splitlines(), stats["redactions"].describe()
+
+
+PYTHON_SPECS = [f"{GITHUB}>=1", f"a=={GITHUB}", f"b[x] @ git+{WITH_PASSWORD}"]
+PYTHON_LIST = [f"a @ =={GITHUB_LEFT}", f"b @ @ git+{WITH_PASSWORD_LEFT}", f"{GITHUB_LEFT} @ >=1"]
+
+
+@pytest.mark.parametrize("name,text,listed,counted", [
+    ("package.json", json.dumps({"dependencies": {GITHUB: "1", "a": GITHUB, "b": f"git+{WITH_PASSWORD}"}}),
+     [f"a @ {GITHUB_LEFT}", f"b @ git+{WITH_PASSWORD_LEFT}", f"{GITHUB_LEFT} @ 1"], "2 github-token, 1 url-cred"),
+    ("go.mod", f"module m\n\nrequire h.example/a {GITHUB}\nrequire (\n\th.example/{GITHUB} v1\n)\n",
+     [f"h.example/a @ {GITHUB_LEFT}", f"h.example/{GITHUB_LEFT} @ v1"], "2 github-token"),
+    ("pyproject.toml", f"[project]\ndependencies = {json.dumps(PYTHON_SPECS)}\n",
+     PYTHON_LIST, "2 github-token, 1 url-cred"),
+    ("requirements.txt", "\n".join(PYTHON_SPECS) + "\n", PYTHON_LIST, "2 github-token, 1 url-cred"),
+], ids=["package.json", "go.mod", "pyproject.toml", "requirements.txt"])
+def test_a_credential_in_a_dependency_is_blanked_and_counted(tmp_path, name, text, listed, counted):
+    assert _dependency_list(tmp_path, {name: text}) == (listed, counted)
+
+
+@pytest.mark.parametrize("package,listed,counted", [
+    ({"devDependencies": {"a": GITHUB}}, [f"a @ {GITHUB_LEFT}"], "1 github-token"),
+    ({"dependencies": {"a": {"url": WITH_PASSWORD}}}, [f"a @ {{'url': '{WITH_PASSWORD_LEFT}'}}"], "1 url-cred"),
+    ({"dependencies": {"a": f"npm:b\n{GITHUB}"}}, ["a @ npm:b", GITHUB_LEFT], "1 github-token"),
+], ids=["a development dependency", "a version that is an object", "a version with a line break"])
+def test_a_credential_in_an_unusual_package_json_is_blanked(tmp_path, package, listed, counted):
+    assert _dependency_list(tmp_path, {"package.json": json.dumps(package)}) == (listed, counted)
+
+
+def test_a_package_json_on_one_line_is_parsed_before_it_is_redacted(tmp_path):
+    """In the text of the file, the port and what follows it up to the `@` of
+    the next name have the shape of a URL's password."""
+    text = json.dumps({"dependencies": {"a": "http://localhost:4873", "@h/b": "1"}}, separators=(",", ":"))
+    assert redact_secrets(text)[1].describe() == "1 url-cred"
+    assert _dependency_list(tmp_path, {"package.json": text}) == (["@h/b @ 1", "a @ http://localhost:4873"], "")
+
+
+def test_a_credential_in_an_optional_python_dependency_is_blanked(tmp_path):
+    specs = json.dumps([f"a=={GITHUB}", f"b[x] @ {WITH_PASSWORD}"])
+    assert _dependency_list(tmp_path, {
+        "pyproject.toml": f"[project]\nname = \"x\"\n[project.optional-dependencies]\ndev = {specs}\n",
+    }) == ([f"a @ =={GITHUB_LEFT}", f"b @ @ {WITH_PASSWORD_LEFT}"], "1 github-token, 1 url-cred")
+
+
+def test_dependencies_with_nothing_to_blank_stay_as_they_are(tmp_path):
+    """A name or a version that only speaks of a credential is none."""
+    versions = {
+        "git-https": "git+https://github.com/x/y.git#v1.2.3", "git-ssh": "git+ssh://git@github.com/x/y.git",
+        "local": "workspace:*", "password-validator": "^5.3.0", "secret-token": "1.0.0",
+        "two-lines": "npm:b\ntoken: 1",
+    }
+    listed, counted = _dependency_list(tmp_path, {
+        "package.json": json.dumps({"dependencies": versions}),
+        "requirements.txt": "api-key==2.0\npasslib[bcrypt]>=1.7\n",
+    })
+    versions |= {"api-key": "==2.0", "passlib": ">=1.7"}
+    assert "\n".join(listed) == "\n".join(f"{name} @ {versions[name]}" for name in sorted(versions))
+    assert counted == ""
+
+
+def test_a_key_in_the_dependency_list_is_blanked_before_the_budget_cuts_the_bundle(tmp_path):
+    repo = _repo(tmp_path, {"requirements.txt": f"a=={GITHUB}\n"})
+    end = len(ac.build_bundle(repo)[0])
+    for limit in range(end - len(GITHUB_LEFT), end):
+        assert "Qw7" not in ac.build_bundle(repo, max_chars=limit)[0]
+
+
+def test_a_dependency_two_manifests_declare_is_counted_once(tmp_path):
+    package = json.dumps({"dependencies": {"a": GITHUB}})
+    assert _dependency_list(tmp_path, {"package.json": package, "web/package.json": package}) == (
+        [f"a @ {GITHUB_LEFT}"], "1 github-token")
+
+
+LONG_MANIFESTS = pytest.mark.parametrize("name,head,comment,line", [
+    ("requirements.txt", "a==1\n", "#", "b=={}"),
+    ("go.mod", "module m\nrequire h.example/a v1\n", "//", "require h.example/b {}"),
+], ids=["requirements.txt", "go.mod"])
+
+
+def _long(head, comment, line, inside):
+    """A manifest whose read limit falls after `inside` characters of `line`."""
+    padding = ac.MANIFEST_READ_LIMIT - len(head) - inside - 1
+    return head + comment.ljust(padding, "x") + "\n" + line + "\n"
+
+
+@LONG_MANIFESTS
+@pytest.mark.parametrize("left", [1, 8, 19, 20, 30, 36])
+def test_no_part_of_a_key_across_the_read_limit_reaches_the_bundle(tmp_path, name, head, comment, line, left):
+    """The line is left out whole, so nothing in it is counted. `left` characters
+    of the key are past the limit."""
+    line = line.format(GITHUB)
+    bundle, stats = ac.build_bundle(_repo(tmp_path, {name: _long(head, comment, line, len(line) - left)}))
+    assert "ghp" not in bundle and "Qw7" not in bundle
+    assert stats["deps"] == 1 and stats["redactions"].total() == 0
+    assert sum(problems["truncated"] for problems in stats["manifest_problems"].values()) == 1
+
+
+@LONG_MANIFESTS
+def test_a_long_manifest_is_cut_at_the_read_limit_unless_a_credential_stands_there(
+        tmp_path, name, head, comment, line):
+    """A credential on another line does not move the cut."""
+    kind = ac._classify(name)
+    head += line.replace("b", "c").format(GITHUB) + "\n"
+    line = line.format("1.22.333")
+    for inside in range(len(line) + 1):
+        text = _long(head, comment, line, inside)
+        repo = _repo(tmp_path, {name: text})
+        assert ac._read_manifest(os.path.join(repo, name), repo, kind) == (
+            ac.MANIFEST_KINDS[kind]["parser"](text[:ac.MANIFEST_READ_LIMIT]), False, False, True)
+
+
+ENV_NAME = "AKIA" + "Q7RZT4WNB2XK9LMD"
+ENV_NAME_LEFT = "AKIA[REDACTED:aws-key]"
+
+
+def test_a_key_as_the_name_of_an_env_variable_is_blanked_and_ordinary_names_stay(tmp_path):
+    repo = _repo(tmp_path, {".env": f"STRIPE_KEY=a\n{ENV_NAME}=Zebra7zz\nexport DB_PASSWORD=b\n"})
+    bundle, stats = ac.build_bundle(repo)
+    assert bundle.endswith("===== ENVIRONMENT VARIABLE NAMES (values omitted) =====\n"
+                           f"{ENV_NAME_LEFT}\nDB_PASSWORD\nSTRIPE_KEY\n")
+    assert "Zebra7zz" not in bundle
+    assert stats["redactions"].describe() == "1 aws-key" and stats["env_vars"] == 3
+
+
+def test_a_blanked_env_name_is_measured_as_it_is_sent(tmp_path):
+    repo = _repo(tmp_path, {".env": f"{ENV_NAME}=x\n"})
+    end = len(ac.build_bundle(repo)[0])
+    assert [ac.build_bundle(repo, max_chars=limit)[1]["env_vars"] for limit in (end - 1, end)] == [0, 1]

@@ -757,6 +757,13 @@ def test_the_name_of_a_pair_still_counts_when_its_row_goes_with_a_value(tmp_path
     assert gl.redact_diff(_raw(repo))[1].describe() == "2 config"
 
 
+def test_the_name_of_a_pair_above_the_hunk_still_counts_below_a_list_with_a_value_line(tmp_path):
+    text = ("env:\n- name: DB_PASSWORD\n  a: 1\n  b: 1\n  c: 1\n"
+            "  tokens:\n  - {}\n  - value: x\n  value: @\n  image: x\n")
+    assert _filled_hunk(_init(tmp_path), text.format("a"), text.format("b")) == [
+        "   b: 1", "   c: 1", "   tokens: [REDACTED]", "   value: [REDACTED]", "   image: x"]
+
+
 @pytest.mark.parametrize("old,new,below,left", [
     ("tokens:", "hosts:", "- @\n- %\nimage: x\n", ["-tokens: *", "+hosts:", " image: x"]),
     ("hosts:", "tokens:", "- @\n- %\nimage: x\n", ["-hosts:", "+tokens: *", " image: x"]),
