@@ -17,11 +17,13 @@ and reports what it found, what reached the bundle, and what the budget cut.
 `read_files` resolves an LLM-picked list of source paths for the sequence view.
 Nothing here calls an LLM.
 """
+import contextlib
 import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, IgnoreRules, is_test_file, readable, redact_for_path, walk)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, GitCannotAnswer, IgnoreRules, is_test_file, readable,
+    redact_for_path, walk)
 from crawl.core.gosrc import without_comments
 
 SKIP_DIRS = DEFAULT_SKIP_DIR | {'.storybook'}
@@ -270,6 +272,14 @@ def _ends_at_segment(path, key):
     return path == key or path.endswith("/" + key)
 
 
+def _ignored(rules, full):
+    """True if git ignores `full`, or cannot say whether it does."""
+    try:
+        return rules.ignores(full)
+    except GitCannotAnswer:
+        return True
+
+
 def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
     """Read an LLM-picked list of source paths for the sequence-diagram view.
 
@@ -286,28 +296,35 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
 
     Returns (text, resolved, skipped). `skipped` is every named path that was
     not read, in the order named, whatever the reason: not found, empty,
-    past `max_files`, over `max_chars`, ignored by git, or refused. The card
-    that reports the diagram's provenance needs that list, and only this
-    function knows why a path was left out (coderay-5wu.1)."""
+    past `max_files`, over `max_chars`, ignored by git, or refused. A path that
+    git cannot answer for counts as not read too, where the crawl would stop: the
+    model calls before this one are paid for. The card that reports the diagram's
+    provenance needs that list, and only this function knows why a path was left
+    out (coderay-5wu.1)."""
     index = None
-    rules = IgnoreRules(repo)
+    named = [raw.strip().strip("`").lstrip("/") for raw in paths]
+    try:
+        rules = IgnoreRules(repo)
+    except GitCannotAnswer:
+        return "", [], named
     resolved, skipped, parts, total = [], [], [], 0
     budget_spent = False
-    for n, raw in enumerate(paths):
-        rel = raw.strip().strip("`").lstrip("/")
+    for n, rel in enumerate(named):
         if n >= max_files or budget_spent:
             skipped.append(rel)
             continue
         full = os.path.join(repo, rel)
-        if os.path.isfile(full) and (rules.ignores(full) or not _within(repo, full)):
+        if os.path.isfile(full) and (_ignored(rules, full) or not _within(repo, full)):
             skipped.append(rel)
             continue
         if not os.path.isfile(full):
             if index is None:
                 index = []
-                for dp, _dn, fn in _walk(repo, rules):
-                    for f in fn:
-                        index.append(os.path.relpath(os.path.join(dp, f), repo))
+                # Stops short where git cannot answer: what is listed by then it has judged.
+                with contextlib.suppress(GitCannotAnswer):
+                    for dp, _dn, fn in _walk(repo, rules):
+                        for f in fn:
+                            index.append(os.path.relpath(os.path.join(dp, f), repo))
             key = rel.replace(os.sep, "/")
             match = next((r for r in index if _ends_at_segment(r.replace(os.sep, "/"), key)), None)
             if not match or not _within(repo, os.path.join(repo, match)):

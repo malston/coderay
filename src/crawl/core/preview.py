@@ -60,6 +60,13 @@ class Preview(TypedDict):
     dropped: NotRequired[List[str]]
 
 
+class LaidOut(str):
+    """A note that keeps its own line breaks. A line in it that starts with
+    spaces is a command, printed whole so that it can be copied. For text that
+    crawl wrote: the breaks in any other note are collapsed, so a name from the
+    repository cannot start a line of its own."""
+
+
 ABORT_PREFIX = "A real run stops here: "
 
 
@@ -107,7 +114,7 @@ def format_preview(name: str, repo_path: str, result: Preview, verbose: bool = F
     to every string it guards.
     """
     width = max((len(label) for label in result["counts"]), default=0)
-    lines = [f"{name}: {repo_path}", ""]
+    lines = [f"{name}: {repo_path}"] + [""] * bool(result["counts"])
     lines += [f"  {_titled(label):<{width}}  {count:,}"
               for label, count in result["counts"].items()]
     if verbose:
@@ -116,9 +123,23 @@ def format_preview(name: str, repo_path: str, result: Preview, verbose: bool = F
             lines += ["", f"  {_titled(label)} ({count})"]
             lines += [f"    {printable(rel, PATH_LIMIT)}" for rel in paths]
     for note in result["notes"]:
-        lines += ["", *textwrap.wrap(note, width=76, initial_indent="  NOTE: ",
-                                     subsequent_indent="        ")]
+        lines += ["", *(_laid_out(note) if isinstance(note, LaidOut) else _wrapped(note))]
     return "\n".join(lines)
+
+
+def _wrapped(text, first="  NOTE: ", **options):
+    return textwrap.wrap(text, width=76, initial_indent=first, subsequent_indent="        ", **options)
+
+
+def _laid_out(note):
+    lines = []
+    for line in note.split("\n"):
+        if line.startswith(" "):
+            lines.append(f"        {line}")
+        else:
+            lines += _wrapped(line, "        " if lines else "  NOTE: ",
+                              break_long_words=False, break_on_hyphens=False) or [""]
+    return lines
 
 
 def _titled(label: str) -> str:

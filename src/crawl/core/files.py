@@ -27,6 +27,7 @@ to empty (no path filtering). Patterns follow the same rules as `.gitignore`.
 import bisect
 import contextlib
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -297,48 +298,163 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths, ignored_pat
 
 GIT_IGNORE_TIMEOUT = 30
 
+_RESOLVE = ("rev-parse", "--resolve-git-dir", ".git")
+_NO = 128       # git's exit status when it says no, and not one of a git that broke off
 
-def _ls_files(folder, *args, inside_target):
-    """The entries `git ls-files -z` lists in `folder`: '/'-separated paths
-    relative to it. Nothing where git does not answer. `inside_target` says that
-    `folder` is a repository inside the target, whose answer is held to it."""
+
+class GitCannotAnswer(SystemExit):
+    """git cannot list what a checkout ignores, so the run stops before the
+    first model call. The message says why and what to do, in crawl's own words:
+    git's can quote the repository's .git/config."""
+
+
+def checkout_above(folder):
+    """The nearest folder that holds a .git, `folder` itself or one above it, or
+    None. Like git, this does not look past the edge of a disk."""
+    here = os.path.realpath(folder)
+    if not os.path.isdir(here):
+        return None
+    disk = os.stat(here).st_dev
+    while not os.path.lexists(os.path.join(here, ".git")):
+        up = os.path.dirname(here)
+        if up == here or os.stat(up).st_dev != disk:
+            return None
+        here = up
+    return here
+
+
+def _ask_git(folder, *args, at_top=False):
+    """What git answers in `folder`, or the exception that came in place of an answer."""
     try:
         # Through gitcmd: `ls-files --others` runs the repository's own
         # core.fsmonitor while it lists untracked files (PR 200 review).
-        listed = gitcmd.run(folder, "ls-files", "-z", *args, at_top=inside_target,
-                            capture_output=True, timeout=GIT_IGNORE_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if listed.returncode != 0:
-        return []
-    return [os.fsdecode(e) for e in listed.stdout.split(b"\0") if e]
+        return gitcmd.run(folder, *args, at_top=at_top, capture_output=True, timeout=GIT_IGNORE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as failed:
+        return failed
+
+
+def _status(answer):
+    """The exit status of an answer from _ask_git, or None where there is none."""
+    return getattr(answer, "returncode", None)
+
+
+def _leads_nowhere(dot_git):
+    """True if `dot_git` is a link, or a file with a `gitdir:` line, that points
+    to nothing."""
+    if not os.path.isfile(dot_git):
+        return not os.path.exists(dot_git)
+    try:
+        with open(dot_git, encoding="utf-8", errors="surrogateescape") as f:
+            key, _, path = f.read(8192).partition(":")
+    except OSError:
+        return False
+    return key == "gitdir" and not os.path.exists(os.path.join(os.path.dirname(dot_git), path.strip()))
+
+
+def _shown(folder):
+    """The name of `folder` for a message, which can differ from the real one."""
+    from crawl.core.text import printable       # that module imports this one
+    return printable(os.fsencode(folder).decode("utf-8", "replace"), len(folder))
+
+
+def _is_bare(top):
+    """True if git takes the repository of `top` for one without files of its own."""
+    answer = _ask_git(top, "rev-parse", "--is-bare-repository")
+    return _status(answer) == 0 and answer.stdout.strip() == b"true"
+
+
+def _cannot_answer(top, answer, asked=None):
+    """The GitCannotAnswer for the checkout at `top`, where git gave `answer`
+    when it was asked in `asked`, a folder below `top`, or in `top` itself."""
+    asked = asked or top
+    shown, shown_asked = _shown(top), _shown(asked)
+    no_command = ("holds a character that would make a command given here act on another "
+                  "folder, so rename that part of it and run crawl again.")
+    copy = ("To crawl without git, use a copy without the .git. "
+            "The files that git ignores are then read too.")
+    if isinstance(answer, FileNotFoundError):
+        why = f"git is not installed. Install git. {copy}"
+    elif isinstance(answer, OSError):
+        why = f"git cannot be started. Check the git on your PATH. {copy}"
+    elif isinstance(answer, subprocess.TimeoutExpired):
+        why = (f"git took longer than {GIT_IGNORE_TIMEOUT} seconds. Try again, since a second time is "
+               "often faster, or crawl a folder inside it.")
+    elif _leads_nowhere(os.path.join(top, ".git")):
+        why = ("its .git points to a repository that is not there, as in a linked worktree or a submodule "
+               "without its main checkout. Run crawl where the main checkout is too, or mount both at "
+               f"the same paths. {copy}")
+    elif _status(_ask_git(top, *_RESOLVE)) == _NO:
+        why = f"the .git there is not one that git can use. {copy}"
+    elif (_status(_ask_git(top, "rev-parse", "--git-dir")) != 0
+          # Only to learn why git failed. The call that lists files never gets this.
+          and _status(_ask_git(top, "-c", "safe.directory=*", "rev-parse", "--git-dir")) == 0):
+        why = ("another user owns the folder, so git refuses to read it. Trusting the folder also lets "
+               "settings in its .git run programs. ")
+        # git takes a path that ends in /* for every folder there.
+        if shown == top and os.path.basename(top) != "*":
+            why += ("If you trust it, run this as the user who runs crawl:\n\n"
+                    f"    git config --global --add safe.directory {shlex.quote(top)}\n\n{copy}")
+        else:
+            why += f"The path {no_command} {copy}"
+    elif _is_bare(top):
+        why = ("git has the repository there as a bare one, which has no files of its own. If it has "
+               f"worktrees, run crawl on one of them. {copy}")
+    elif shown_asked == asked:
+        # Guarded as in gitcmd, and against a pager, which git starts on a
+        # terminal: the config of this repository can name a program for each.
+        # As in gitcmd too, no variable may name another repository.
+        named = "".join(f"-u {name} " for name in gitcmd._REPOSITORY_VARIABLES if name in os.environ)
+        why = ("git cannot read the repository there. This shows why:\n\n"
+               f"    {named and f'env {named}'}GIT_NO_LAZY_FETCH=1 git --no-pager -c core.fsmonitor= -C {shlex.quote(asked)} "
+               f"ls-files --others --ignored --exclude-standard --directory\n\n{copy}")
+    else:
+        path = "The path" if asked == top else f"The path {shown_asked}"
+        why = f"git cannot read the repository there. {path} {no_command} {copy}"
+    return GitCannotAnswer(f"crawl cannot tell which files git ignores in {shown}: {why}")
+
+
+def _ls_files(folder, *args, inside_target):
+    """The entries `git ls-files -z` lists in `folder`: '/'-separated paths
+    relative to it. None where git has nothing to say about the folder: outside
+    a checkout, and below a folder that git ignores, where `ls-files` can fail.
+    Raises GitCannotAnswer for any other failure. `inside_target` says that
+    `folder` is a repository inside the target, whose answer is held to it."""
+    answer = _ask_git(folder, "ls-files", "-z", *args, at_top=inside_target)
+    if _status(answer) == 0:
+        return [os.fsdecode(e) for e in answer.stdout.split(b"\0") if e]
+    top = folder if inside_target else checkout_above(folder)
+    if top is None:
+        return None
+    if (not inside_target and _status(answer) is not None
+            and _status(_ask_git(folder, "check-ignore", "-q", os.path.realpath(folder))) == 0):
+        return None
+    raise _cannot_answer(top, answer, None if inside_target else os.path.realpath(folder))
 
 
 def _is_repository(folder):
     """True if git takes the .git in `folder` for a repository. Where it does
     not, git asked in `folder` answers for the repository above it. This looks
     at the .git alone; the checks git makes before it reads a repository are
-    left to `ls-files`."""
-    try:
-        return gitcmd.run(folder, "rev-parse", "--resolve-git-dir", ".git",
-                          capture_output=True, timeout=GIT_IGNORE_TIMEOUT).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    left to `ls-files`. Raises GitCannotAnswer where git gives no answer."""
+    answer = _ask_git(folder, *_RESOLVE)
+    if _status(answer) not in (0, _NO):
+        raise _cannot_answer(folder, answer)
+    return _status(answer) == 0
 
 
 def _ls_ignored(folder, *, inside_target):
     """What git ignores in `folder`, a folder whose every file is ignored
     standing for all of them, with a trailing slash.
 
-    Nothing where git's ignore rules do not hold: outside a git checkout,
-    without a git binary, and when git ignores all of `folder`, since a tarball
-    unpacked into some other checkout's ignored tmp/ would otherwise lose every
-    file. git says so with a `./` entry, or by refusing to list from below an
-    ignored directory. A tracked file is never listed, whatever .gitignore says,
-    because git does not ignore what it already tracks."""
+    None where git's ignore rules do not hold: outside a git checkout, and when
+    git ignores all of `folder`, since a tarball unpacked into some other
+    checkout's ignored tmp/ would otherwise lose every file. git says so with a
+    `./` entry, or by refusing to list from below an ignored directory. A
+    tracked file is never listed, whatever .gitignore says, because git does not
+    ignore what it already tracks."""
     entries = _ls_files(folder, "--others", "--ignored", "--exclude-standard", "--directory",
                         inside_target=inside_target)
-    return [] if "./" in entries else entries
+    return None if entries is None or "./" in entries else entries
 
 
 def _one_form(name, any_case):
@@ -374,17 +490,30 @@ class IgnoreRules:
     nothing about. What an outer repository tracks stays, whatever the rules of
     one inside it say.
 
-    git is asked once for the target, and for each folder inside it that holds
-    a .git whether that is a repository and, if so, what it ignores. A
+    git is asked, for the target and for each folder inside it that holds a
+    .git, whether that is a repository and, if so, what it ignores. A
     repository that holds one whose rules name something is asked once more. An
-    object holds its answers, so make one per crawl and keep none beyond it."""
+    object holds its answers, so make one per crawl and keep none beyond it.
+
+    Raises GitCannotAnswer, when it is made or when it is asked, where the
+    target or a folder inside it is a checkout and git cannot answer for it."""
 
     def __init__(self, target):
         self._target, self._real_target = os.path.abspath(target), os.path.realpath(target)
         self._any_case = _any_case(self._real_target)
+        top = checkout_above(target)
+        if top is None and os.environ.get("GIT_DIR"):
+            raise GitCannotAnswer(
+                "GIT_DIR is set in the environment, and crawl does not use it. There is no .git in "
+                f"{_shown(self._real_target)} or in a folder above it. "
+                "Unset GIT_DIR, or run crawl on a checkout with a .git.")
+        if top is not None and not _is_repository(top):
+            raise _cannot_answer(top, None)     # git would answer for a repository above it
+        listed = _ls_ignored(target, inside_target=False)
+        self._holds = listed is not None        # whether git's rules hold for the target
         # Each repository by its path below the target, which is '' itself, in
         # the form names are compared in. _folders has the path as spelled.
-        self._ignored = {"": {self._key(e) for e in _ls_ignored(target, inside_target=False)}}
+        self._ignored = {"": {self._key(e) for e in listed or ()}}
         self._folders = {"": self._real_target}
         self._tracked = {}
         self._links = {}            # path below the target -> whether it is a link
@@ -423,7 +552,7 @@ class IgnoreRules:
             if any(not self._tracked_by(around[:n], key) for n in ignoring):
                 return True
             if key not in self._links:
-                self._links[key] = self._look_at(here)
+                self._links[key] = self._look_at(here, around)
             if self._links[key]:
                 return False        # what lies past a link is asked by the path it resolves to
             if key in self._ignored:
@@ -432,23 +561,39 @@ class IgnoreRules:
                 around.append(key)
         return False
 
-    def _look_at(self, here):
-        """Ask git about a repository at `here`. Returns whether `here` is a link."""
+    def _look_at(self, here, around):
+        """Ask git about a repository at `here`, a folder inside the repositories
+        `around`. Returns whether `here` is a link."""
         full = os.path.join(self._real_target, here)
         if os.path.islink(full):
             return True
-        if os.path.lexists(os.path.join(full, ".git")) and _is_repository(full):
-            self._folders[self._key(here)] = full
-            self._ignored[self._key(here)] = {
-                self._key(f"{here}/{e}") for e in _ls_ignored(full, inside_target=True)}
+        if os.path.lexists(os.path.join(full, ".git")):
+            if _is_repository(full):
+                self._folders[self._key(here)] = full
+                self._ignored[self._key(here)] = {
+                    self._key(f"{here}/{e}") for e in _ls_ignored(full, inside_target=True) or ()}
+            elif not self._judged_from_around(full, self._key(here), around):
+                raise _cannot_answer(full, None)
         return False
+
+    def _judged_from_around(self, full, key, around):
+        """True if the repository right around the folder `full`, whose .git is no
+        repository, has said which files in it are ignored. It has when its own
+        rules hold and git went into the folder, which git does not do for a
+        submodule or for a .git file that it may not read. A .git folder that
+        may not be read can be that of a repository with rules of its own."""
+        dot_git = os.path.join(full, ".git")
+        reads = os.R_OK | os.X_OK if os.path.isdir(dot_git) else os.R_OK
+        return ((self._holds or len(around) > 1)
+                and not self._tracked_by(around[-1:], key, itself=True)
+                and (os.access(dot_git, reads) or not os.path.exists(dot_git)))
 
     def _tracked_by(self, repos, key, itself=False):
         """True if one of `repos` tracks `key` or, unless `itself`, a file below it."""
         for repo in repos:
             if repo not in self._tracked:
                 self._tracked[repo] = sorted(self._key(f"{repo}/{e}" if repo else e) for e in _ls_files(
-                    self._folders[repo], inside_target=bool(repo)))
+                    self._folders[repo], inside_target=bool(repo)) or ())
             entries = self._tracked[repo]
             if (_first_from(entries, key) == key
                     or not itself and _first_from(entries, f"{key}/").startswith(f"{key}/")):
@@ -473,7 +618,7 @@ def walk(root, skip_dirs, *, keep_ignored=None, rules=None):
     reads as a target that is. `keep_ignored(name)` keeps an ignored file a
     caller reads on purpose. Such a caller's walk enters ignored directories to
     find them, since git names a directory whose files are all ignored and not
-    the files inside it (PR review)."""
+    the files inside it (PR review). Raises GitCannotAnswer, as IgnoreRules does."""
     rules = rules or IgnoreRules(root)
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs
@@ -575,10 +720,14 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
 
         def ignored_paths():
             if not listed:
-                everything = (os.path.join(d, f) for d, _dn, names
-                              in walk(root, {'.git'}, keep_ignored=lambda _name: True, rules=rules)
-                              for f in names)
-                listed.append([os.path.relpath(p, root) for p in everything if rules.ignores(p)])
+                found = []
+                listed.append(found)
+                # This enters folders that the crawl skips, and only words a
+                # warning, so a repository there that git cannot read stops nothing.
+                with contextlib.suppress(GitCannotAnswer):
+                    for d, _dn, names in walk(root, {'.git'}, keep_ignored=lambda _name: True, rules=rules):
+                        paths = (os.path.join(d, f) for f in names)
+                        found.extend(os.path.relpath(p, root) for p in paths if rules.ignores(p))
             return listed[0]
 
         unmatched.extend(_unmatched('--include', include, offered, skip, filtered, ignored_paths))

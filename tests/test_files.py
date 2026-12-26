@@ -2,6 +2,8 @@ import pytest
 import base64
 import hashlib
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tracemalloc
@@ -863,11 +865,11 @@ def _make_repository(folder, ignore=""):
     (folder / ".git" / "info" / "exclude").write_text(ignore)
 
 
-def test_walk_asks_git_once_for_the_target_and_twice_for_a_repository_inside_it(tmp_path, monkeypatch):
+def test_walk_asks_git_twice_for_the_target_and_for_a_repository_inside_it(tmp_path, monkeypatch):
     """Whether it is a repository, and what it ignores."""
     repo = _with_a_clone(tmp_path)
     _git(repo / "libs" / "inner", "clean", "-qfdX")
-    assert _asked_by_a_walk(repo, monkeypatch) == [".", "libs/inner", "libs/inner"]
+    assert _asked_by_a_walk(repo, monkeypatch) == [".", ".", "libs/inner", "libs/inner"]
 
 
 def test_walk_asks_git_once_more_what_is_tracked_around_repositories_that_ignore_something(tmp_path, monkeypatch):
@@ -877,7 +879,7 @@ def test_walk_asks_git_once_more_what_is_tracked_around_repositories_that_ignore
         (repo / "libs" / name).mkdir()
         (repo / "libs" / name / "run.log").write_text("x\n")
         _make_repository(repo / "libs" / name, "*.log\n")
-    assert sorted(_asked_by_a_walk(repo, monkeypatch)) == [".", "."] + sorted(2 * ["libs/inner", "libs/m", "libs/n"])
+    assert sorted(_asked_by_a_walk(repo, monkeypatch)) == [".", ".", "."] + sorted(2 * ["libs/inner", "libs/m", "libs/n"])
 
 
 def test_git_is_asked_in_a_folder_as_it_is_spelled_on_disk(tmp_path, monkeypatch):
@@ -1242,3 +1244,192 @@ def test_backend_no_longer_files_a_co_located_pytest_module_as_a_handler():
     from crawl.analyses.backend.backend_crawl import classify
     assert classify("shop/views.py") == "handler"
     assert classify("shop/test_views.py") is None
+
+
+# ---- agent-projects-rc1j: a checkout that git cannot answer for.
+# tests/test_git_cannot_answer.py runs the commands over these.
+
+def _why(target):
+    """The message of the stop that a walk of `target` ends in."""
+    with pytest.raises(files.GitCannotAnswer) as stop:
+        _walked(target)
+    return str(stop.value)
+
+
+def _git_that(tmp_path, monkeypatch, when, does):
+    """Put a git on the PATH that `does` something else where its arguments match
+    the shell pattern `when`."""
+    (tmp_path / "bin").mkdir()
+    script = tmp_path / "bin" / "git"
+    script.write_text(f'#!/bin/sh\ncase "$*" in {when}) {does};; esac\n'
+                      f"exec {shlex.quote(shutil.which('git'))} \"$@\"\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_checkout_above_is_the_nearest_folder_with_a_git(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    (repo / "deep" / "er").mkdir(parents=True)
+    (repo / "libs" / "tree").mkdir()
+    (repo / "libs" / "tree" / ".git").write_text("gitdir: elsewhere\n")
+    assert files.checkout_above(str(repo / "deep" / "er")) == os.path.realpath(repo)
+    assert files.checkout_above(str(repo / "libs" / "inner" / "private")) == os.path.realpath(repo / "libs" / "inner")
+    assert files.checkout_above(str(repo / "libs" / "tree")) == os.path.realpath(repo / "libs" / "tree")
+    assert files.checkout_above(str(tmp_path)) is None
+
+
+def test_a_folder_on_another_disk_than_the_git_above_it_is_no_checkout(tmp_path, monkeypatch):
+    """git does not look past the edge of a disk either."""
+    repo = _with_a_clone(tmp_path)
+    (repo / ".git" / "index").write_bytes(b"garbage")
+    mounted, real = os.path.realpath(repo / "private"), os.stat
+    assert files.checkout_above(mounted) == os.path.realpath(repo)
+
+    def stat(path, *args, **kw):
+        found = real(path, *args, **kw)
+        if path == mounted:
+            return os.stat_result([*found[:2], found.st_dev + 1, *found[3:]])
+        return found
+    monkeypatch.setattr(os, "stat", stat)
+    assert files.checkout_above(mounted) is None
+    assert _walked(mounted) == ["p.py"]
+
+
+def test_no_checkout_is_told_from_one_that_git_cannot_answer_for(tmp_path, monkeypatch):
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "plain" / "a.py").write_text("x = 1\n")
+    repo = _with_a_clone(tmp_path)
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert _walked(tmp_path / "plain") == ["a.py"]
+    assert "git is not installed" in _why(repo)
+
+
+@pytest.mark.parametrize("question", ["--resolve-git-dir", "ls-files"])
+def test_a_git_that_is_too_slow_for_a_repository_inside_the_target(tmp_path, monkeypatch, question):
+    repo = _with_a_clone(tmp_path)
+    _git_that(tmp_path, monkeypatch, f"*/libs/inner*{question}*", "exec sleep 30")
+    monkeypatch.setattr(files, "GIT_IGNORE_TIMEOUT", 1)
+    why = _why(repo)
+    assert "git took longer than 1 seconds" in why and str(repo / "libs" / "inner") in why
+
+
+@pytest.mark.parametrize("does", ["exit 1", "kill -9 $$"])
+def test_a_git_that_breaks_off_has_not_said_that_a_folder_is_no_repository(tmp_path, monkeypatch, does):
+    """git says no with a status of its own."""
+    repo = _with_a_clone(tmp_path)
+    _git_that(tmp_path, monkeypatch, "*/libs/inner*--resolve-git-dir*", does)
+    assert f"-C {repo / 'libs' / 'inner'} ls-files" in _why(repo)
+
+
+@pytest.mark.parametrize("does", ["exit 1", "kill -9 $$"])
+def test_a_git_that_breaks_off_has_not_said_that_the_target_is_no_repository(tmp_path, monkeypatch, does):
+    repo = _with_a_clone(tmp_path)
+    _git_that(tmp_path, monkeypatch, "*--resolve-git-dir*", does)
+    assert f"-C {repo} ls-files" in _why(repo)
+
+
+def test_a_failure_when_git_is_asked_what_is_tracked(tmp_path, monkeypatch):
+    """It is asked for that in the middle of a walk."""
+    repo = _with_a_clone(tmp_path)
+    _git_that(tmp_path, monkeypatch, "*'ls-files -z'", "exit 128")
+    assert f"-C {repo} ls-files" in _why(repo)
+
+
+def test_a_clone_that_ignores_all_of_itself_and_that_git_cannot_list(tmp_path, monkeypatch):
+    """Only the target may lie in a folder that git ignores and still be read."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    (repo / "sub").mkdir()
+    _make_repository(repo / "sub", "*\n")
+    (repo / "sub" / "own.py").write_text("x = 1\n")
+    _git_that(tmp_path, monkeypatch, "*/sub*ls-files*", "exit 128")
+    assert f"-C {repo / 'sub'} ls-files" in _why(repo)
+
+
+def test_a_folder_whose_git_file_may_not_be_read(tmp_path):
+    """git does not go into it, so the repository around it says nothing about its files."""
+    repo = tmp_path / "repo"
+    _make_repository(repo, "*.log\n")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "run.log").write_text("x\n")
+    (repo / "sub" / ".git").write_text("gitdir: elsewhere\n")
+    (repo / "sub" / ".git").chmod(0)
+    if os.access(repo / "sub" / ".git", os.R_OK):
+        pytest.skip("this user may read every file")
+    assert "the .git there is not one that git can use" in _why(repo)
+
+
+@pytest.mark.parametrize("mode", [0, 0o400])
+def test_a_clone_whose_git_folder_may_not_be_read(tmp_path, mode):
+    """git goes into it, and does not read the rules that the clone has of its own."""
+    repo = tmp_path / "repo"
+    _make_repository(repo, "*.log\n")
+    (repo / "sub").mkdir()
+    _make_repository(repo / "sub", "private.py\n")
+    dot_git = repo / "sub" / ".git"
+    dot_git.chmod(mode)
+    try:
+        if os.access(dot_git, os.X_OK):
+            pytest.skip("this user may read every folder")
+        assert "the .git there is not one that git can use" in _why(repo)
+    finally:
+        dot_git.chmod(0o755)
+
+
+def test_a_git_that_hangs_when_it_is_asked_why_it_failed(tmp_path, monkeypatch):
+    repo = _with_a_clone(tmp_path)
+    (repo / ".git" / "index").write_bytes(b"garbage")
+    monkeypatch.setattr(files, "GIT_IGNORE_TIMEOUT", 3)
+    _git_that(tmp_path, monkeypatch, "*--is-bare-repository*", "exec sleep 30")
+    assert f"-C {repo} ls-files" in _why(repo)
+
+
+def test_a_git_that_is_no_file_and_no_folder_is_not_opened(tmp_path):
+    """To open a pipe is to wait for someone to write to it."""
+    (tmp_path / "plain" / "sub").mkdir(parents=True)
+    os.mkfifo(tmp_path / "plain" / "sub" / ".git")
+    assert "the .git there is not one that git can use" in _why(tmp_path / "plain")
+
+
+def test_a_folder_with_a_stray_git_is_not_said_to_be_owned_by_another_user(tmp_path, monkeypatch):
+    """git refuses the checkout above it, and would refuse it still once the folder is trusted."""
+    repo = tmp_path / "repo"
+    _make_repository(repo)
+    (repo / "sub" / ".git").mkdir(parents=True)
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    assert "another user owns the folder" in _why(repo)
+    assert "the .git there is not one that git can use" in _why(repo / "sub")
+
+
+def test_the_call_that_lists_files_never_trusts_the_folder_by_itself(tmp_path, monkeypatch):
+    repo, asked, real = _with_a_clone(tmp_path), [], files.gitcmd.run
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    monkeypatch.setattr(files.gitcmd, "run", lambda folder, *a, **kw: asked.append(a) or real(folder, *a, **kw))
+    _why(repo)
+    trusted = [a for a in asked if "safe.directory=*" in a]
+    assert trusted == [("-c", "safe.directory=*", "rev-parse", "--git-dir")] and asked.index(trusted[0]) > 0
+
+
+def test_a_pattern_that_matches_nothing_still_learns_what_git_ignores_beside_a_broken_repository(tmp_path):
+    repo = _with_a_clone(tmp_path)
+    _make_repository(repo / "node_modules" / "p")
+    (repo / "node_modules" / "p" / "a.py").write_text("x = 1\n")
+    (repo / "node_modules" / "p" / ".git" / "index").write_bytes(b"garbage")
+    (repo / "docker").mkdir()
+    (repo / ".gitignore").write_text("private/\n/docker/\n")
+    (repo / "docker" / "own.py").write_text("x = 1\n")
+    unmatched = []
+    assert list_files(str(repo), exclude=["docker/**"], unmatched=unmatched)
+    assert [u.ignored for u in unmatched] == [True]
+
+
+def test_a_folder_that_is_not_there_has_no_files(tmp_path):
+    assert list_files(str(tmp_path / "gone")) == []
+
+
+def test_a_folder_name_that_is_no_utf_8_can_be_printed():
+    """Such a name holds characters that no output takes."""
+    message = str(files._cannot_answer(os.path.join(os.sep, "gone", os.fsdecode(b"lib\xff")), None))
+    assert f"{os.sep}lib\ufffd: " in message
+    assert message.encode("utf-8")

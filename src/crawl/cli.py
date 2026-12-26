@@ -8,7 +8,8 @@ from crawl.analyses import ANALYSES
 from crawl.core.call_llm import max_output_tokens, resolve_provider_and_model
 from crawl.core.env import env_defaults, load_dotenv
 from crawl.core.estimate import estimate, format_estimate, resolve_for_estimate
-from crawl.core.preview import aborted, format_preview
+from crawl.core.files import GitCannotAnswer
+from crawl.core.preview import LaidOut, aborted, aborts, format_preview
 from crawl.core.runner import require_directory
 from crawl.core.text import printable
 from crawl.core.token_count import CountError, measure
@@ -80,7 +81,7 @@ def _outbound_note(name, args):
     from crawl.outbound import note
     try:
         return note(args.repo_path, getattr(args, "include", None), getattr(args, "exclude", None))
-    except Exception as e:  # advice only: it must never stop the run (PR review)
+    except (Exception, GitCannotAnswer) as e:  # advice only: it must never stop the run (PR review)
         print(f"crawl: could not check for imports outside the target: {e}", file=sys.stderr)
         return None
 
@@ -122,10 +123,14 @@ def main():
             # One crawl, two projections of it (coderay-lfd). The crawl result's
             # shape is private to its analysis; only its own preview and
             # prompt_plan read it.
-            crawled = analysis.crawl(args)
-            result = analysis.preview(args, crawled)
-            plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
-            outside = _outbound_note(analysis.NAME, args)
+            try:
+                crawled = analysis.crawl(args)
+                result = analysis.preview(args, crawled)
+                plan = None if aborted(result) else analysis.prompt_plan(args, crawled)
+                outside = _outbound_note(analysis.NAME, args)
+            except GitCannotAnswer as stop:
+                crawled = plan = outside = None
+                result = {"counts": {}, "files": {}, "notes": [LaidOut(aborts(str(stop)))]}
             if outside:
                 result["notes"].append(outside)
             # The files the preview says a run would send (coderay-ful.2).
