@@ -6,7 +6,9 @@ from collections import Counter
 
 import pytest
 
+from crawl.analyses.architecture.arch_crawl import _sdk_grep
 from crawl.analyses.git_history import gitlog as gl
+from crawl.core.files import walk
 
 
 def _repo(tmp_path, commits, dates=None):
@@ -858,3 +860,71 @@ def test_on_a_history_read_by_day_a_directory_went_silent_only_before_the_final_
     assert lines["dropped"].endswith("<- went silent")       # quiet for 16 of 16 days
     assert not lines["busy"].endswith("<- went silent")      # quiet for 2 days, inside the final fifth
     assert not lines["last"].endswith("<- went silent")
+
+
+# ---- the repository that a call answers for
+
+def _two_repositories(tmp_path, monkeypatch):
+    """(target, other): two repositories with different commits, rules and
+    tracked files. The target tracks one file that its .gitignore names."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    target = _repo(_mkdir(tmp_path / "target"), [
+        ("target one", {"app.py": "import stripe\n", "kept.py": "import redis\n"}, []),
+        ("target two", {".gitignore": "kept.py\nnotes.py\n"}, []),
+    ])
+    pathlib.Path(target, "notes.py").write_text("x = 1\n", encoding="utf-8")
+    pathlib.Path(target, "private.py").write_text("x = 1\n", encoding="utf-8")
+    pathlib.Path(target, ".git", "info", "exclude").write_text("private.py\n", encoding="utf-8")
+    other = _repo(_mkdir(tmp_path / "other"), [("other one", {"other.py": "import twilio\n"}, [])])
+    pathlib.Path(other, ".git", "info", "exclude").write_text("app.py\n", encoding="utf-8")
+    return target, other
+
+
+def _walked(repo):
+    return sorted(os.path.relpath(os.path.join(folder, name), repo).replace(os.sep, "/")
+                  for folder, _, names in walk(repo, {".git"}) for name in names)
+
+
+@pytest.mark.parametrize("settings", [
+    {"GIT_DIR": "{other}/.git"},
+    {"GIT_DIR": "{other}/.git", "GIT_WORK_TREE": "{other}"},
+    {"GIT_INDEX_FILE": "{other}/.git/index"},
+    {"GIT_INDEX_FILE": ".git/index.lock"},          # not there in the target
+    {"GIT_OBJECT_DIRECTORY": "{other}/.git/objects"},
+    {"GIT_COMMON_DIR": "{other}/.git"},
+    {"GIT_REFERENCE_BACKEND": "files://{other}/.git"},
+    {"GIT_DIR": "{other}/.git", "GIT_INDEX_FILE": "{other}/.git/index", "GIT_PREFIX": ""},
+], ids=lambda settings: " ".join(f"{name}={value}" for name, value in settings.items()))
+def test_crawl_reads_the_target_whatever_repository_the_environment_names(tmp_path, monkeypatch, settings):
+    target, other = _two_repositories(tmp_path, monkeypatch)
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value.format(other=other))
+
+    imports, unavailable, _capped = _sdk_grep(target)
+    assert {"commits": [c["subject"] for c in gl.git_log_commits(target)],
+            "imports": (imports.splitlines(), unavailable), "files": _walked(target)} == {
+        "commits": ["target two", "target one"],
+        "imports": (["app.py:1: stripe", "kept.py:1: redis"], None),
+        "files": [".gitignore", "app.py", "kept.py"],
+    }
+
+
+@pytest.mark.parametrize("settings", [
+    {"GIT_DIR": "{other}/.git"},
+    {"GIT_INDEX_FILE": "{other}/.git/index"},
+], ids=lambda settings: " ".join(settings))
+def test_a_repository_inside_the_target_is_read_by_its_own_rules_whatever_the_environment_names(
+        tmp_path, monkeypatch, settings):
+    """And what the target tracks there stays, though the inner one ignores it."""
+    target, other = _two_repositories(tmp_path, monkeypatch)
+    _repo(pathlib.Path(target), [("target three", {"libs/inner/shared.py": "x = 1\n"}, [])])
+    inner = _repo(pathlib.Path(target, "libs", "inner"), [("inner one", {"own.py": "x = 1\n"}, [])])
+    pathlib.Path(inner, "run.py").write_text("x = 1\n", encoding="utf-8")
+    pathlib.Path(inner, ".git", "info", "exclude").write_text("run.py\n", encoding="utf-8")
+    pathlib.Path(inner, ".gitignore").write_text("shared.py\n", encoding="utf-8")
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value.format(other=other))
+
+    assert [f for f in _walked(target) if f.startswith("libs/")] == [
+        "libs/inner/.gitignore", "libs/inner/own.py", "libs/inner/shared.py"]

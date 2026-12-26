@@ -25,6 +25,10 @@ commands, so every call has them, and a git too old to know one ignores it.
 GIT_DIFF_OPTS outranks them all for the lines around a change, so it is taken
 out of the environment.
 
+The variables git calls local to a repository, such as GIT_DIR and
+GIT_INDEX_FILE, are taken out too: they outrank -C, and a call has to answer for
+the folder it is given.
+
 textconv is turned off where a diff is read, in gitlog.show_diff, since it is
 a flag of the diff commands rather than a config key.
 
@@ -49,6 +53,28 @@ _OVERRIDES = tuple(arg for setting in (
     "log.showRoot=true",
 ) for arg in ("-c", setting))
 
+# What `git rev-parse --local-env-vars` prints, without GIT_CONFIG_PARAMETERS and
+# GIT_CONFIG_COUNT, which hold settings of the user's own. Only older gits have
+# GIT_INTERNAL_SUPER_PREFIX. git does not print GIT_REFERENCE_BACKEND, which is
+# here because it can name another repository's refs.
+_REPOSITORY_VARIABLES = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REFERENCE_BACKEND",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+)
+
 
 def _argv(repo, args):
     return ["git", *_OVERRIDES, "-C", repo, *args]
@@ -56,7 +82,8 @@ def _argv(repo, args):
 
 def _env():
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
-    env.pop("GIT_DIFF_OPTS", None)
+    for name in ("GIT_DIFF_OPTS", *_REPOSITORY_VARIABLES):
+        env.pop(name, None)
     return env
 
 
