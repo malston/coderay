@@ -21,6 +21,7 @@ import re
 import subprocess
 import tomllib
 
+from crawl.analyses.architecture.env_names import env_names as _env_names
 from crawl.core import DEFAULT_SKIP_DIR, IgnoreRules, list_folder, readable, walk
 from crawl.core import gitcmd
 from crawl.core.gosrc import module_path
@@ -242,16 +243,6 @@ def _read_config_text(repo, rel):
     if truncated:
         cleaned = cleaned[:CONFIG_READ_LIMIT]
     return cleaned, True, truncated, counts
-
-
-def _env_names(text):
-    """Var NAMES only — never the secret values."""
-    names = []
-    for line in text.splitlines():
-        m = re.match(r'\s*(?:export\s+)?([A-Z][A-Z0-9_]+)\s*=', line)
-        if m:
-            names.append(m.group(1))
-    return names
 
 
 def _iac_template_framework(path, repo=None):
@@ -960,20 +951,20 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
                 # still unclassified here is not an architecture source.
                 continue
             if kind == 'env':
-                # Probe one char past the limit, not `>=`: a `.env` that
-                # happens to be exactly ENV_READ_LIMIT long is not a
-                # truncation (the same off-by-one MANIFEST_READ_LIMIT guards
-                # against, coderay-6ts.12).
-                text, ok = _read(full, ENV_READ_LIMIT + 1, repo)
+                # Whole, since a value can start before the limit and end
+                # behind it.
+                text, ok = _read(full, None, repo)
                 if not ok:
                     env_files_unreadable += 1
                     continue
+                # Not `>=`: a `.env` that happens to be exactly ENV_READ_LIMIT
+                # long is not a truncation (the same off-by-one
+                # MANIFEST_READ_LIMIT guards against, coderay-6ts.12).
                 if len(text) > ENV_READ_LIMIT:
-                    text = text[:ENV_READ_LIMIT]
                     env_files_truncated += 1
                 # A name can itself be a recognized key. By shape only: a name
                 # such as DB_PASSWORD is what this section is for.
-                names, c = redact_secrets("\n".join(_env_names(text)))
+                names, c = redact_secrets("\n".join(_env_names(text, ENV_READ_LIMIT)))
                 if names:
                     redactions.merge(c)
                     env_names.update(names.split("\n"))

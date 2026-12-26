@@ -59,7 +59,7 @@ KNOWN_GAPS = {
 }
 
 # What architecture reads a file for and never sends, redacted or not.
-NEVER_SENT = {"architecture": {".env value"}}
+NEVER_SENT = {"architecture": {".env value", *(f".env value, line {n}" for n in (1, 2, 3))}}
 
 
 # ---- made-up credentials ----
@@ -380,7 +380,10 @@ def _architecture(tmp_path, plant):
         "cdk.json": '{"app": "x"}\n',
         "lib/stack.ts": _every_shape(plant),
         "template.json": json.dumps({"AWSTemplateFormatVersion": "x", "P": plant.token("CloudFormation")}),
-        ".env": f"{env_name}={plant.token('.env value')}\n",
+        # The second value is a padded key over several lines.
+        ".env": (f"{env_name}={plant.token('.env value')}\nPEM_BODY='\n"
+                 + "".join(plant.secret(f".env value, line {n}", 32, CAPITALS) + "\n" for n in (1, 2))
+                 + "K" + plant.secret(".env value, line 3", 20, CAPITALS) + "=\n'\n"),
         f"infra/{plant.token('config file name')}.tf": 'region = "x"\n',
         f"packages/app-store/{plant.token('integration folder')}/a.txt": "x\n",
         f"src/{plant.token('name of a file with an SDK import')}.js": "import S from 'stripe'\n",
