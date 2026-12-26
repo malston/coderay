@@ -14,7 +14,13 @@ SRC = pathlib.Path(__file__).resolve().parent.parent / "src" / "crawl"
 
 def test_run_and_output_carry_the_overrides_and_the_environment(monkeypatch):
     seen = []
-    monkeypatch.setenv("GIT_DIFF_OPTS", "-u0")
+    left_out = {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_DIFF_OPTS", "GIT_DIR",
+        "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_INTERNAL_SUPER_PREFIX",
+        "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_REFERENCE_BACKEND",
+        "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE"}
+    for name in left_out:
+        monkeypatch.setenv(name, "x")
     monkeypatch.setattr(subprocess, "run", lambda argv, **kw: seen.append((argv, kw)))
     monkeypatch.setattr(subprocess, "check_output", lambda argv, **kw: seen.append((argv, kw)))
     gitcmd.run("/r", "rev-parse", "HEAD", capture_output=True)
@@ -28,8 +34,28 @@ def test_run_and_output_carry_the_overrides_and_the_environment(monkeypatch):
             "i18n.logOutputEncoding=UTF-8", "format.pretty=medium", "diff.context=3", "diff.noprefix=false",
             "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/", "diff.submodule=short",
             "diff.orderFile=/dev/null", "log.showRoot=true"}
-        assert kw["env"]["GIT_NO_LAZY_FETCH"] == "1" and "GIT_DIFF_OPTS" not in kw["env"]
+        assert kw["env"]["GIT_NO_LAZY_FETCH"] == "1" and not left_out & set(kw["env"])
+    assert left_out <= set(os.environ)          # taken out of git's copy alone
     assert seen[0][1]["capture_output"] is True and seen[1][1]["text"] is True
+
+
+def test_the_list_holds_every_variable_git_calls_local_to_a_repository():
+    """An older git prints fewer names, so names on the list that it does not print are fine."""
+    local = set(subprocess.run(["git", "rev-parse", "--local-env-vars"],
+                               check=True, capture_output=True, text=True).stdout.split())
+    assert "GIT_DIR" in local
+    assert local - set(gitcmd._REPOSITORY_VARIABLES) <= {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
+
+def test_the_users_own_settings_in_the_environment_reach_git(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name, value in {"GIT_CONFIG_PARAMETERS": "'crawl.first=one'", "GIT_CONFIG_COUNT": "1",
+                        "GIT_CONFIG_KEY_0": "crawl.second", "GIT_CONFIG_VALUE_0": "two"}.items():
+        monkeypatch.setenv(name, value)
+    asked = ("config", "--get-regexp", r"^crawl\.")
+    ran = gitcmd.run(str(tmp_path), *asked, capture_output=True, text=True).stdout
+    assert sorted(ran.splitlines()) == ["crawl.first one", "crawl.second two"]
+    assert gitcmd.output(str(tmp_path), *asked, text=True) == ran
 
 
 def test_a_call_at_the_top_of_a_repository_keeps_gits_own_check_of_the_folder(tmp_path, monkeypatch):
