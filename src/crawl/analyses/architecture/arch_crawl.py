@@ -21,7 +21,7 @@ import re
 import subprocess
 import tomllib
 
-from crawl.core import DEFAULT_SKIP_DIR, readable, walk
+from crawl.core import DEFAULT_SKIP_DIR, IgnoreRules, list_folder, readable, walk
 from crawl.core import gitcmd
 from crawl.core.gosrc import module_path
 from crawl.core.redact import Counts, redact_config_and_secrets, redact_secrets
@@ -179,11 +179,11 @@ def _read_on_purpose(name):
     return base.startswith('.env') or base.endswith('.tfvars')
 
 
-def _walk(root):
+def _walk(root, rules):
     # Both of those are gitignored almost everywhere, and the walk leaves
     # ignored files out, so it keeps them (agent-projects-s240); every other
     # ignored file stays out.
-    return walk(root, SKIP_DIRS, keep_ignored=_read_on_purpose)
+    return walk(root, SKIP_DIRS, keep_ignored=_read_on_purpose, rules=rules)
 
 
 ENV_READ_LIMIT = 40_000        # shared with build_bundle's .env truncation check
@@ -298,7 +298,7 @@ PULUMI_ENTRY_NAMES = frozenset({
 })
 
 
-def _iac_program_files(repo, marker_rel, framework):
+def _iac_program_files(repo, marker_rel, framework, rules):
     """(files, capped) -- the source an IaC program keeps beside its marker.
 
     Nothing about `infra/lib/api-stack.ts` separates it from any other
@@ -327,10 +327,7 @@ def _iac_program_files(repo, marker_rel, framework):
     at_root = os.path.normpath(base_dir) == os.path.normpath(repo)
     ranked = []        # (rank, rel)
     if framework == 'Pulumi':
-        try:
-            names = sorted(os.listdir(base_dir))
-        except OSError:
-            return [], False
+        _folders, names = list_folder(base_dir, rules)
         if at_root:
             names = [n for n in names if n in PULUMI_ENTRY_NAMES]
         ranked = [(0, base_dir, n) for n in names]
@@ -339,7 +336,7 @@ def _iac_program_files(repo, marker_rel, framework):
         # application in a repository root, so it is dropped at the root only.
         dirs = [d for d in CDK_PROGRAM_DIRS if not (at_root and d == 'src')]
         for rank, sub in enumerate(dirs):
-            for dirpath, _dn, filenames in _walk(os.path.join(base_dir, sub)):
+            for dirpath, _dn, filenames in walk(os.path.join(base_dir, sub), SKIP_DIRS, rules=rules):
                 ranked.extend((rank, dirpath, n) for n in filenames)
     else:
         # Serverless Framework declares its topology in serverless.yml, and
@@ -348,8 +345,13 @@ def _iac_program_files(repo, marker_rel, framework):
         # handlers are application code.
         return [], False
 
+    listed = {(dirpath, name) for _rank, dirpath, name in ranked}
     found = []
     for rank, dirpath, name in ranked:
+        # A `.env.ts` is a dotenv file: the walk of the target takes the names
+        # of its variables, and its text goes nowhere.
+        if _read_on_purpose(name):
+            continue
         full = os.path.join(dirpath, name)
         if not name.endswith(IAC_PROGRAM_EXTS) or not os.path.isfile(full):
             continue
@@ -361,7 +363,8 @@ def _iac_program_files(repo, marker_rel, framework):
         # lib/foo.js beside lib/foo.ts. Bundling both spends the cap and the
         # budget on one stack twice (PR #188 review).
         stem, ext = os.path.splitext(name)
-        if ext in ('.js', '.mjs') and os.path.isfile(os.path.join(dirpath, stem + '.ts')):
+        if (ext in ('.js', '.mjs') and (dirpath, stem + '.ts') in listed
+                and os.path.isfile(os.path.join(dirpath, stem + '.ts'))):
             continue
         found.append((rank, os.path.relpath(full, repo).replace(os.sep, '/')))
 
@@ -540,15 +543,13 @@ def _sdk_entry(line, own):
     return f"{path}:{lineno}: {name}"
 
 
-def _integration_dirs(repo):
+def _integration_dirs(repo, rules):
     """The long tail of integrations — one dir per external service."""
     for cand in ("packages/app-store", "app-store", "packages/integrations", "integrations"):
-        full = os.path.join(repo, cand)
-        if os.path.isdir(full):
-            subs = sorted(d for d in os.listdir(full)
-                          if os.path.isdir(os.path.join(full, d)) and not d.startswith(('_', '.')))
-            if subs:
-                return cand, subs
+        folders, _files = list_folder(os.path.join(repo, cand), rules)
+        subs = [d for d in folders if not d.startswith(('_', '.'))]
+        if subs:
+            return cand, subs
     return None, []
 
 
@@ -919,7 +920,8 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
     iac_declared = set()
     iac_candidates_unreadable = 0   # YAML/JSON that might have been a template
     iac_capped = False
-    for dirpath, _dn, filenames in _walk(repo):
+    rules = IgnoreRules(repo)
+    for dirpath, _dn, filenames in _walk(repo, rules):
         for f in filenames:
             rel = os.path.relpath(os.path.join(dirpath, f), repo)
             full = os.path.join(dirpath, f)
@@ -1021,7 +1023,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
     # iac paths bundled it twice and counted it twice (PR #188 review).
     seen_any = {rel for bucket in buckets.values() for rel, _text in bucket}
     for marker_rel, framework in iac_markers:
-        programs, capped = _iac_program_files(repo, marker_rel, framework)
+        programs, capped = _iac_program_files(repo, marker_rel, framework, rules)
         iac_capped = iac_capped or capped
         for rel in programs:
             if rel in seen_any:
@@ -1065,7 +1067,7 @@ def build_bundle(repo, max_chars=DEFAULT_MAX_CHARS):
         redactions.merge(c)
         parts.append((manifest_files, "===== DEPENDENCY MANIFESTS (name @ version) =====\n" + listed))
 
-    idir, isubs = _integration_dirs(repo)
+    idir, isubs = _integration_dirs(repo, rules)
     if isubs:
         parts.append(([], f"===== INTEGRATION DIRECTORIES ({idir}, {len(isubs)} total) =====\n"
                       + ", ".join(isubs) + "\n"))

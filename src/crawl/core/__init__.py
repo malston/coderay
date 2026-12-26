@@ -32,7 +32,9 @@ from .llm import (  # noqa: F401
 )
 from .files import (  # noqa: F401
     list_files,
+    list_folder,
     walk,
+    IgnoreRules,
     safe_read,
     DEFAULT_KEEP_EXT,
     DEFAULT_SKIP_DIR,

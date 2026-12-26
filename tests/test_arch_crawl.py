@@ -2025,6 +2025,21 @@ def test_build_bundle_still_reads_a_gitignored_tfvars(tmp_path):
     assert "terraform.tfvars" in bundle and "us-west-2" in bundle
 
 
+def test_build_bundle_asks_git_once_what_it_ignores(tmp_path, monkeypatch):
+    """The program folders and the integration folders go by the answers the
+    walk of the target got (agent-projects-67g4)."""
+    from crawl.core import files
+    repo = _repo(tmp_path, {
+        "infra/Pulumi.yaml": "name: x\n", "infra/net.ts": "x\n", "cdk/cdk.json": "{}\n",
+        "cdk/bin/a.ts": "x\n", "cdk/lib/b.ts": "x\n", "integrations/one/a.txt": "x\n"})
+    _commit_all(repo)
+    asked, real = [], files.gitcmd.run
+    monkeypatch.setattr(files.gitcmd, "run", lambda folder, *a, **kw: asked.append(a[0]) or real(folder, *a, **kw))
+    bundle, _stats = ac.build_bundle(repo)
+    assert all(part in bundle for part in ("infra/net.ts", "cdk/bin/a.ts", "cdk/lib/b.ts", "one"))
+    assert asked == ["ls-files"]
+
+
 def test_sdk_grep_shares_its_line_cap_across_languages(tmp_path):
     """agent-projects-771g. The JS, Python and Go greps filled one cap in that
     order, so a JS-heavy monorepo pushed every Go import out and the bundle

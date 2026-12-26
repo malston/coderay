@@ -24,10 +24,13 @@ pass `include` and `exclude` as lists of .gitignore-style patterns:
 Patterns are matched against the path relative to `root`. Both lists default
 to empty (no path filtering). Patterns follow the same rules as `.gitignore`.
 """
+import bisect
 import contextlib
 import os
 import subprocess
+import sys
 import tempfile
+import unicodedata
 from typing import NamedTuple
 
 import pathspec
@@ -295,70 +298,195 @@ def _unmatched(flag, patterns, rel_paths, skip_dirs, filtered_paths, ignored_pat
 GIT_IGNORE_TIMEOUT = 30
 
 
-def _ls_ignored(root, *args):
-    """The entries `git ls-files --others --ignored --exclude-standard` lists
-    under `root`, '/'-separated and relative to it, or None where git's ignore
-    rules do not hold.
-
-    None outside a git checkout, without a git binary, and when git ignores
-    all of `root`: a tarball unpacked into some other checkout's ignored tmp/
-    would otherwise lose every file. git says so with a `./` entry, or by
-    refusing to list from below an ignored directory. A tracked file is never
-    listed, whatever .gitignore says, because git does not ignore what it
-    already tracks."""
+def _ls_files(folder, *args, inside_target):
+    """The entries `git ls-files -z` lists in `folder`: '/'-separated paths
+    relative to it. Nothing where git does not answer. `inside_target` says that
+    `folder` is a repository inside the target, whose answer is held to it."""
     try:
-        # Through gitcmd: `ls-files --others` runs the target's own
+        # Through gitcmd: `ls-files --others` runs the repository's own
         # core.fsmonitor while it lists untracked files (PR 200 review).
-        listed = gitcmd.run(root, "ls-files", "-z", "--others", "--ignored",
-                            "--exclude-standard", *args,
+        listed = gitcmd.run(folder, "ls-files", "-z", *args, at_top=inside_target,
                             capture_output=True, timeout=GIT_IGNORE_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return []
     if listed.returncode != 0:
-        return None
-    entries = [os.fsdecode(e) for e in listed.stdout.split(b"\0") if e]
-    return None if "./" in entries else entries
+        return []
+    return [os.fsdecode(e) for e in listed.stdout.split(b"\0") if e]
 
 
-def _git_ignored(root):
-    """What git ignores under `root` as (files, dirs), a directory whose every
-    file is ignored standing for all of them, or None as `_ls_ignored`."""
-    entries = _ls_ignored(root, "--directory")
-    if entries is None:
-        return None
-    return ({e for e in entries if not e.endswith("/")},
-            {e.rstrip("/") for e in entries if e.endswith("/")})
+def _is_repository(folder):
+    """True if git takes the .git in `folder` for a repository. Where it does
+    not, git asked in `folder` answers for the repository above it. This looks
+    at the .git alone; the checks git makes before it reads a repository are
+    left to `ls-files`."""
+    try:
+        return gitcmd.run(folder, "rev-parse", "--resolve-git-dir", ".git",
+                          capture_output=True, timeout=GIT_IGNORE_TIMEOUT).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
-def _within_any(rel, dirs):
-    return any(rel == d or rel.startswith(d + "/") for d in dirs)
+def _ls_ignored(folder, *, inside_target):
+    """What git ignores in `folder`, a folder whose every file is ignored
+    standing for all of them, with a trailing slash.
+
+    Nothing where git's ignore rules do not hold: outside a git checkout,
+    without a git binary, and when git ignores all of `folder`, since a tarball
+    unpacked into some other checkout's ignored tmp/ would otherwise lose every
+    file. git says so with a `./` entry, or by refusing to list from below an
+    ignored directory. A tracked file is never listed, whatever .gitignore says,
+    because git does not ignore what it already tracks."""
+    entries = _ls_files(folder, "--others", "--ignored", "--exclude-standard", "--directory",
+                        inside_target=inside_target)
+    return [] if "./" in entries else entries
 
 
-def walk(root, skip_dirs, *, keep_ignored=None):
+def _one_form(name, any_case):
+    """`name` in the form in which names are compared, one for every spelling
+    of the same file. On macOS git prints an accented name composed while the
+    disk can hold it decomposed; elsewhere those are two files. `any_case` is
+    True where the disk takes upper and lower case for the same. The accents are
+    taken off the letters first, since the capital of a letter with two of them
+    is more than one character."""
+    mac = sys.platform == "darwin"
+    name = unicodedata.normalize("NFD", name) if mac else name
+    name = name.casefold() if any_case else name
+    return unicodedata.normalize("NFC", name) if mac else name
+
+
+def _any_case(folder):
+    """True if the disk finds the resolved path `folder` in another letter case."""
+    try:
+        return os.path.samefile(folder, folder.swapcase())
+    except OSError:
+        return False
+
+
+class IgnoreRules:
+    """Which paths below `target` git ignores: what .gitignore and
+    .git/info/exclude keep out of the repository, such as private notes and run
+    logs (agent-projects-s240).
+
+    The one answer for every read of the target, the shared walk and the files a
+    crawler reaches in another way (agent-projects-67g4). The rules of each
+    repository hold for its own files: the target's, and those of each
+    repository inside it, a submodule or a clone, whose files the outer one says
+    nothing about. What an outer repository tracks stays, whatever the rules of
+    one inside it say.
+
+    git is asked once for the target, and for each folder inside it that holds
+    a .git whether that is a repository and, if so, what it ignores. A
+    repository that holds one whose rules name something is asked once more. An
+    object holds its answers, so make one per crawl and keep none beyond it."""
+
+    def __init__(self, target):
+        self._target, self._real_target = os.path.abspath(target), os.path.realpath(target)
+        self._any_case = _any_case(self._real_target)
+        # Each repository by its path below the target, which is '' itself, in
+        # the form names are compared in. _folders has the path as spelled.
+        self._ignored = {"": {self._key(e) for e in _ls_ignored(target, inside_target=False)}}
+        self._folders = {"": self._real_target}
+        self._tracked = {}
+        self._links = {}            # path below the target -> whether it is a link
+        self._real_folders = {}
+
+    def ignores(self, path, keep=None):
+        """True if git ignores `path`, a folder it is in, or, where a link is on
+        the way, what it resolves to: git does not ignore a tracked link to an
+        ignored file. `keep(name)` says which ignored files are read on purpose,
+        by the name of the file and not of a link to it."""
+        asked = {(self._target, os.path.abspath(path)), (self._real_target, self._resolve(path))}
+        return any(self._listed(at[len(base) + 1:]) and not (keep and keep(os.path.basename(at)))
+                   for base, at in asked if at != base and _contained(base, at))
+
+    def _key(self, rel):
+        return _one_form(rel.rstrip("/"), self._any_case)
+
+    def _resolve(self, path):
+        """os.path.realpath, with the folder's own answer kept for its next file."""
+        folder, name = os.path.split(path)
+        if folder not in self._real_folders:
+            self._real_folders[folder] = os.path.realpath(folder)
+        full = os.path.join(self._real_folders[folder], name)
+        return os.path.realpath(full) if os.path.islink(full) else full
+
+    def _listed(self, rel):
+        """True if a repository on the way to `rel` ignores it or a folder above
+        it, and no repository around that one tracks it."""
+        here = ""
+        around = [""]               # the repositories that `here` is in, outermost first
+        ignoring = set()            # the places in `around` of those that ignore `here`
+        for part in rel.split(os.sep):
+            here = f"{here}/{part}" if here else part
+            key = self._key(here)
+            ignoring.update(n for n, repo in enumerate(around) if key in self._ignored[repo])
+            if any(not self._tracked_by(around[:n], key) for n in ignoring):
+                return True
+            if key not in self._links:
+                self._links[key] = self._look_at(here)
+            if self._links[key]:
+                return False        # what lies past a link is asked by the path it resolves to
+            if key in self._ignored:
+                # git tracks a submodule as one entry, which stands for all of it.
+                ignoring = {n for n in ignoring if not self._tracked_by(around[:n], key, itself=True)}
+                around.append(key)
+        return False
+
+    def _look_at(self, here):
+        """Ask git about a repository at `here`. Returns whether `here` is a link."""
+        full = os.path.join(self._real_target, here)
+        if os.path.islink(full):
+            return True
+        if os.path.lexists(os.path.join(full, ".git")) and _is_repository(full):
+            self._folders[self._key(here)] = full
+            self._ignored[self._key(here)] = {
+                self._key(f"{here}/{e}") for e in _ls_ignored(full, inside_target=True)}
+        return False
+
+    def _tracked_by(self, repos, key, itself=False):
+        """True if one of `repos` tracks `key` or, unless `itself`, a file below it."""
+        for repo in repos:
+            if repo not in self._tracked:
+                self._tracked[repo] = sorted(self._key(f"{repo}/{e}" if repo else e) for e in _ls_files(
+                    self._folders[repo], inside_target=bool(repo)))
+            entries = self._tracked[repo]
+            if (_first_from(entries, key) == key
+                    or not itself and _first_from(entries, f"{key}/").startswith(f"{key}/")):
+                return True
+        return False
+
+
+def _first_from(names, start):
+    """The first of the sorted `names` that is `start` or comes after it, or ''."""
+    at = bisect.bisect_left(names, start)
+    return names[at] if at < len(names) else ""
+
+
+def walk(root, skip_dirs, *, keep_ignored=None, rules=None):
     """os.walk with `skip_dirs` basenames pruned and every level sorted, so a
     budgeted caller includes the same files on every filesystem; os.walk
     otherwise yields subtrees in scandir order.
 
-    In a git checkout, what git ignores is left out too: .gitignore and
-    .git/info/exclude name what the owner keeps out of the repository, such as
-    private notes and run logs (agent-projects-s240). `keep_ignored(name)`
-    keeps an ignored file a caller reads on purpose. Such a caller's walk
-    enters ignored directories to find them, since git names a directory
-    whose files are all ignored and not the files inside it (PR review)."""
-    ignored = _git_ignored(root)
+    In a git checkout, what git ignores is left out too. `rules` is the
+    IgnoreRules of the target, for a walk that starts in a folder below it:
+    asked about that folder alone, git may say that all of it is ignored, which
+    reads as a target that is. `keep_ignored(name)` keeps an ignored file a
+    caller reads on purpose. Such a caller's walk enters ignored directories to
+    find them, since git names a directory whose files are all ignored and not
+    the files inside it (PR review)."""
+    rules = rules or IgnoreRules(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        if ignored:
-            ignored_files, ignored_dirs = ignored
-            rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            prefix = "" if rel == "." else rel + "/"
-            if keep_ignored is None:
-                dirnames[:] = [d for d in dirnames if prefix + d not in ignored_dirs]
-            inside = keep_ignored is not None and _within_any(rel, ignored_dirs)
-            filenames = [f for f in filenames
-                         if not (inside or prefix + f in ignored_files)
-                         or (keep_ignored is not None and keep_ignored(f))]
-        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
-        yield dirpath, dirnames, sorted(filenames)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs
+                             and (keep_ignored or not rules.ignores(os.path.join(dirpath, d))))
+        yield dirpath, dirnames, sorted(
+            f for f in filenames if not rules.ignores(os.path.join(dirpath, f), keep_ignored))
+
+
+def list_folder(folder, rules):
+    """(folders, files) directly in `folder`, sorted, without what git ignores
+    by `rules`, the IgnoreRules of the target."""
+    _folder, folders, files = next(walk(folder, (), rules=rules), (folder, [], []))
+    return folders, files
 
 
 def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
@@ -409,7 +537,8 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
     include_spec = _compile(include)
     exclude_spec = _compile(exclude)
     real_root = os.path.realpath(root)
-    for dirpath, _dirnames, filenames in walk(root, skip):
+    rules = IgnoreRules(root)
+    for dirpath, _dirnames, filenames in walk(root, skip, rules=rules):
         for f in filenames:
             if not _wanted(f, keep_ext, keep_names):
                 if filtered is not None:
@@ -446,7 +575,10 @@ def list_files(root, *, keep_ext=DEFAULT_KEEP_EXT, skip_dirs=DEFAULT_SKIP_DIR,
 
         def ignored_paths():
             if not listed:
-                listed.append(_ls_ignored(root) or [])
+                everything = (os.path.join(d, f) for d, _dn, names
+                              in walk(root, {'.git'}, keep_ignored=lambda _name: True, rules=rules)
+                              for f in names)
+                listed.append([os.path.relpath(p, root) for p in everything if rules.ignores(p)])
             return listed[0]
 
         unmatched.extend(_unmatched('--include', include, offered, skip, filtered, ignored_paths))

@@ -60,8 +60,14 @@ def _env():
     return env
 
 
-def run(repo, *args, **kwargs):
-    """subprocess.run for `git -C repo *args`."""
+def run(repo, *args, at_top=False, **kwargs):
+    """subprocess.run for `git -C repo *args`.
+
+    `at_top` is for a repository inside the target, with `repo` as its top
+    folder. git then works in `repo`, and not in the folder that a core.worktree
+    in its config names."""
+    if at_top:
+        args = ("--work-tree=.", *args)
     return subprocess.run(_argv(repo, args), env=_env(), **kwargs)
 
 

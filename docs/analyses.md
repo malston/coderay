@@ -184,7 +184,7 @@ Every analysis sends repository content to the LLM provider you chose. `manifest
 ### What is left out
 
 - Files discovered by the crawl are read only if they resolve inside the target repository, so a checked-in symlink pointing at `~/.aws/credentials` is refused rather than read.
-- In a git checkout, files that git ignores are left out.
+- In a git checkout, files that git ignores are left out. Each repository's rules hold for its own files: a submodule, or another clone inside the target, goes by its own, also when the target has no `.git` or is itself ignored. A file you name with `crawl schema --schema <path>` is read whether or not git ignores it.
 - Files named like credentials (`.env*`, `*.pem`, `secrets.yml`, and the rest of the crawler's skip list) are left out. The committed templates `.env.example` and `.env.sample` are the exception, and are read like any other file.
 - `architecture` reads two kinds of those files on purpose, whether or not git ignores them: `.env` files, templates included, for the names of the variables and never the values, and `.tfvars` files, with the secrets it recognizes blanked.
 - `crawl schema --schema <path>` is exempt from the containment rule, because that path is yours rather than the repository's.

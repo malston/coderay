@@ -630,8 +630,8 @@ def _no_network(*args, **kwargs):
     raise OSError("this test uses no network")
 
 
-def _run(name, redacted, tmp_path, monkeypatch):
-    # The run reads no setting, .env, git config or cache of this machine.
+def leave_this_machine_out(tmp_path, monkeypatch):
+    """The run reads no setting, .env, git config or cache of this machine."""
     for setting in list(os.environ):
         if (setting.startswith(("LLM_", "CRAWL_", "GIT_"))
                 or setting.endswith(("_API_KEY", "_AUTH_TOKEN", "_MODEL", "_BUDGET"))):
@@ -646,16 +646,24 @@ def _run(name, redacted, tmp_path, monkeypatch):
     for call in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, call, _no_network)
 
+
+def crawl_with_fake_model(analysis, path, out, monkeypatch, args=(), **answers):
+    """Run the real command over `path` and return the FakeModel it asked."""
+    model = FakeModel(**answers)
+    _replace_everywhere(monkeypatch, "crawl.core.call_llm", "call_llm", model)
+    monkeypatch.setattr(sys, "argv", ["crawl", analysis, str(path), "--out", str(out), *args])
+    cli.main()
+    return model
+
+
+def _run(name, redacted, tmp_path, monkeypatch):
+    leave_this_machine_out(tmp_path, monkeypatch)
     analysis, build = CASES[name]
     plant = Plants()
     path, needs = build(tmp_path, plant)
-    model = FakeModel(**{key: value for key, value in needs.items() if key != "args"})
-    _replace_everywhere(monkeypatch, "crawl.core.call_llm", "call_llm", model)
     if not redacted:
         _switch_redactor_off(monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["crawl", analysis, str(path), "--out", str(tmp_path / "out"),
-                                      *needs.get("args", [])])
-    cli.main()
+    model = crawl_with_fake_model(analysis, path, tmp_path / "out", monkeypatch, **needs)
     return set(plant.windows), plant.found_in(model.prompts), model.labels
 
 

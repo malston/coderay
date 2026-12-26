@@ -21,7 +21,7 @@ import os
 import re
 
 from crawl.core import (
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, is_test_file, readable, redact_for_path, walk)
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_SKIP_DIR, IgnoreRules, is_test_file, readable, redact_for_path, walk)
 from crawl.core.gosrc import without_comments
 
 SKIP_DIRS = DEFAULT_SKIP_DIR | {'.storybook'}
@@ -79,8 +79,8 @@ def _is_manifest_name(base):
     return base in _ROUTE_BASENAMES or base.endswith(("_router.ts", ".proto", ".graphql"))
 
 
-def _walk(root):
-    return walk(root, SKIP_DIRS)
+def _walk(root, rules=None):
+    return walk(root, SKIP_DIRS, rules=rules)
 
 
 def is_route_file(rel):
@@ -286,10 +286,11 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
 
     Returns (text, resolved, skipped). `skipped` is every named path that was
     not read, in the order named, whatever the reason: not found, empty,
-    past `max_files`, over `max_chars`, or refused. The card that reports the
-    diagram's provenance needs that list, and only this function knows why a
-    path was left out (coderay-5wu.1)."""
+    past `max_files`, over `max_chars`, ignored by git, or refused. The card
+    that reports the diagram's provenance needs that list, and only this
+    function knows why a path was left out (coderay-5wu.1)."""
     index = None
+    rules = IgnoreRules(repo)
     resolved, skipped, parts, total = [], [], [], 0
     budget_spent = False
     for n, raw in enumerate(paths):
@@ -298,13 +299,13 @@ def read_files(repo, paths, max_chars=120_000, max_files=8, tally=None):
             skipped.append(rel)
             continue
         full = os.path.join(repo, rel)
-        if os.path.isfile(full) and not _within(repo, full):
+        if os.path.isfile(full) and (rules.ignores(full) or not _within(repo, full)):
             skipped.append(rel)
             continue
         if not os.path.isfile(full):
             if index is None:
                 index = []
-                for dp, _dn, fn in _walk(repo):
+                for dp, _dn, fn in _walk(repo, rules):
                     for f in fn:
                         index.append(os.path.relpath(os.path.join(dp, f), repo))
             key = rel.replace(os.sep, "/")
