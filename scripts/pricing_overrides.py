@@ -2,10 +2,11 @@
 """Manage ~/.config/crawl/pricing.json, the file that overrides crawl's
 built-in $/token table.
 
-crawl prices three models out of the box -- the default for each provider. Point
-ANTHROPIC_MODEL, OPENAI_MODEL or GEMINI_MODEL at anything else and a run reports
-its cost as "unknown" until that model is priced. This script fills the gap
-without waiting for the interactive prompt a run would otherwise raise.
+crawl has built-in prices for the default model of each provider and for some
+others. Point ANTHROPIC_MODEL, OPENAI_MODEL or GEMINI_MODEL at a model with no
+built-in price and a run reports its cost as "unknown" until that model is
+priced. This script fills the gap without waiting for the interactive prompt a
+run would otherwise raise.
 
     make pricing                                  # write the curated table
     uv run scripts/pricing_overrides.py list      # show what is in the file
@@ -55,8 +56,10 @@ GEMINI = "https://ai.google.dev/gemini-api/docs/pricing"
 # TODO(2026-12-31): every gemini entry is promotional through this date and
 # doubles on 2027-01-01. Reverify against the page and update, or remove them.
 #
-# gpt-5.6-terra is absent because it is built in with its two tiers, and an
-# override here would replace them with one flat price (coderay-6ac).
+# Every model with a built-in price is absent: an override wins over the
+# built-in table, so an entry here would hide a later correction of that price.
+# For gpt-5.6-terra, which is built in with two tiers, it would also replace
+# both with one flat price (coderay-6ac).
 #
 # Two families are deliberately absent. gpt-5.6-sol is promotional only through
 # 2026-11-21, sooner than anything else here. Every Gemini Pro model prices in
@@ -71,10 +74,6 @@ CURATED = {
         "input": 5.00, "output": 25.00, "cache_read": 0.50, "cache_write": 6.25,
         "source": ANTHROPIC, "verified": "2026-09-13",
     },
-    "anthropic:claude-sonnet-5": {
-        "input": 2.00, "output": 10.00, "cache_read": 0.20, "cache_write": 2.50,
-        "source": ANTHROPIC, "verified": "2026-09-13",
-    },
     "anthropic:claude-haiku-4-5": {
         "input": 1.00, "output": 5.00, "cache_read": 0.10, "cache_write": 1.25,
         "source": ANTHROPIC, "verified": "2026-09-13",
@@ -86,10 +85,6 @@ CURATED = {
     "openai:gpt-5.6-luna": {
         "input": 0.20, "output": 1.20, "cache_read": 0.02, "cache_write": 0.0,
         "source": OPENAI, "verified": "2026-09-13",
-    },
-    "gemini:gemini-3.8-flash": {
-        "input": 0.75, "output": 3.75, "cache_read": 0.075, "cache_write": 0.0,
-        "source": GEMINI, "verified": "2026-09-13",
     },
     "gemini:gemini-3.7-flash": {
         "input": 0.75, "output": 3.75, "cache_read": 0.075, "cache_write": 0.0,
