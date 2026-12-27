@@ -107,7 +107,7 @@ A five-stage pipeline ([BuildBundle](../src/crawl/analyses/architecture/nodes.py
 - Known limitations, worth reading before you spend a run:
   - A CDK or Pulumi PROGRAM is found by convention from its marker file's directory, because no rule over paths can tell a stack from any other `.ts` module: `bin/`, `lib/`, `stacks/` and `src/` under a `cdk.json`, and the entry point beside a `Pulumi.yaml`. A project laid out some other way contributes its marker file alone. At the repository root the search narrows further, since `src/` there is the application. The report always names which formats it found, so a partial match is legible rather than silent.
   - Recognized credentials are blanked before the bundle is sent. Names, service topology, images and ports survive. Some credentials can still get through, so treat the bundle as sensitive. [What is blanked](#what-is-blanked) has the rules and their limits.
-  - SDK import evidence comes from `git grep`, so it needs the target to be its own git checkout. Outside one (a tarball export, a directory inside some other repository, no git binary) the bundle, the run's stats line, and the report footer say the evidence was unavailable and that every connection is configured, not proven live.
+  - SDK import evidence comes from `git grep`, so it needs the target to be its own git checkout. Outside one (a tarball export, a directory inside some other repository) the bundle, the run's stats line, and the report footer say the evidence was unavailable and that every connection is configured, not proven live.
 - [`skill/ARCHITECTURE.md`](../skill/ARCHITECTURE.md) -- the analysis packaged as an agent skill.
 
 ## Interfaces
@@ -184,7 +184,7 @@ Every analysis sends repository content to the LLM provider you chose. `manifest
 ### What is left out
 
 - Files discovered by the crawl are read only if they resolve inside the target repository, so a checked-in symlink pointing at `~/.aws/credentials` is refused rather than read.
-- In a git checkout, files that git ignores are left out. Each repository's rules hold for its own files: a submodule, or another clone inside the target, goes by its own, also when the target has no `.git` or is itself ignored. A file you name with `crawl schema --schema <path>` is read whether or not git ignores it.
+- In a git checkout, files that git ignores are left out. When git cannot list them, because it is not installed, another user owns the folder or the repository is damaged, crawl stops before the first model call and says what to do. Each repository's rules hold for its own files: a submodule, or another clone inside the target, goes by its own, also when the target has no `.git` or is itself ignored. A file you name with `crawl schema --schema <path>` is read whether or not git ignores it.
 - Files named like credentials (`.env*`, `*.pem`, `secrets.yml`, and the rest of the crawler's skip list) are left out. The committed templates `.env.example` and `.env.sample` are the exception, and are read like any other file.
 - `architecture` reads two kinds of those files on purpose, whether or not git ignores them: `.env` files, templates included, for the names of the variables and never the values, and `.tfvars` files, with the secrets it recognizes blanked.
 - `crawl schema --schema <path>` is exempt from the containment rule, because that path is yours rather than the repository's.

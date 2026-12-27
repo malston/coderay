@@ -4,7 +4,7 @@ import os
 import time
 from datetime import date, datetime
 
-from crawl.core import (Counts, ensure_priced, get_usage, open_prompt_log,
+from crawl.core import (Counts, GitCannotAnswer, ensure_priced, get_usage, open_prompt_log,
                         reset_usage, resolve_provider_and_model)
 from crawl.core.env import env_defaults
 from crawl.core.text import (add_pattern_arguments, codebase_budget_argument,
@@ -77,6 +77,8 @@ def crawl(args):
     shared[ESTIMATING] = True
     try:
         SmartCrawl().prep(shared)
+    except GitCannotAnswer:
+        raise       # the walk never finished, so there is nothing to preview
     except SystemExit as no_source:
         shared[CRAWL_REFUSED] = str(no_source)
     return shared

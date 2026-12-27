@@ -2037,7 +2037,7 @@ def test_build_bundle_asks_git_once_what_it_ignores(tmp_path, monkeypatch):
     monkeypatch.setattr(files.gitcmd, "run", lambda folder, *a, **kw: asked.append(a[0]) or real(folder, *a, **kw))
     bundle, _stats = ac.build_bundle(repo)
     assert all(part in bundle for part in ("infra/net.ts", "cdk/bin/a.ts", "cdk/lib/b.ts", "one"))
-    assert asked == ["ls-files"]
+    assert asked == ["rev-parse", "ls-files"]
 
 
 def test_sdk_grep_shares_its_line_cap_across_languages(tmp_path):

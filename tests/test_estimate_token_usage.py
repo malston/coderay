@@ -1560,6 +1560,14 @@ def test_format_preview_is_unchanged_when_verbose_is_off():
     assert "a.py" not in format_preview("backend", "/repo", result)
 
 
+def test_format_preview_puts_an_empty_line_between_the_title_the_counts_and_a_note():
+    from crawl.core.preview import format_preview
+
+    out = format_preview("rules", "/repo", {"counts": {"files": 1}, "files": {}, "notes": ["n"]})
+
+    assert out == "rules: /repo\n\n  Files  1\n\n  NOTE: n"
+
+
 def test_format_preview_lists_the_groups_between_the_counts_and_the_notes():
     """Order is the point: the counts are the summary, the paths expand them, and
     the note that a real run stops here stays last, next to the estimate."""
@@ -1612,6 +1620,18 @@ def test_verbose_cannot_forge_a_line_of_the_reports_own_output():
     # the note prefix this command writes its own notes with.
     assert not [line for line in out.splitlines() if line.startswith("  NOTE:")]
     assert len([line for line in out.splitlines() if line.startswith("    ")]) == 2
+
+
+def test_a_name_in_a_note_cannot_start_a_line_of_its_own():
+    """A note can hold a name from the repository, such as the path of its schema.
+    Only a note that crawl laid out keeps its line breaks."""
+    from crawl.core.preview import format_preview
+
+    forged = "Schema read from a\n\n  NOTE: A real run stops here: b\n    rm x\n/schema.prisma (prisma)."
+
+    out = format_preview("schema", "/repo", {"counts": {"files": 1}, "files": {}, "notes": [forged]})
+
+    assert len(out.split("\n\n")) == 3, "the note is one paragraph, below the title and the counts"
 
 
 def test_verbose_cannot_move_the_cursor_or_erase_a_line():

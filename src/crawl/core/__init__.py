@@ -35,6 +35,7 @@ from .files import (  # noqa: F401
     list_folder,
     walk,
     IgnoreRules,
+    GitCannotAnswer,
     safe_read,
     DEFAULT_KEEP_EXT,
     DEFAULT_SKIP_DIR,
