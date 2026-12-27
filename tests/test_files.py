@@ -1267,6 +1267,14 @@ def _git_that(tmp_path, monkeypatch, when, does):
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
 
 
+def _another_owner(monkeypatch):
+    """git takes every folder for another user's, and no git config of this
+    machine tells it to trust them."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+
+
 def test_checkout_above_is_the_nearest_folder_with_a_git(tmp_path):
     repo = _with_a_clone(tmp_path)
     (repo / "deep" / "er").mkdir(parents=True)
@@ -1397,14 +1405,14 @@ def test_a_folder_with_a_stray_git_is_not_said_to_be_owned_by_another_user(tmp_p
     repo = tmp_path / "repo"
     _make_repository(repo)
     (repo / "sub" / ".git").mkdir(parents=True)
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    _another_owner(monkeypatch)
     assert "another user owns the folder" in _why(repo)
     assert "the .git there is not one that git can use" in _why(repo / "sub")
 
 
 def test_the_call_that_lists_files_never_trusts_the_folder_by_itself(tmp_path, monkeypatch):
     repo, asked, real = _with_a_clone(tmp_path), [], files.gitcmd.run
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    _another_owner(monkeypatch)
     monkeypatch.setattr(files.gitcmd, "run", lambda folder, *a, **kw: asked.append(a) or real(folder, *a, **kw))
     _why(repo)
     trusted = [a for a in asked if "safe.directory=*" in a]
