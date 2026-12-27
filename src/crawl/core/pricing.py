@@ -37,6 +37,13 @@ _PER_MILLION = {
     ("anthropic", "claude-fable-5-2"): {
         "input": 8.00, "output": 40.00, "cache_read": 0.20, "cache_write": 10.00,
     },
+    # Same page, read 2026-12-27. cache_write is the "5m cache writes" column.
+    ("anthropic", "claude-opus-5-6"): {
+        "input": 4.00, "output": 20.00, "cache_read": 0.20, "cache_write": 5.00,
+    },
+    ("anthropic", "claude-sonnet-5-6"): {
+        "input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50,
+    },
     # Same page, read 2026-12-19: "Claude Haiku 5.5 (for prompts up to 100,000
     # tokens)". cache_write is the 5-minute rate, the one crawl's breakpoint uses.
     ("anthropic", "claude-haiku-5-5"): {
@@ -103,6 +110,9 @@ INPUT_CEILINGS = {
     ("anthropic", "claude-fable-5-2"): 1_000_000,
     # Same source, read 2026-12-19.
     ("anthropic", "claude-haiku-5-5"): 1_000_000,
+    # Same source, read 2026-12-27.
+    ("anthropic", "claude-opus-5-6"): 1_000_000,
+    ("anthropic", "claude-sonnet-5-6"): 1_000_000,
     # "Maximum input tokens: 922,000", beside "1,050,000 context window" and
     # "128,000 max output tokens" --
     # developers.openai.com/api/docs/models/gpt-5.6-terra.md. Only the .md

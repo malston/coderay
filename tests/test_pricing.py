@@ -361,19 +361,38 @@ def test_removing_the_last_override_uncovers_the_builtin_price():
     ("claude-sonnet-5-5", (2.00, 10.00, 0.10, 2.50)),
     ("claude-opus-5-5", (4.00, 20.00, 0.20, 5.00)),
     ("claude-fable-5-2", (8.00, 40.00, 0.20, 10.00)),
+    # Same page and columns, read 2026-12-27.
+    ("claude-opus-5-6", (4.00, 20.00, 0.20, 5.00)),
+    ("claude-sonnet-5-6", (2.00, 10.00, 0.10, 2.50)),
 ])
-def test_the_claude_5_5_generation_is_priced_at_the_published_rates(model, per_million):
-    """Cache reads on these do not follow the 0.1x-of-input ratio: Sonnet 5.5
-    reads at 0.05x and Fable 5.2 at 0.025x, so each rate is the published one."""
+def test_the_claude_5_5_and_5_6_generations_are_priced_at_the_published_rates(model, per_million):
+    """Cache reads on these do not follow the 0.1x-of-input ratio: the Sonnet
+    and Opus models read at 0.05x and Fable 5.2 at 0.025x, so each rate is the
+    published one."""
     price = get_price("anthropic", model)
     assert price is not None
     assert [price[f] * 1_000_000 for f in ("input", "output", "cache_read", "cache_write")] \
         == pytest.approx(list(per_million))
 
 
-@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])
-def test_the_claude_5_5_generation_has_its_api_reported_ceiling(model):
-    """max_input_tokens from GET /v1/models/{id}, read 2026-11-16."""
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+def test_the_claude_5_6_generation_is_priced_flat_at_every_prompt_length(model):
+    """platform.claude.com/docs/en/about-claude/pricing, read 2026-12-27: "A
+    900k-token request is billed at the same per-token rate as a 9k-token
+    request." """
+    short = cost_for("anthropic", model, _usage(input_tokens=9_000, output_tokens=1_000))
+    long = cost_for("anthropic", model, _usage(input_tokens=900_000, output_tokens=100_000))
+    assert long == pytest.approx(100 * short)
+
+
+@pytest.mark.parametrize("model", [
+    # Read 2026-11-16.
+    "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2",
+    # Read 2026-12-27.
+    "claude-opus-5-6", "claude-sonnet-5-6",
+])
+def test_the_claude_5_5_and_5_6_generations_have_their_api_reported_ceilings(model):
+    """max_input_tokens from GET /v1/models/{id}."""
     from crawl.core.pricing import input_ceiling
 
     assert input_ceiling("anthropic", model) == 1_000_000
