@@ -24,11 +24,12 @@ from .pricing import cost_for, get_price, input_ceiling
 PRICING_CHARS_PER_TOKEN = {"anthropic": 2.5, "openai": 4, "gemini": 4}
 
 # Anthropic caches no prefix shorter than this. The minimum is 512 tokens on
-# claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2 and claude-haiku-5-5
-# and 1,024 on claude-sonnet-5 (platform.claude.com/docs/en/build-with-claude/
-# prompt-caching, "Cache limitations", read 2026-12-19); the larger stands for
-# all of them, so a prefix between the two is priced at full input, the safe
-# side for a cost floor.
+# claude-sonnet-5-5, claude-sonnet-5-6, claude-opus-5-5, claude-opus-5-6,
+# claude-fable-5-2 and claude-haiku-5-5 and 1,024 on claude-sonnet-5
+# (platform.claude.com/docs/en/build-with-claude/prompt-caching, "Cache
+# limitations", read 2026-12-27); the larger stands for all of them, so a
+# prefix between the two is priced at full input, the safe side for a cost
+# floor.
 MIN_CACHEABLE_TOKENS = 1024
 
 

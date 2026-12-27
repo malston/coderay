@@ -21,7 +21,7 @@ A variable already set in the shell wins over the file, and a flag wins over bot
 | `CODEBASE_BUDGET` | Characters of repository text sent to the model. `--codebase-budget` overrides it for one run | [per analysis](#default-codebase-budgets) |
 | `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` | Where the response cache and `pricing.json` live. Shell only, never read from `.env` | `~/.cache`, `~/.config` |
 
-Prices for a model outside those defaults go in `pricing.json`. [Pricing overrides](estimate-token-usage.md#pricing-overrides) gives its format.
+Prices for a model with no built-in price go in `pricing.json`. [Pricing overrides](estimate-token-usage.md#pricing-overrides) gives its format.
 
 ## Flags
 
