@@ -49,8 +49,8 @@ def test_init_writes_every_curated_model_in_dollars_per_million(tmp_path):
     written = _written(tmp_path)
     curated = _load_script().CURATED
     assert set(written) == set(curated)
-    assert written["anthropic:claude-sonnet-5"]["input"] == 2.00
-    assert written["anthropic:claude-sonnet-5"]["output"] == 10.00
+    assert written["anthropic:claude-opus-5"]["input"] == 5.00
+    assert written["anthropic:claude-opus-5"]["output"] == 25.00
 
 
 def test_every_curated_entry_records_where_its_numbers_came_from(tmp_path):
@@ -75,7 +75,7 @@ def test_curated_numbers_match_the_figures_published_today():
     assert curated["anthropic:claude-opus-5"]["cache_read"] == 0.50
     assert curated["anthropic:claude-haiku-4-5"]["output"] == 5.00
     assert curated["openai:gpt-6-astra"]["output"] == 50.00
-    assert curated["gemini:gemini-3.8-flash"]["input"] == 0.75
+    assert curated["gemini:gemini-3.7-flash"]["input"] == 0.75
 
 
 def test_no_curated_entry_shadows_a_built_in_tier():
@@ -86,6 +86,16 @@ def test_no_curated_entry_shadows_a_built_in_tier():
     from crawl.core.pricing import _TIERS
     tiered = {f"{provider}:{model}" for provider, model in _TIERS}
     assert not tiered & set(_load_script().CURATED)
+
+
+def test_no_curated_entry_has_a_built_in_price():
+    """An override wins over the built-in table, so seeding a model that is in
+    both would hide every later correction of its built-in price from anyone
+    who ran `make pricing` (agent-projects-nxg0)."""
+    from crawl.core.pricing import BUILTIN_PRICES
+    built_in = {f"{provider}:{model}" for provider, model in BUILTIN_PRICES}
+    in_both = sorted(built_in & set(_load_script().CURATED))
+    assert not in_both, f"built in already, so not to be seeded: {', '.join(in_both)}"
 
 
 def test_openai_and_gemini_entries_record_no_cache_write_cost():
@@ -100,23 +110,23 @@ def test_openai_and_gemini_entries_record_no_cache_write_cost():
 
 
 def test_init_leaves_an_entry_you_already_edited_alone(tmp_path):
-    _run(tmp_path, "add", "anthropic", "claude-sonnet-5",
+    _run(tmp_path, "add", "anthropic", "claude-opus-5",
          "--input", "1.0", "--output", "2.0", "--cache-read", "0.1",
          "--cache-write", "1.25", "--source", "https://example.com/mine")
 
     _run(tmp_path, "init")
 
-    assert _written(tmp_path)["anthropic:claude-sonnet-5"]["input"] == 1.0
+    assert _written(tmp_path)["anthropic:claude-opus-5"]["input"] == 1.0
 
 
 def test_init_force_overwrites_an_edited_entry(tmp_path):
-    _run(tmp_path, "add", "anthropic", "claude-sonnet-5",
+    _run(tmp_path, "add", "anthropic", "claude-opus-5",
          "--input", "1.0", "--output", "2.0", "--cache-read", "0.1",
          "--cache-write", "1.25", "--source", "https://example.com/mine")
 
     _run(tmp_path, "init", "--force")
 
-    assert _written(tmp_path)["anthropic:claude-sonnet-5"]["input"] == 2.00
+    assert _written(tmp_path)["anthropic:claude-opus-5"]["input"] == 5.00
 
 
 def test_init_keeps_a_model_that_is_not_in_the_curated_table(tmp_path):
@@ -191,10 +201,10 @@ def test_add_refuses_a_negative_price(tmp_path):
 def test_remove_drops_one_entry_and_leaves_the_rest(tmp_path):
     _run(tmp_path, "init")
 
-    _run(tmp_path, "remove", "anthropic", "claude-sonnet-5")
+    _run(tmp_path, "remove", "anthropic", "claude-haiku-4-5")
 
     written = _written(tmp_path)
-    assert "anthropic:claude-sonnet-5" not in written
+    assert "anthropic:claude-haiku-4-5" not in written
     assert "anthropic:claude-opus-5" in written
 
 

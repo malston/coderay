@@ -13,7 +13,7 @@ install-global: ## Install the crawl CLI onto your PATH via uv tool
 uninstall: ## Uninstall the crawl CLI
 	uv tool uninstall crawl
 
-pricing: ## Seed ~/.config/crawl/pricing.json with current model prices
+pricing: ## Seed ~/.config/crawl/pricing.json with prices crawl lacks
 	uv run scripts/pricing_overrides.py init
 
 test: ## Run the test suite
