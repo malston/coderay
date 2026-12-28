@@ -12,6 +12,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from collections import Counter
 
 import pytest
 
@@ -942,6 +943,70 @@ def test_the_two_agent_docs_describe_the_preview_identically(opening):
         return found[0]
 
     assert bullet(claude) == bullet(agents)
+
+
+CONVENTIONS_HEADING = "## Conventions & Patterns"
+
+
+def _opening(line):
+    """Enough of a line to find it by: some bullets run past 3,000 characters."""
+    return line[:60]
+
+
+def _convention_lines(doc):
+    """Every line of the doc's conventions section that is not blank, whether it
+    opens a bullet or not, so a wrapped line, an indented one or a loose
+    paragraph counts too. In AGENTS.md the section ends at the block the beads
+    tool writes, which comes before the next heading."""
+    lines = pathlib.Path(doc).read_text(encoding="utf-8").splitlines()
+    headings = lines.count(CONVENTIONS_HEADING)
+    assert headings == 1, f"{doc}: expected one {CONVENTIONS_HEADING!r} heading, found {headings}"
+    section = []
+    for line in lines[lines.index(CONVENTIONS_HEADING) + 1:]:
+        if line.startswith(("## ", "<!-- BEGIN BEADS")):
+            break
+        if line.strip():
+            section.append(line)
+    assert any(line.startswith("- ") for line in section), (
+        f"{doc}: no bullets under {CONVENTIONS_HEADING!r}")
+    return section
+
+
+def _convention_differences(claude, agents):
+    """What the two sections do not share, one message per line, each naming the
+    file at fault; the first line out of place when only the order differs."""
+    def lacks(doc, section, line):
+        return f"{doc} {'has fewer copies of' if line in section else 'lacks'}: {_opening(line)!r}"
+
+    only_claude = list((Counter(claude) - Counter(agents)).elements())
+    only_agents = list((Counter(agents) - Counter(claude)).elements())
+    messages = []
+    for line in only_claude:
+        twin = next((other for other in only_agents if _opening(other) == _opening(line)), None)
+        if twin is None:
+            messages.append(lacks("AGENTS.md", agents, line))
+            continue
+        only_agents.remove(twin)
+        at = len(os.path.commonprefix([line, twin]))
+        messages.append(f"AGENTS.md differs from CLAUDE.md in: {_opening(line)!r}, character {at}:\n"
+                        f"    CLAUDE.md has {line[at:at + 60]!r}\n"
+                        f"    AGENTS.md has {twin[at:at + 60]!r}")
+    messages += [lacks("CLAUDE.md", claude, line) for line in only_agents]
+    if not messages:
+        messages = [f"the order differs: CLAUDE.md has {_opening(ours)!r} where "
+                    f"AGENTS.md has {_opening(theirs)!r}"
+                    for ours, theirs in zip(claude, agents) if ours != theirs][:1]
+    return messages
+
+
+def test_the_two_agent_docs_hold_the_same_conventions():
+    """An agent reads one of the two files, so a convention that is only in the
+    other is one it is never told."""
+    differences = _convention_differences(_convention_lines("CLAUDE.md"),
+                                          _convention_lines("AGENTS.md"))
+    if differences:
+        pytest.fail("CLAUDE.md and AGENTS.md differ under "
+                    f"{CONVENTIONS_HEADING!r}:\n" + "\n".join(differences), pytrace=False)
 
 
 def test_neither_agent_doc_names_the_removed_dry_run_flag():
