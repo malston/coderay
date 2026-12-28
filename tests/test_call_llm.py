@@ -89,7 +89,9 @@ def test_cache_dir_is_not_world_or_group_readable(tmp_path):
     assert mode & (stat.S_IRWXG | stat.S_IRWXO) == 0
 
 
-def _fake_anthropic_module(stop_reason, text="hi", block_type="text"):
+def _fake_anthropic_module(stop_reason, text="hi", block_type="text", tokens=(0, 0), **fields):
+    """`text=None` is a message with no content blocks. `fields` are set on the
+    message as they are, such as `stop_details`, which it has only when given."""
     fake = types.ModuleType("anthropic")
 
     class Block:
@@ -98,16 +100,16 @@ def _fake_anthropic_module(stop_reason, text="hi", block_type="text"):
             self.text = text
 
     class Usage:
-        input_tokens = 0
-        output_tokens = 0
+        input_tokens, output_tokens = tokens
         cache_read_input_tokens = 0
         cache_creation_input_tokens = 0
 
     class Resp:
         def __init__(self):
             self.stop_reason = stop_reason
-            self.content = [Block()]
+            self.content = [] if text is None else [Block()]
             self.usage = Usage()
+            vars(self).update(fields)
 
     class Messages:
         def stream(self, **kwargs):
@@ -656,6 +658,101 @@ def test_healthy_anthropic_response_is_cached_and_returned(monkeypatch, tmp_path
     monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("end_turn", text="ok"))
     assert call_llm("prompt") == "ok"
     assert list(tmp_path.iterdir())
+
+
+def _stop_details(category=None, explanation=None):
+    return types.SimpleNamespace(type="refusal", category=category, explanation=explanation)
+
+
+def _declined(monkeypatch, text=None, **fields):
+    """The failure `call_llm` raises for a reply Anthropic declined."""
+    monkeypatch.setitem(sys.modules, "anthropic",
+                        _fake_anthropic_module("refusal", text=text, **fields))
+    with pytest.raises(SystemExit) as excinfo:
+        call_llm("prompt")
+    assert type(excinfo.value).__name__ == "RequestDeclined"
+    return excinfo.value
+
+
+def test_a_reply_declined_partway_is_not_returned_or_saved(monkeypatch, tmp_path):
+    """agent-projects-dmf2. The blocks before the refusal are incomplete, so
+    they must not pass for a whole reply, now or from the cache."""
+    failure = _declined(monkeypatch, text="half", stop_details=_stop_details())
+    assert "half" not in str(failure)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_request_declined_before_any_text_is_not_an_empty_reply(monkeypatch, tmp_path):
+    failure = _declined(monkeypatch, text=None, stop_details=_stop_details())
+    assert "empty response" not in str(failure)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_declined_reply_still_records_its_usage(monkeypatch):
+    """A refusal partway is billed for the input and the output up to it."""
+    call_llm_module.reset_usage()
+    _declined(monkeypatch, text="half", tokens=(500, 40), stop_details=_stop_details())
+    [record] = call_llm_module.get_usage()
+    assert (record["input_tokens"], record["output_tokens"]) == (500, 40)
+
+
+NEXT_STEP = "another model, set with ANTHROPIC_MODEL, may answer"
+
+
+@pytest.mark.parametrize("fields,message", [
+    ({"stop_details": _stop_details("cyber", "This request could enable cyber harm.")},
+     f"Anthropic declined the request (stop_reason=refusal, category=cyber); {NEXT_STEP}. "
+     "Anthropic's explanation: This request could enable cyber harm."),
+    ({"stop_details": _stop_details("a_category_from_next_year")},
+     "Anthropic declined the request (stop_reason=refusal, "
+     f"category=a_category_from_next_year); {NEXT_STEP}"),
+    ({"stop_details": _stop_details(explanation="No category fits.")},
+     f"Anthropic declined the request (stop_reason=refusal); {NEXT_STEP}. "
+     "Anthropic's explanation: No category fits."),
+    ({"stop_details": _stop_details()},
+     f"Anthropic declined the request (stop_reason=refusal); {NEXT_STEP}"),
+    ({"stop_details": None},
+     f"Anthropic declined the request (stop_reason=refusal); {NEXT_STEP}"),
+    ({}, f"Anthropic declined the request (stop_reason=refusal); {NEXT_STEP}"),
+], ids=["both", "unknown-category", "explanation-only", "both-null", "null-details", "no-details"])
+def test_a_declined_request_says_why_and_what_to_do(monkeypatch, fields, message):
+    assert str(_declined(monkeypatch, **fields)) == message
+
+
+def test_the_reason_for_a_declined_request_is_made_safe_for_the_terminal(monkeypatch):
+    message = str(_declined(monkeypatch, stop_details=_stop_details(
+        "cy\x1bber\nNOTE: a", "Not\x1b allowed.\nNOTE: b")))
+    assert "category=cyber NOTE: a)" in message
+    assert message.endswith("explanation: Not allowed. NOTE: b")
+    assert message.isprintable()
+
+
+def test_a_crafted_reason_for_a_declined_request_cannot_fill_the_terminal(monkeypatch):
+    message = str(_declined(monkeypatch, stop_details=_stop_details("c" * 9000, "e" * 9000)))
+    assert message.count("c" * 80) == 1 and "c" * 81 not in message
+    assert "e" * 4096 in message and "e" * 4097 not in message
+    assert NEXT_STEP in message
+
+
+def test_a_declined_request_is_not_retried_by_a_node(monkeypatch):
+    """The same request is usually declined again, and each try can be billed."""
+    from pocketflow import Node
+
+    class Asking(Node):
+        def exec(self, prep_res):
+            return call_llm("prompt")
+
+    monkeypatch.setitem(sys.modules, "anthropic", _fake_anthropic_module("refusal", text=None))
+    call_llm_module.reset_usage()
+    with pytest.raises(SystemExit, match="Anthropic declined"):
+        Asking(max_retries=3, wait=0).run({})
+    assert len(call_llm_module.get_usage()) == 1
+
+
+def test_request_declined_is_importable_from_core():
+    from crawl.core import RequestDeclined
+
+    assert RequestDeclined is call_llm_module.RequestDeclined
 
 
 def test_unknown_provider_raises_a_helpful_error(monkeypatch):
@@ -1358,7 +1455,8 @@ def test_every_deterministic_failure_stays_out_of_a_retry_loop():
         assert not issubclass(cls, Exception), f"{cls.__name__} is still an Exception"
 
     assert set(call_llm_module.DETERMINISTIC_FAILURES) == {
-        call_llm_module.ResponseTruncated, call_llm_module.PromptTooLarge}
+        call_llm_module.ResponseTruncated, call_llm_module.PromptTooLarge,
+        call_llm_module.RequestDeclined}
 
 
 def _caught_names(handler):

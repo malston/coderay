@@ -2,7 +2,7 @@ import pytest
 
 import crawl.core.llm as llm_module
 from crawl.core.call_llm import (CACHE_BREAKPOINT, DETERMINISTIC_FAILURES, EmptyReply,
-                                 PromptTooLarge, ResponseTruncated)
+                                 PromptTooLarge, RequestDeclined, ResponseTruncated)
 from crawl.analyses.interfaces import nodes as n
 
 CARDS = "### Booking (12)\nbody\n\n### Auth (3)\nbody\n"
@@ -725,7 +725,8 @@ def test_a_diagram_call_that_hits_a_deterministic_failure_does_not_end_the_run(
     assert shared["sequence_md"] == ""
     assert shared["sequence_error"] == {
         ResponseTruncated: "the model's reply was cut off before it finished",
-        PromptTooLarge: "the prompt was larger than the model accepts"}[failure]
+        PromptTooLarge: "the prompt was larger than the model accepts",
+        RequestDeclined: "the model's provider declined the request"}[failure]
     out = capsys.readouterr().out
     assert out.count("could not be drawn") == 1
     # The message names the setting to raise, so it reaches the console whole.

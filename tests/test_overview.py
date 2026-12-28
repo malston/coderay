@@ -166,3 +166,24 @@ def test_a_truncated_overview_is_attempted_only_once(monkeypatch):
                  max_retries=3, wait=0).run({})
 
     assert len(attempts) == 1
+
+
+def test_overview_stays_non_fatal_when_the_request_is_declined(monkeypatch, capsys):
+    """Same promise, and one attempt: the same request is usually declined
+    again, and each try can be billed (agent-projects-dmf2)."""
+    from crawl.core.call_llm import RequestDeclined
+
+    attempts = []
+
+    def declined(prompt):
+        attempts.append(1)
+        raise RequestDeclined("Anthropic declined the request (stop_reason=refusal)")
+
+    monkeypatch.setattr("crawl.core.overview.call_llm", declined)
+    shared = {}
+    OverviewNode(lambda sh: {"name": "n", "what": "w", "sections": SECTIONS},
+                 max_retries=3, wait=0).run(shared)
+
+    assert len(attempts) == 1
+    assert shared["overview"] == {"welcome": "", "intros": {}}
+    assert "Overview failed (RequestDeclined: Anthropic declined" in capsys.readouterr().out

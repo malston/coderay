@@ -6,6 +6,7 @@ from .call_llm import (  # noqa: F401
     DETERMINISTIC_FAILURES,
     EmptyReply,
     PromptTooLarge,
+    RequestDeclined,
     ResponseTruncated,
     call_llm,
     get_usage,

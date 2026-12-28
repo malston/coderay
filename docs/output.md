@@ -56,7 +56,7 @@ Every file crawl writes, the cache and the pricing file included, goes whole int
 
 ## When a run stops early
 
-A run can fail on a bad LLM response after retries, a network error or a fault while writing the report, and you can interrupt it with Ctrl-C. Crawl then writes `run_state.json`, so you can see how far the run got without rerunning the whole pipeline. It holds each result the analysis had finished, a tour's completed chapters included. It leaves out the source text the run read and other large inputs that a rerun reads again without the model.
+A run can fail on a bad LLM response after retries, a request that Anthropic declines, a network error or a fault while writing the report, and you can interrupt it with Ctrl-C. Crawl then writes `run_state.json`, so you can see how far the run got without rerunning the whole pipeline. It holds each result the analysis had finished, a tour's completed chapters included. It leaves out the source text the run read and other large inputs that a rerun reads again without the model.
 
 A run that stops before the first model call writes the file too, if the crawl had stored anything by then. It then holds only facts from the crawl, such as counts.
 

@@ -183,13 +183,22 @@ class PromptTooLarge(SystemExit):
     retry here costs only time since no call is made (coderay-cvi)."""
 
 
-# The failures no retry can recover from. Both derive from SystemExit, which a
-# node's retry loop does not match because it catches Exception; the message
-# then reaches the user without a traceback, and `keeping_results` names
-# SystemExit so a run still writes the results it already paid for. Bypassing
-# the retry loop bypasses `exec_fallback` with it, so a node that must survive
-# one of these handles it itself rather than relying on that hook.
-DETERMINISTIC_FAILURES = (ResponseTruncated, PromptTooLarge)
+class RequestDeclined(SystemExit):
+    """The provider declined to answer the prompt for what it asks, not for its
+    size, which is PromptTooLarge. The same request to the same model is
+    usually declined again, and each try can be billed, so a node does not
+    retry it (agent-projects-dmf2)."""
+
+
+# The failures a node does not retry. A cut-off reply or an oversized prompt
+# comes back the same every time; a declined request usually does, and another
+# try can be billed. All derive from SystemExit, which a node's retry loop does
+# not match because it catches Exception; the message then reaches the user
+# without a traceback, and `keeping_results` names SystemExit so a run still
+# writes the results it already paid for. Bypassing the retry loop bypasses
+# `exec_fallback` with it, so a node that must survive one of these handles it
+# itself rather than relying on that hook.
+DETERMINISTIC_FAILURES = (ResponseTruncated, PromptTooLarge, RequestDeclined)
 
 
 class EmptyReply(RuntimeError):
@@ -199,7 +208,8 @@ class EmptyReply(RuntimeError):
     without the reply can tell it from a wrong provider name or missing usage
     data. A provider's block that comes back with no text also arrives as
     this, except a Gemini candidate stopped with a reason, which raises a plain
-    RuntimeError (agent-projects-iaq1.1)."""
+    RuntimeError, and a reply Anthropic refused, which raises RequestDeclined
+    (agent-projects-iaq1.1)."""
 
 
 def _too_large(detail, hint=INPUT_HINT):
@@ -248,6 +258,19 @@ def _api_detail(e):
 
 def _truncated(detail, hint=None):
     return ResponseTruncated(f"{detail}; {hint or _output_hint()}")
+
+
+def _declined(details):
+    """The failure for a reply with stop_reason=refusal. `details` is the
+    message's `stop_details`, which can be missing; its category and its
+    explanation can each be null, and the category one this SDK does not know."""
+    category = printable(getattr(details, "category", None), 80)
+    explanation = printable(getattr(details, "explanation", None), PATH_LIMIT)
+    return RequestDeclined(
+        "Anthropic declined the request (stop_reason=refusal"
+        + (f", category={category}" if category else "")
+        + "); another model, set with ANTHROPIC_MODEL, may answer"
+        + (f". Anthropic's explanation: {explanation}" if explanation else ""))
 
 
 def max_output_tokens():
@@ -458,6 +481,12 @@ def call_llm(prompt: str) -> str:
                 "Anthropic stopped at the context window "
                 "(stop_reason=model_context_window_exceeded): the input plus "
                 "the requested output did not fit", INPUT_OR_OUTPUT_HINT)
+        if resp.stop_reason == "refusal":
+            # Whatever text came first is incomplete, so it is neither returned
+            # nor quoted. The stop reason alone says so: the content can be
+            # empty or not, and the details can be null.
+            # https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/responses
+            raise _declined(getattr(resp, "stop_details", None))
         text_block = next((b for b in resp.content if getattr(b, "type", None) == "text"), None)
         text = text_block.text if text_block else None
 
