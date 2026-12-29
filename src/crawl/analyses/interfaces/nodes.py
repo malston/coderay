@@ -18,8 +18,8 @@ from pocketflow import Node
 
 from crawl.core.drop_advice import convention_pointer, significant_drop
 from crawl.core import (DETERMINISTIC_FAILURES, Counts, EmptyReply, PromptTooLarge,
-                        ResponseTruncated, bundle_first, call_llm, card_call,
-                        prompt_label, read_prompt, fill, untrusted, yaml_call)
+                        RequestDeclined, ResponseTruncated, bundle_first, call_llm,
+                        card_call, prompt_label, read_prompt, fill, untrusted, yaml_call)
 from crawl.core import patterns
 from crawl.core.preview import PATH_LIMIT
 from crawl.core.text import printable
@@ -226,6 +226,7 @@ def _pick_endpoint(menu, routes):
 UNDRAWN = {
     ResponseTruncated: "the model's reply was cut off before it finished",
     PromptTooLarge: "the prompt was larger than the model accepts",
+    RequestDeclined: "the model's provider declined the request",
     AssertionError: "the model's last reply had no sequence diagram in it",
     EmptyReply: "the model's last reply was empty",
 }
@@ -294,16 +295,17 @@ class EndpointSequence(Node):
             # An AssertionError arrives with yaml_call's four retries already
             # spent on a reply it could not use. A DETERMINISTIC_FAILURE
             # arrives on the first attempt instead: yaml_call calls call_llm
-            # outside its try, so neither class was ever a candidate for those
+            # outside its try, so none of them was ever a candidate for those
             # retries. They are named here because they derive from SystemExit
             # and so pass through this node's own retry loop, which catches
             # Exception -- and the default exec_fallback only re-raises, so
             # nothing downstream would catch them either. A pick that overran
-            # the output cap or was refused for its size is as unusable as a
-            # ragged one, and the docstring above promises to survive it, so
-            # the promise is kept here or the run ends before write_report,
-            # losing the diagram, the overview and the report itself
-            # (keeping_results still dumps what shared holds -- coderay-mvy).
+            # the output cap, was refused for its size or was declined is as
+            # unusable as a ragged one, and the docstring above promises to
+            # survive it, so the promise is kept here or the run ends before
+            # write_report, losing the diagram, the overview and the report
+            # itself (keeping_results still dumps what shared holds --
+            # coderay-mvy).
             #
             # Only the pick is lost: the fallback below still draws a diagram.
             # Step 2 is a separate call that may well succeed, since its routes
@@ -368,7 +370,8 @@ class EndpointSequence(Node):
             with prompt_label("endpoint-sequence"):
                 md = call_llm(prompt).strip()
         except DETERMINISTIC_FAILURES as e:
-            # Not retried: the same prompt would bill the same failure again.
+            # Not retried: the same prompt would most likely fail the same way,
+            # and could be billed again.
             return _undrawn(result, e)
         except EmptyReply as e:
             ctx["no_diagram"] += 1
