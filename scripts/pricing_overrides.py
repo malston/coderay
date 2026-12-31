@@ -40,7 +40,6 @@ PRICE_FIELDS = ("input", "output", "cache_read", "cache_write")
 
 ANTHROPIC = "https://claude.com/pricing"
 OPENAI = "https://developers.openai.com/api/docs/pricing"
-GEMINI = "https://ai.google.dev/gemini-api/docs/pricing"
 
 # Read from the pages named above on 2026-09-13.
 #
@@ -49,22 +48,18 @@ GEMINI = "https://ai.google.dev/gemini-api/docs/pricing"
 # is $0.25 against a $10.00 input, which is 0.025x. Each rate below is the
 # published figure, never a computed one.
 #
-# OpenAI and Gemini bill no per-token cache write, so those entries record 0.0.
-# Gemini's is not "no charge": it bills cache storage by the hour, which a
-# per-token field cannot express, and crawl does not model it.
-#
-# TODO(2026-12-31): every gemini entry is promotional through this date and
-# doubles on 2027-01-01. Reverify against the page and update, or remove them.
+# The OpenAI entries hold a cache_write of 0.0 because crawl records no cache
+# writes for OpenAI: call_llm books every prompt token as input.
 #
 # Every model with a built-in price is absent: an override wins over the
 # built-in table, so an entry here would hide a later correction of that price.
 # For gpt-5.6-terra, which is built in with two tiers, it would also replace
 # both with one flat price (coderay-6ac).
 #
-# Two families are deliberately absent. gpt-5.6-sol is promotional only through
-# 2026-11-21, sooner than anything else here. Every Gemini Pro model prices in
-# two tiers, at or under 200k tokens and above it, which one flat number cannot
-# express -- add the tier you actually run under with `add`.
+# Two families are deliberately absent. gpt-5.6-sol had a promotional price when
+# this table was read. Every Gemini Pro model prices in two tiers, at or under
+# 200k tokens and above it, which one flat number cannot express -- add the tier
+# you actually run under with `add`.
 CURATED = {
     "anthropic:claude-fable-5-1": {
         "input": 10.00, "output": 50.00, "cache_read": 0.25, "cache_write": 12.50,
@@ -85,10 +80,6 @@ CURATED = {
     "openai:gpt-5.6-luna": {
         "input": 0.20, "output": 1.20, "cache_read": 0.02, "cache_write": 0.0,
         "source": OPENAI, "verified": "2026-09-13",
-    },
-    "gemini:gemini-3.7-flash": {
-        "input": 0.75, "output": 3.75, "cache_read": 0.075, "cache_write": 0.0,
-        "source": GEMINI, "verified": "2026-09-13",
     },
 }
 

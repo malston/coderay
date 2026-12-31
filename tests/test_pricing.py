@@ -375,6 +375,16 @@ def test_the_claude_5_5_and_5_6_generations_are_priced_at_the_published_rates(mo
         == pytest.approx(list(per_million))
 
 
+def test_gemini_3_8_flash_is_priced_at_the_published_rates():
+    """aistudio.google.com/docs/pricing, Standard, paid tier, read 2026-12-30:
+    the rates starting 2027-01-01. cache_write is 0.0 because Google bills
+    cache storage by the hour, which a per-token field cannot express."""
+    price = get_price("gemini", "gemini-3.8-flash")
+    assert price is not None
+    assert [price[f] * 1_000_000 for f in ("input", "output", "cache_read", "cache_write")] \
+        == pytest.approx([1.50, 7.50, 0.15, 0.0])
+
+
 @pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
 def test_the_claude_5_6_generation_is_priced_flat_at_every_prompt_length(model):
     """platform.claude.com/docs/en/about-claude/pricing, read 2026-12-27: "A
