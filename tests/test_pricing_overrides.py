@@ -63,19 +63,30 @@ def test_every_curated_entry_records_where_its_numbers_came_from(tmp_path):
 
 
 def test_curated_numbers_match_the_figures_published_today():
-    """Pinned against the vendor pricing pages read on 2026-09-13. Fable 5.1 is
-    the entry most easily got wrong: every other Anthropic model prices its
-    cache read at 0.1x input, and Fable 5.1 prices it at 0.025x ($0.25 against
-    a $10.00 input), so a table that computes the rate instead of recording it
-    overcharges that row fourfold."""
-    curated = _load_script().CURATED
+    """Pinned against the vendor pricing pages read on 2026-09-13, the whole
+    table at once, so a changed figure, a dropped entry and an added one all
+    fail. Fable 5.1 is the entry most easily got wrong: the other Anthropic
+    models here price their cache read at 0.1x input, and Fable 5.1 prices it
+    at 0.025x ($0.25 against a $10.00 input), so a table that computes the rate
+    instead of recording it overcharges that row fourfold."""
+    published = {
+        "anthropic:claude-fable-5-1": {
+            "input": 10.00, "output": 50.00, "cache_read": 0.25, "cache_write": 12.50},
+        "anthropic:claude-opus-5": {
+            "input": 5.00, "output": 25.00, "cache_read": 0.50, "cache_write": 6.25},
+        "anthropic:claude-haiku-4-5": {
+            "input": 1.00, "output": 5.00, "cache_read": 0.10, "cache_write": 1.25},
+        # No cache_write on these two: the table's 0.0 is not a published
+        # figure. test_openai_entries_record_no_cache_write_cost holds it.
+        "openai:gpt-6-astra": {"input": 10.00, "output": 50.00, "cache_read": 1.00},
+        "openai:gpt-5.6-luna": {"input": 0.20, "output": 1.20, "cache_read": 0.02},
+    }
 
-    assert curated["anthropic:claude-fable-5-1"]["cache_read"] == 0.25
-    assert curated["anthropic:claude-fable-5-1"]["input"] == 10.00
-    assert curated["anthropic:claude-opus-5"]["cache_read"] == 0.50
-    assert curated["anthropic:claude-haiku-4-5"]["output"] == 5.00
-    assert curated["openai:gpt-6-astra"]["output"] == 50.00
-    assert curated["gemini:gemini-3.7-flash"]["input"] == 0.75
+    curated = {
+        key: {field: value for field, value in entry.items() if field in published.get(key, {})}
+        for key, entry in _load_script().CURATED.items()
+    }
+    assert curated == published
 
 
 def test_no_curated_entry_shadows_a_built_in_tier():
@@ -98,15 +109,16 @@ def test_no_curated_entry_has_a_built_in_price():
     assert not in_both, f"built in already, so not to be seeded: {', '.join(in_both)}"
 
 
-def test_openai_and_gemini_entries_record_no_cache_write_cost():
-    """Neither vendor bills a per-token cache write: OpenAI has no such charge,
-    and Gemini bills cache storage by the hour, which no per-token field can
-    express. Zero here is a recorded fact, not a missing number."""
-    curated = _load_script().CURATED
+def test_openai_entries_record_no_cache_write_cost():
+    """crawl records no cache writes for OpenAI: the OpenAI branch of call_llm
+    books every prompt token as input. So a rate here would never be applied,
+    and these entries hold 0.0."""
+    openai = {key: entry for key, entry in _load_script().CURATED.items()
+              if key.startswith("openai:")}
 
-    for key, entry in curated.items():
-        if key.startswith(("openai:", "gemini:")):
-            assert entry["cache_write"] == 0.0, f"{key} should record no cache write cost"
+    assert openai, "no OpenAI entry left for this test to check"
+    for key, entry in openai.items():
+        assert entry["cache_write"] == 0.0, f"{key} should record no cache write cost"
 
 
 def test_init_leaves_an_entry_you_already_edited_alone(tmp_path):

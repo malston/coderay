@@ -7,7 +7,7 @@ happens to equal 0.1x and 1.25x of its input rate, and not every model does
 (claude-sonnet-5-5 reads cache at 0.05x of input). Take
 the rate the page publishes rather than computing one.
 See docs/superpowers/specs/2026-08-28-token-cost-reporting-design.md
-for sourcing and promotional-pricing expiry dates.
+for sourcing.
 """
 
 import json
@@ -52,10 +52,10 @@ _PER_MILLION = {
     ("openai", "gpt-5.6-terra"): {
         "input": 2.00, "output": 12.00, "cache_read": 0.20, "cache_write": 0.0,
     },
-    # TODO(2026-12-31): promotional pricing expiry -- reverify against Google's
-    # published rates after this date.
+    # aistudio.google.com/docs/pricing, Standard, paid tier, read 2026-12-30.
+    # These are the rates starting 2027-01-01.
     ("gemini", "gemini-3.8-flash"): {
-        "input": 0.75, "output": 3.75, "cache_read": 0.075,
+        "input": 1.50, "output": 7.50, "cache_read": 0.15,
         "cache_write": 0.0,  # not modeled: Gemini bills cache storage hourly, not per-token
     },
 }
