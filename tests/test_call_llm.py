@@ -214,7 +214,9 @@ def test_anthropic_call_raises_when_usage_object_is_missing(monkeypatch):
 
 
 def _fake_openai_module_with_usage(prompt_tokens, completion_tokens, text="ok",
-                                   finish_reason="stop"):
+                                   finish_reason="stop", **fields):
+    """`fields` are set on the message as they are, such as `refusal`, which it
+    has only when given."""
     fake = types.ModuleType("openai")
 
     class Usage:
@@ -230,6 +232,7 @@ def _fake_openai_module_with_usage(prompt_tokens, completion_tokens, text="ok",
 
     Choice.finish_reason = finish_reason
     Choice.message = Message()
+    vars(Choice.message).update(fields)
 
     class Resp:
         choices = [Choice()]
@@ -753,6 +756,122 @@ def test_request_declined_is_importable_from_core():
     from crawl.core import RequestDeclined
 
     assert RequestDeclined is call_llm_module.RequestDeclined
+
+
+def _openai_replies(monkeypatch, finish_reason="stop", text=None, tokens=(1, 1), **fields):
+    """Have OpenAI answer every call with this one reply."""
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setitem(sys.modules, "openai", _fake_openai_module_with_usage(
+        *tokens, text=text, finish_reason=finish_reason, **fields))
+
+
+def _declined_by_openai(monkeypatch, *reply, **fields):
+    """The failure `call_llm` raises for a reply OpenAI declined or filtered."""
+    _openai_replies(monkeypatch, *reply, **fields)
+    with pytest.raises(call_llm_module.RequestDeclined) as excinfo:
+        call_llm("prompt")
+    return excinfo.value
+
+
+@pytest.mark.parametrize("finish_reason,text,refusal", [
+    ("content_filter", "half", None),
+    ("content_filter", None, None),
+    ("stop", None, "I can't help with that."),
+    ("stop", "half", "I can't help with that."),
+], ids=["filtered-partway", "filtered-with-no-text", "refused", "refused-beside-text"])
+def test_a_reply_openai_declined_or_filtered_is_not_returned_or_saved(
+        monkeypatch, tmp_path, finish_reason, text, refusal):
+    """agent-projects-bhvi. Each arrives as a normal success. Text beside a
+    filter stop or a refusal must not pass for a whole reply, now or from the
+    cache, and a reply with no text has a reason to give."""
+    failure = _declined_by_openai(monkeypatch, finish_reason, text, refusal=refusal)
+    assert "half" not in str(failure)
+    assert "empty response" not in str(failure)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("finish_reason,refusal", [
+    ("content_filter", None), ("stop", "No."), ("length", "No.")])
+def test_a_reply_openai_declined_or_filtered_still_records_its_usage(
+        monkeypatch, finish_reason, refusal):
+    call_llm_module.reset_usage()
+    _declined_by_openai(monkeypatch, finish_reason, "half", (500, 40), refusal=refusal)
+    [record] = call_llm_module.get_usage()
+    assert (record["input_tokens"], record["output_tokens"]) == (500, 40)
+
+
+OPENAI_NEXT_STEP = "another model, set with OPENAI_MODEL, may answer"
+
+
+@pytest.mark.parametrize("finish_reason,refusal,message", [
+    ("content_filter", None,
+     f"OpenAI stopped the reply (finish_reason=content_filter); {OPENAI_NEXT_STEP}"),
+    ("stop", "I can't help with that.",
+     f"OpenAI declined the request; {OPENAI_NEXT_STEP}. "
+     "OpenAI's refusal message: I can't help with that."),
+    ("content_filter", "I can't help with that.",
+     f"OpenAI stopped the reply (finish_reason=content_filter); {OPENAI_NEXT_STEP}. "
+     "OpenAI's refusal message: I can't help with that."),
+    ("stop", "\x1b\n", f"OpenAI declined the request; {OPENAI_NEXT_STEP}"),
+], ids=["filter-only", "refusal-only", "both", "nothing-printable"])
+def test_a_reply_openai_declined_or_filtered_says_why_and_what_to_do(
+        monkeypatch, finish_reason, refusal, message):
+    assert str(_declined_by_openai(monkeypatch, finish_reason, refusal=refusal)) == message
+
+
+def test_openais_refusal_message_is_made_safe_for_the_terminal(monkeypatch):
+    message = str(_declined_by_openai(monkeypatch, refusal="Not\x1b allowed.\nNOTE: b"))
+    assert message.endswith("refusal message: Not allowed. NOTE: b")
+    assert message.isprintable()
+
+
+def test_a_crafted_openai_refusal_message_cannot_fill_the_terminal(monkeypatch):
+    message = str(_declined_by_openai(monkeypatch, refusal="z" * 9000))
+    assert "z" * 4096 in message and "z" * 4097 not in message
+    assert OPENAI_NEXT_STEP in message
+
+
+def test_an_openai_refusal_at_the_output_cap_is_a_declined_request(monkeypatch):
+    """The refusal message decides whatever the finish reason is: a change of
+    the output cap cannot help a declined request."""
+    message = str(_declined_by_openai(monkeypatch, "length", "half", refusal="No."))
+    assert "LLM_MAX_OUTPUT_TOKENS" not in message
+    assert "--codebase-budget" not in message
+
+
+NO_REFUSAL = pytest.mark.parametrize(
+    "fields", [{}, {"refusal": None}, {"refusal": ""}], ids=["missing", "null", "empty"])
+
+
+@NO_REFUSAL
+def test_an_openai_length_stop_with_no_refusal_is_still_a_truncation(monkeypatch, fields):
+    _openai_replies(monkeypatch, "length", "half", **fields)
+    with pytest.raises(call_llm_module.ResponseTruncated, match="finish_reason=length"):
+        call_llm("prompt")
+
+
+@NO_REFUSAL
+def test_an_openai_reply_with_no_refusal_is_returned_and_saved(monkeypatch, tmp_path, fields):
+    _openai_replies(monkeypatch, "stop", "whole", **fields)
+    assert call_llm("prompt") == "whole"
+    [saved] = tmp_path.iterdir()
+    assert json.loads(saved.read_text(encoding="utf-8"))["response"] == "whole"
+
+
+@pytest.mark.parametrize("finish_reason,refusal", [("content_filter", None), ("stop", "No.")])
+def test_a_reply_openai_declined_or_filtered_is_not_retried_by_a_node(
+        monkeypatch, finish_reason, refusal):
+    from pocketflow import Node
+
+    class Asking(Node):
+        def exec(self, prep_res):
+            return call_llm("prompt")
+
+    _openai_replies(monkeypatch, finish_reason, refusal=refusal)
+    call_llm_module.reset_usage()
+    with pytest.raises(call_llm_module.RequestDeclined):
+        Asking(max_retries=3, wait=0).run({})
+    assert len(call_llm_module.get_usage()) == 1
 
 
 def test_unknown_provider_raises_a_helpful_error(monkeypatch):

@@ -184,15 +184,17 @@ class PromptTooLarge(SystemExit):
 
 
 class RequestDeclined(SystemExit):
-    """The provider declined to answer the prompt for what it asks, not for its
-    size, which is PromptTooLarge. The same request to the same model is
-    usually declined again, and each try can be billed, so a node does not
-    retry it (agent-projects-dmf2)."""
+    """The provider declined to answer the prompt for what it asks, or its
+    content filter stopped the reply. A prompt refused for its size is
+    PromptTooLarge. A node does not retry this one. Anthropic's docs say that
+    the same request to the same model is usually declined again, and each try
+    can be billed; OpenAI's do not say whether another try can succeed
+    (agent-projects-dmf2, agent-projects-bhvi)."""
 
 
 # The failures a node does not retry. A cut-off reply or an oversized prompt
-# comes back the same every time; a declined request usually does, and another
-# try can be billed. All derive from SystemExit, which a node's retry loop does
+# comes back the same every time; RequestDeclined says what is known of a
+# declined request. All derive from SystemExit, which a node's retry loop does
 # not match because it catches Exception; the message then reaches the user
 # without a traceback, and `keeping_results` names SystemExit so a run still
 # writes the results it already paid for. Bypassing the retry loop bypasses
@@ -208,8 +210,8 @@ class EmptyReply(RuntimeError):
     without the reply can tell it from a wrong provider name or missing usage
     data. A provider's block that comes back with no text also arrives as
     this, except a Gemini candidate stopped with a reason, which raises a plain
-    RuntimeError, and a reply Anthropic refused, which raises RequestDeclined
-    (agent-projects-iaq1.1)."""
+    RuntimeError, and a reply that Anthropic refused or that OpenAI refused or
+    filtered, which raises RequestDeclined (agent-projects-iaq1.1)."""
 
 
 def _too_large(detail, hint=INPUT_HINT):
@@ -260,7 +262,7 @@ def _truncated(detail, hint=None):
     return ResponseTruncated(f"{detail}; {hint or _output_hint()}")
 
 
-def _declined(details):
+def _declined_by_anthropic(details):
     """The failure for a reply with stop_reason=refusal. `details` is the
     message's `stop_details`, which can be missing; its category and its
     explanation can each be null, and the category one this SDK does not know."""
@@ -271,6 +273,18 @@ def _declined(details):
         + (f", category={category}" if category else "")
         + "); another model, set with ANTHROPIC_MODEL, may answer"
         + (f". Anthropic's explanation: {explanation}" if explanation else ""))
+
+
+def _declined_by_openai(filtered, refusal):
+    """The failure for a reply with finish_reason=content_filter (`filtered`),
+    a refusal message, or both. `refusal` is the message's own, which can be
+    null."""
+    refusal = printable(refusal, PATH_LIMIT)
+    return RequestDeclined(
+        ("OpenAI stopped the reply (finish_reason=content_filter)" if filtered
+         else "OpenAI declined the request")
+        + "; another model, set with OPENAI_MODEL, may answer"
+        + (f". OpenAI's refusal message: {refusal}" if refusal else ""))
 
 
 def max_output_tokens():
@@ -486,7 +500,7 @@ def call_llm(prompt: str) -> str:
             # nor quoted. The stop reason alone says so: the content can be
             # empty or not, and the details can be null.
             # https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/responses
-            raise _declined(getattr(resp, "stop_details", None))
+            raise _declined_by_anthropic(getattr(resp, "stop_details", None))
         text_block = next((b for b in resp.content if getattr(b, "type", None) == "text"), None)
         text = text_block.text if text_block else None
 
@@ -517,6 +531,14 @@ def call_llm(prompt: str) -> str:
             duration_s, cached=False,
         )
         choice = resp.choices[0]
+        filtered = choice.finish_reason == "content_filter"
+        refusal = getattr(choice.message, "refusal", None)
+        if filtered or refusal:
+            # Any text beside either may be partial, so it is neither returned
+            # nor quoted. Checked before the length stop, whose advice to change
+            # the output cap cannot help a declined request.
+            # https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
+            raise _declined_by_openai(filtered, refusal)
         if choice.finish_reason == "length":
             # One reason for two causes: the requested output cap, or the
             # context window that spans input and output together. Since the
